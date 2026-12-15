@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include <QApplication>
+#include <QTimer>
 
 int main(int argc, char** argv)
 {
@@ -8,5 +9,15 @@ int main(int argc, char** argv)
     QApplication::setApplicationName(QStringLiteral("Belka IDE"));
     belka::app::MainWindow window;
     window.show();
+
+    const QStringList args = QApplication::arguments();
+    const qsizetype shot = args.indexOf(QStringLiteral("--screenshot"));
+    if (shot >= 0 && shot + 1 < args.size()) {
+        const QString path = args.at(shot + 1);
+        QTimer::singleShot(500, &window, [&window, path] {
+            window.grab().save(path);
+            QApplication::quit();
+        });
+    }
     return QApplication::exec();
 }
