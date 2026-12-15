@@ -4,6 +4,7 @@
 #include "diff/unifieddiffview.h"
 #include "git/documentbuilder.h"
 #include "git/repository.h"
+#include "icons.h"
 #include "theme.h"
 
 #include <QButtonGroup>
@@ -33,9 +34,13 @@ constexpr int kMessageView = 2;
 constexpr int kNameColumn = 0;
 constexpr int kStatsColumn = 1;
 constexpr int kPathRole = Qt::UserRole;
+constexpr int kRowHeight = 26;
 
 const QColor kAddedColor{0x73, 0xBD, 0x79};
 const QColor kRemovedColor{0xE0, 0x6C, 0x75};
+const QColor kIconColor{0xC9, 0xCB, 0xD1};
+const QColor kIconDisabledColor{0x5A, 0x5D, 0x63};
+const QColor kBranchIconColor{0x9D, 0xA0, 0xA8};
 
 QString hex(const QColor& color)
 {
@@ -47,17 +52,28 @@ QString gitToolStyleSheet()
     return QStringLiteral(R"(
         QWidget#gitTool, QWidget#gitDiffArea { background: %1; }
         QWidget#gitSidebar { background: %2; }
+        QWidget#gitSeparator { background: #2C3038; }
         QLabel { color: %3; }
         QLabel[dim="true"] { color: %4; }
-        QLabel#gitTab { background: %5; padding: 3px 8px; }
+        QLabel#gitTab { background: %1; color: %3; border-bottom: 2px solid %6; padding: 0 12px; }
+        QPushButton#targetButton { background: transparent; color: %3; border: 1px solid #43454A; border-radius: 10px; padding: 2px 10px; }
+        QPushButton#targetButton:checked { background: %6; border-color: %6; color: white; }
         QPushButton#footerButton { background: %6; color: white; border: none; border-radius: 4px; padding: 5px 12px; }
         QPushButton#footerButton:disabled { background: #393B40; color: %4; }
+        QPushButton#approveButton { background: transparent; color: #73BD79; border: 1px solid #73BD79; border-radius: 4px; padding: 5px 12px; }
         QWidget#gitDiffArea QPushButton { background: %2; color: %3; border: 1px solid #393B40; border-radius: 4px; padding: 3px 10px; }
         QWidget#gitDiffArea QPushButton:hover { background: #393B40; }
         QWidget#gitDiffArea QPushButton:checked { background: %5; }
         QWidget#gitDiffArea QPushButton:disabled { color: #4E5157; }
+        QWidget#gitDiffArea QPushButton[iconButton="true"] { background: transparent; border: none; border-radius: 4px; padding: 0; }
+        QWidget#gitDiffArea QPushButton[iconButton="true"]:hover { background: #393B40; }
+        QWidget#gitDiffArea QPushButton[segment="left"] { border-top-right-radius: 0; border-bottom-right-radius: 0; border-color: #43454A; padding: 2px 10px; }
+        QWidget#gitDiffArea QPushButton[segment="right"] { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; border-color: #43454A; padding: 2px 10px; }
+        QWidget#gitDiffArea QPushButton[segment]:checked { background: #43454A; color: %3; }
         QTreeWidget#gitTree { background: %2; color: %3; border: none; }
         QTreeWidget#gitTree::item:selected { background: %7; }
+        QTreeWidget#gitTree::indicator { width: 14px; height: 14px; border: 1px solid #5A5D63; border-radius: 3px; background: transparent; }
+        QTreeWidget#gitTree::indicator:checked { background: %6; border-color: %6; }
     )")
         .arg(hex(theme::editorBackground), hex(theme::panelBackground), hex(theme::text), hex(theme::textDim),
              hex(theme::tabActive), hex(theme::accent), hex(theme::sidebarSelection));
@@ -77,6 +93,34 @@ QPushButton* makeButton(const QString& text, const QString& name, bool checkable
     button->setObjectName(name);
     button->setCheckable(checkable);
     return button;
+}
+
+QIcon stateIcon(icons::Icon which, int size)
+{
+    QIcon result;
+    result.addPixmap(icons::icon(which, kIconColor, size).pixmap(size), QIcon::Normal);
+    result.addPixmap(icons::icon(which, kIconDisabledColor, size).pixmap(size), QIcon::Disabled);
+    return result;
+}
+
+QPushButton* makeIconButton(icons::Icon which, const QString& name, const QString& tooltip)
+{
+    auto* button = makeButton(QString(), name);
+    button->setProperty("iconButton", true);
+    button->setIcon(stateIcon(which, 16));
+    button->setIconSize(QSize(16, 16));
+    button->setFixedSize(28, 28);
+    button->setToolTip(tooltip);
+    return button;
+}
+
+QWidget* makeSeparator(QWidget* parent)
+{
+    auto* line = new QWidget(parent);
+    line->setObjectName(QStringLiteral("gitSeparator"));
+    line->setAttribute(Qt::WA_StyledBackground);
+    line->setFixedHeight(1);
+    return line;
 }
 
 QString statsText(const git::FileChange& change)
@@ -232,6 +276,8 @@ struct GitToolView::Private {
             item->setText(kNameColumn, change.path);
             item->setData(kNameColumn, kPathRole, change.path);
             item->setCheckState(kNameColumn, files.contains(change.path) ? Qt::Checked : Qt::Unchecked);
+            item->setSizeHint(kNameColumn, QSize(0, kRowHeight));
+            item->setSizeHint(kStatsColumn, QSize(0, kRowHeight));
             if (change.kind == git::ChangeKind::Added || change.kind == git::ChangeKind::Untracked)
                 item->setForeground(kNameColumn, kAddedColor);
             if (change.kind == git::ChangeKind::Deleted) {
@@ -448,27 +494,41 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     sidebar->setAttribute(Qt::WA_StyledBackground);
     sidebar->setFixedWidth(320);
     auto* sideLayout = new QVBoxLayout(sidebar);
-    sideLayout->setContentsMargins(12, 10, 12, 10);
-    sideLayout->setSpacing(8);
+    sideLayout->setContentsMargins(0, 0, 0, 0);
+    sideLayout->setSpacing(0);
+
+    auto* header = new QWidget(sidebar);
+    auto* headerLayout = new QVBoxLayout(header);
+    headerLayout->setContentsMargins(12, 10, 12, 10);
+    headerLayout->setSpacing(8);
 
     auto* title = makeLabel(QStringLiteral("Alterações"));
     QFont titleFont = theme::uiFont();
     titleFont.setBold(true);
     title->setFont(titleFont);
-    sideLayout->addWidget(title);
+    headerLayout->addWidget(title);
 
-    auto* targetBar = new QWidget(sidebar);
+    auto* targetBar = new QWidget(header);
     d->targetLayout = new QHBoxLayout(targetBar);
     d->targetLayout->setContentsMargins(0, 0, 0, 0);
-    sideLayout->addWidget(targetBar);
+    d->targetLayout->setSpacing(6);
+    headerLayout->addWidget(targetBar);
     d->targetGroup = new QButtonGroup(this);
     d->targetGroup->setExclusive(true);
 
     d->branchLabel = makeLabel(QString());
     d->worktreeLabel = makeLabel(QString(), true);
     d->worktreeLabel->setWordWrap(true);
-    sideLayout->addWidget(d->branchLabel);
-    sideLayout->addWidget(d->worktreeLabel);
+    auto* branchRow = new QHBoxLayout;
+    branchRow->setSpacing(6);
+    auto* branchIcon = makeLabel(QString());
+    branchIcon->setPixmap(icons::icon(icons::Icon::Branch, kBranchIconColor, 14).pixmap(14));
+    branchRow->addWidget(branchIcon);
+    branchRow->addWidget(d->branchLabel, 1);
+    headerLayout->addLayout(branchRow);
+    headerLayout->addWidget(d->worktreeLabel);
+    sideLayout->addWidget(header);
+    sideLayout->addWidget(makeSeparator(sidebar));
 
     d->tree = new QTreeWidget(sidebar);
     d->tree->setObjectName(QStringLiteral("gitTree"));
@@ -480,18 +540,24 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tree->header()->setSectionResizeMode(kNameColumn, QHeaderView::Stretch);
     d->tree->header()->setSectionResizeMode(kStatsColumn, QHeaderView::ResizeToContents);
     sideLayout->addWidget(d->tree, 1);
+    sideLayout->addWidget(makeSeparator(sidebar));
 
+    auto* footerArea = new QWidget(sidebar);
+    auto* footerLayout = new QVBoxLayout(footerArea);
+    footerLayout->setContentsMargins(12, 10, 12, 10);
+    footerLayout->setSpacing(8);
     d->pendingLabel = makeLabel(QStringLiteral("Comentários pendentes: 0"));
-    sideLayout->addWidget(d->pendingLabel);
+    footerLayout->addWidget(d->pendingLabel);
 
     auto* footer = new QHBoxLayout;
     auto* sendButton = makeButton(QStringLiteral("Enviar revisão (0)"), QStringLiteral("footerButton"));
     d->sendButton = sendButton;
     sendButton->setEnabled(false);
-    auto* approveButton = makeButton(QStringLiteral("Aprovar"), QStringLiteral("footerButton"));
+    auto* approveButton = makeButton(QStringLiteral("Aprovar"), QStringLiteral("approveButton"));
     footer->addWidget(sendButton);
     footer->addWidget(approveButton);
-    sideLayout->addLayout(footer);
+    footerLayout->addLayout(footer);
+    sideLayout->addWidget(footerArea);
     layout->addWidget(sidebar);
 
     auto* diffArea = new QWidget(this);
@@ -503,17 +569,22 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
 
     d->tabLabel = makeLabel(QString());
     d->tabLabel->setObjectName(QStringLiteral("gitTab"));
+    d->tabLabel->setFixedHeight(30);
     areaLayout->addWidget(d->tabLabel);
 
-    d->prevChunkButton = makeButton(QStringLiteral("↑"), QStringLiteral("prevChunkButton"));
-    d->nextChunkButton = makeButton(QStringLiteral("↓"), QStringLiteral("nextChunkButton"));
-    d->prevFileButton = makeButton(QStringLiteral("◀"), QStringLiteral("prevFileButton"));
-    d->nextFileButton = makeButton(QStringLiteral("▶"), QStringLiteral("nextFileButton"));
+    d->prevChunkButton = makeIconButton(icons::Icon::ArrowUp, QStringLiteral("prevChunkButton"), QStringLiteral("Diferença anterior"));
+    d->nextChunkButton = makeIconButton(icons::Icon::ArrowDown, QStringLiteral("nextChunkButton"), QStringLiteral("Próxima diferença"));
+    d->prevFileButton = makeIconButton(icons::Icon::ArrowLeft, QStringLiteral("prevFileButton"), QStringLiteral("Arquivo anterior"));
+    d->nextFileButton = makeIconButton(icons::Icon::ArrowRight, QStringLiteral("nextFileButton"), QStringLiteral("Próximo arquivo"));
     d->fileCountLabel = makeLabel(QString());
     d->chunkLabel = makeLabel(QString());
     d->sideButton = makeButton(QStringLiteral("Lado a lado"), QStringLiteral("sideButton"), true);
+    d->sideButton->setProperty("segment", QStringLiteral("left"));
     auto* unifiedButton = makeButton(QStringLiteral("Unificado"), QStringLiteral("unifiedButton"), true);
+    unifiedButton->setProperty("segment", QStringLiteral("right"));
     d->markButton = makeButton(QStringLiteral("Marcar como revisado"), QStringLiteral("markReviewedButton"));
+    d->markButton->setIcon(stateIcon(icons::Icon::Check, 14));
+    d->markButton->setIconSize(QSize(14, 14));
 
     auto* modeGroup = new QButtonGroup(diffArea);
     modeGroup->addButton(d->sideButton);
@@ -522,6 +593,7 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
 
     auto* bar = new QHBoxLayout;
     bar->setContentsMargins(8, 0, 8, 0);
+    bar->setSpacing(4);
     bar->addWidget(d->prevChunkButton);
     bar->addWidget(d->nextChunkButton);
     bar->addWidget(d->prevFileButton);
