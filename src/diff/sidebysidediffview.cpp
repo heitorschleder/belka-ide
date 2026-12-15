@@ -36,6 +36,7 @@ const QColor kAccent("#3574F0");
 constexpr int kConnectorWidth = 48;
 constexpr int kNumberPadding = 16;
 constexpr int kCommentBandWidth = 18;
+constexpr int kLeftTextMargin = 8;
 
 QColor chunkColor(ChunkKind kind)
 {
@@ -76,7 +77,7 @@ QTextEdit::ExtraSelection lineSelection(const QTextBlock& block, const QColor& c
     selection.format.setBackground(color);
     selection.format.setProperty(QTextFormat::FullWidthSelection, true);
     selection.cursor = QTextCursor(block);
-    selection.cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    selection.cursor.clearSelection();
     return selection;
 }
 
@@ -108,6 +109,8 @@ public:
     }
 
     void setWheelRedirect(QAbstractScrollArea* target) { wheelRedirect = target; }
+
+    void setTextRightMargin(int pixels) { setViewportMargins(0, 0, pixels, 0); }
 
     int lineTop(int line) const
     {
@@ -391,6 +394,7 @@ SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std
     d->leftEditor = new DiffEditor(this);
     d->rightEditor = new DiffEditor(this);
     d->leftEditor->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    d->leftEditor->setTextRightMargin(kLeftTextMargin);
     d->leftEditor->setWheelRedirect(d->rightEditor);
     d->leftGutter = new LineGutter(d->leftEditor, false, this);
     d->rightGutter = new LineGutter(d->rightEditor, true, this);

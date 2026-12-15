@@ -7,6 +7,7 @@
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTreeWidget>
 
 using belka::app::GitToolView;
 using belka::app::ReviewTarget;
@@ -38,6 +39,13 @@ void commit(const QString& dir, const QString& message)
     runGit(dir, {"commit", "-m", message});
 }
 
+void waitLoaded(GitToolView& view)
+{
+    auto* tree = view.findChild<QTreeWidget*>(QStringLiteral("gitTree"));
+    QVERIFY(tree != nullptr);
+    QTRY_VERIFY(tree->topLevelItemCount() == 0 || tree->topLevelItem(0)->flags() != Qt::NoItemFlags);
+}
+
 }
 
 class TstGitToolView : public QObject {
@@ -58,6 +66,7 @@ private slots:
     void navigatesFilesWithoutWrapping();
     void reviewedStateSurvivesTargetSwitch();
     void unknownBaseShowsEmptyList();
+    void lastTargetWinsWhenSwitchingQuickly();
 };
 
 QPushButton* TstGitToolView::button(GitToolView& view, const char* name)
@@ -98,8 +107,8 @@ void TstGitToolView::showsFirstFileOfTarget()
     GitToolView view;
     view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"}});
     QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p1"));
-    QCOMPARE(view.fileCount(), 4);
-    QCOMPARE(view.currentFile(), QStringLiteral("a.txt"));
+    QTRY_COMPARE(view.fileCount(), 4);
+    QTRY_COMPARE(view.currentFile(), QStringLiteral("a.txt"));
 }
 
 void TstGitToolView::showsSideBySideDiff()
@@ -108,7 +117,7 @@ void TstGitToolView::showsSideBySideDiff()
     view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"}});
     const auto* side = view.findChild<SideBySideDiffView*>();
     QVERIFY(side != nullptr);
-    QVERIFY(side->chunkCount() >= 1);
+    QTRY_VERIFY(side->chunkCount() >= 1);
 }
 
 void TstGitToolView::navigatesFilesWithoutWrapping()
@@ -117,6 +126,7 @@ void TstGitToolView::navigatesFilesWithoutWrapping()
     view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"}});
     QPushButton* next = button(view, "nextFileButton");
     QVERIFY(next != nullptr);
+    waitLoaded(view);
 
     next->click();
     next->click();
@@ -134,8 +144,10 @@ void TstGitToolView::reviewedStateSurvivesTargetSwitch()
     view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"},
                      ReviewTarget{"w1:p2", "beta", m_plainPath, "main"}});
     QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p1"));
+    waitLoaded(view);
 
     view.showTarget(QStringLiteral("w1:p1"));
+    waitLoaded(view);
     button(view, "nextFileButton")->click();
     button(view, "nextFileButton")->click();
     button(view, "nextFileButton")->click();
@@ -146,10 +158,12 @@ void TstGitToolView::reviewedStateSurvivesTargetSwitch()
 
     view.showTarget(QStringLiteral("w1:p2"));
     QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
+    waitLoaded(view);
     QCOMPARE(view.fileCount(), 0);
     QVERIFY(view.currentFile().isEmpty());
 
     view.showTarget(QStringLiteral("w1:p1"));
+    waitLoaded(view);
     QCOMPARE(view.reviewedCount(), 1);
 }
 
@@ -158,8 +172,29 @@ void TstGitToolView::unknownBaseShowsEmptyList()
     GitToolView view;
     view.setTargets({ReviewTarget{"w1:p3", "gamma", m_path, "nao-existe"}});
     QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p3"));
+    waitLoaded(view);
     QCOMPARE(view.fileCount(), 0);
     QCOMPARE(view.reviewedCount(), 0);
+}
+
+void TstGitToolView::lastTargetWinsWhenSwitchingQuickly()
+{
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"},
+                     ReviewTarget{"w1:p2", "beta", m_plainPath, "main"}});
+    view.showTarget(QStringLiteral("w1:p2"));
+    view.showTarget(QStringLiteral("w1:p1"));
+    waitLoaded(view);
+    QTest::qWait(300);
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p1"));
+    QCOMPARE(view.fileCount(), 4);
+
+    view.showTarget(QStringLiteral("w1:p1"));
+    view.showTarget(QStringLiteral("w1:p2"));
+    waitLoaded(view);
+    QTest::qWait(300);
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
+    QCOMPARE(view.fileCount(), 0);
 }
 
 QTEST_MAIN(TstGitToolView)
