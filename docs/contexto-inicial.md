@@ -2,7 +2,7 @@
 
 Registro do que foi decidido na sessão de ideação de 15/12/2026, antes de existir código. Serve para quem continua o trabalho (pessoa ou agente) começar daqui sem precisar da conversa original.
 
-**Status:** design da V1 aprovado. Nome e logos escolhidos. Nenhuma linha de código escrita. Repositório público criado e vazio: https://github.com/thiemmerich/belka-ide
+**Status:** design da V1 aprovado. Nome e logos escolhidos. Nenhuma linha de código escrita. Spike do herdr feito (o attach convive com a TUI). Repositório público criado e vazio: https://github.com/thiemmerich/belka-ide
 
 ## O que é
 
@@ -96,16 +96,27 @@ As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) est
 - `herdr worktree list | create | open | remove`: workspaces apoiados em worktree.
 - `herdr agent prompt` é recusado com `agent_blocked` quando o agente está num diálogo.
 
+### Spike de 15/12/2026
+
+- **Socket:** `~/.config/herdr/herdr.sock`. API `protocol: 22`, `schema_version: 1`. Schema completo (JSON Schema, ~270 KB) com `herdr api schema --json` ou `--output <arquivo>`.
+- **Snapshot** (`result.snapshot`): `workspaces`, `tabs`, `panes`, `layouts`, `agents`, mais `focused_*_id`. Agente traz `agent`, `agent_status`, `pane_id`, `tab_id`, `workspace_id`, `cwd`, `foreground_cwd`, `terminal_title`, `agent_session` e `revision`. Workspace traz `label` e `number`, **sem branch**: a IDE lê a branch no git do `cwd` do agente.
+- **Estado ao vivo:** `events.subscribe` empurra eventos (`pane.agent_status_changed`, `pane.created`, `pane.closed`, `layout.updated` e outros). Plano: um snapshot na conexão, depois só eventos.
+- **Ler e escrever sem attach:** `pane.read`, `pane.send_text`, `pane.send_keys`, `pane.wait_for_output`.
+- **Attach só aceita agente:** em pane de shell comum dá `agent_not_found`. O teste usou `herdr pane report-agent` para registrar um agente falso, que expira em segundos.
+- **Attach precisa de tamanho de terminal:** num pty sem tamanho falha com "zero-sized grid".
+- **Um cliente de attach por terminal.** O segundo é recusado ("already has an attached client; retry with --takeover"). Com `--takeover`, o anterior cai com "terminal attach taken over".
+- **A TUI do herdr não ocupa essa vaga.** Com o pane visível na TUI, o attach entrou sem `--takeover` e o que foi digitado apareceu nos dois lados. A IDE convive com a TUI; quem disputa o terminal é outro `herdr agent attach` (outra janela da IDE, ou alguém no shell).
+
 ## Dúvidas em aberto
 
-1. **Attach junto com a TUI do herdr.** A opção `--takeover` sugere que só um cliente por vez anexa a um pane. Se for assim, a IDE "rouba" o terminal da TUI do herdr. **Testar antes de tudo**, porque muda a arquitetura do console.
+1. ~~Attach junto com a TUI do herdr.~~ Resolvida no spike de 15/12/2026: a TUI não disputa o attach (ver *Spike de 15/12/2026*). Fica a pergunta menor: a IDE usa `--takeover` quando o terminal já tem outro cliente, ou avisa e deixa a pessoa decidir?
 2. **De onde o Canal lê.** As mensagens entre agentes hoje passam pelo `SendMessage` do Claude Code, que o herdr não expõe. Opções: arquivos de entrega (com a linha `FIM`) nas worktrees, ou um log que os agentes escrevem.
 3. **Fila de revisão.** Agente que termina com diff entra sozinho na fila, ou só quando a pessoa clica em Revisar?
 4. **Licença.** MIT se o terminal escolhido permitir; GPL-3.0 se a biblioteca de terminal for GPL.
 
 ## Próximos passos
 
-1. **Spike do herdr:** ler `herdr api schema`, rodar `herdr api snapshot` e testar `herdr agent attach` com a TUI do herdr aberta (dúvida 1).
+1. ~~**Spike do herdr**~~: feito em 15/12/2026.
 2. **Escolher o terminal e a licença** (dúvida 4) e criar o `LICENSE`.
 3. **Esqueleto:** `CMakeLists.txt` com Qt 6, janela principal com a barra superior, a barra de ícones e as três áreas vazias; CI no GitHub Actions compilando no Linux.
 4. **Cliente do herdr:** lê o snapshot e alimenta as listas de spaces e agentes, com estados ao vivo.
