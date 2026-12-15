@@ -46,13 +46,34 @@ const QColor kAnsiPalette[16] {
     QColor(QStringLiteral("#56B6C2")), QColor(QStringLiteral("#FFFFFF")),
 };
 
+Qt::KeyboardModifier terminalCtrl()
+{
+#ifdef Q_OS_MACOS
+    return Qt::MetaModifier;
+#else
+    return Qt::ControlModifier;
+#endif
+}
+
+bool clipboardChord(int key, Qt::KeyboardModifiers mods, int letter)
+{
+    if (key != letter || !mods.testFlag(Qt::ControlModifier)) {
+        return false;
+    }
+#ifdef Q_OS_MACOS
+    return !mods.testFlag(Qt::ShiftModifier);
+#else
+    return mods.testFlag(Qt::ShiftModifier);
+#endif
+}
+
 int modifiersOf(Qt::KeyboardModifiers mods)
 {
     int mask = VTERM_MOD_NONE;
     if (mods & Qt::ShiftModifier) {
         mask |= VTERM_MOD_SHIFT;
     }
-    if (mods & Qt::ControlModifier) {
+    if (mods & terminalCtrl()) {
         mask |= VTERM_MOD_CTRL;
     }
     if (mods & Qt::AltModifier) {
@@ -621,16 +642,14 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event)
 {
     const int key = event->key();
     const Qt::KeyboardModifiers modifiers = event->modifiers();
-    const bool ctrlShift = (modifiers & Qt::ControlModifier) && (modifiers & Qt::ShiftModifier);
-
-    if (ctrlShift && key == Qt::Key_C) {
+    if (clipboardChord(key, modifiers, Qt::Key_C)) {
         if (d->hasSelection) {
             QGuiApplication::clipboard()->setText(selectedText());
         }
         event->accept();
         return;
     }
-    if ((ctrlShift && key == Qt::Key_V) || ((modifiers & Qt::ShiftModifier) && key == Qt::Key_Insert)) {
+    if (clipboardChord(key, modifiers, Qt::Key_V) || ((modifiers & Qt::ShiftModifier) && key == Qt::Key_Insert)) {
         d->scrollOffset = 0;
         sendPaste(d->vt, QGuiApplication::clipboard()->text());
         update();
@@ -700,7 +719,7 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event)
 
     if (special != VTERM_KEY_NONE) {
         vterm_keyboard_key(d->vt, special, static_cast<VTermModifier>(mods));
-    } else if ((modifiers & Qt::ControlModifier) && key >= Qt::Key_A && key <= Qt::Key_Z) {
+    } else if ((modifiers & terminalCtrl()) && key >= Qt::Key_A && key <= Qt::Key_Z) {
         const uint32_t letter = static_cast<uint32_t>('a' + (key - Qt::Key_A));
         vterm_keyboard_unichar(d->vt, letter, static_cast<VTermModifier>(mods));
     } else {
