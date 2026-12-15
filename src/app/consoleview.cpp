@@ -2,6 +2,7 @@
 
 #include "herdr/herdrtypes.h"
 #include "icons.h"
+#include "island.h"
 #include "terminal/terminalwidget.h"
 #include "theme.h"
 
@@ -37,12 +38,11 @@ constexpr int kSidebarWidth = 290;
 constexpr int kMinSidebarWidth = 200;
 constexpr int kMaxSidebarWidth = 520;
 constexpr int kMainMinWidth = 400;
-constexpr int kSplitterHandleWidth = 5;
 constexpr int kCollapsedWidth = 28;
 constexpr int kSidebarHeaderHeight = 30;
 constexpr int kRowHeight = 36;
 constexpr int kRowMargin = 6;
-constexpr int kRowRadius = 3;
+constexpr int kRowRadius = 4;
 constexpr int kTabDotSize = 12;
 constexpr int kSectionHeaderHeight = 30;
 constexpr int kChevronSize = 12;
@@ -59,7 +59,6 @@ const QString kSidebarCollapsedKey = QStringLiteral("console/sidebarCollapsed");
 const QString kSpacesCollapsedKey = QStringLiteral("console/spacesCollapsed");
 const QString kAgentsCollapsedKey = QStringLiteral("console/agentsCollapsed");
 const QString kSidebarWidthKey = QStringLiteral("console/sidebarWidth");
-const QColor kSplitLine(0x1A, 0x1B, 0x1E);
 
 QString hex(const QColor& color)
 {
@@ -70,29 +69,29 @@ QString consoleStyleSheet()
 {
     return QStringLiteral(R"(
         QWidget#console { background: %1; }
-        QWidget#sidebar, QWidget#collapsedStrip { background: %1; }
-        QWidget#collapsedStrip { border-right: 1px solid #1A1B1E; }
-        QWidget#sidebarFooter { border-bottom: 1px solid #2C3038; }
-        QSplitter#sidebarSplit::handle { background: #2C3038; }
-        QListWidget { background: %1; border: none; outline: 0; }
-        QLabel { color: %2; }
-        QLabel#sectionLabel, QLabel#sidebarAction { color: %3; }
-        QToolButton#sidebarToggle { background: transparent; border: none; border-radius: 3px; }
-        QToolButton#sidebarToggle:hover { background: #343B47; }
-        QWidget#tabStrip { background: #2B2D30; border-bottom: 1px solid #1A1B1E; }
-        QWidget#terminalFrame { background: %1; }
+        QWidget#sidebar, QWidget#collapsedStrip, QWidget#terminalFrame { background: %2; }
+        QWidget#sidebarFooter { border-bottom: 1px solid %4; }
+        QSplitter#sidebarSplit::handle { background: %4; }
+        QListWidget { background: %2; border: none; outline: 0; }
+        QLabel { color: #C8CCD4; }
+        QLabel#islandTitle { color: #DFE1E5; font-size: 13px; font-weight: bold; }
+        QLabel#sectionLabel { color: #C8CCD4; font-size: 12px; }
+        QLabel#sidebarAction { color: #7F8691; }
+        QToolButton#sidebarToggle { background: transparent; border: none; border-radius: 4px; }
+        QToolButton#sidebarToggle:hover { background: %6; }
+        QWidget#tabStrip { background: %2; border-bottom: 1px solid %4; }
         QTabBar#consoleTabs { background: transparent; border: none; }
-        QTabBar#consoleTabs::tab { background: transparent; color: #9DA0A8; padding: 0 12px; margin: 0; height: 29px;
-                                   border: none; border-right: 1px solid #1A1B1E; border-top: 2px solid transparent; }
-        QTabBar#consoleTabs::tab:hover:!selected { background: #393B40; }
-        QTabBar#consoleTabs::tab:selected { background: %1; color: %2; font-weight: bold; border-top: 2px solid #3574F0; }
-        QLabel#blockedBanner { background: %4; color: #1E2127; padding: 6px 12px; }
-        QWidget#reviewBar { background: #25282E; border-top: 1px solid #2C3038; }
+        QTabBar#consoleTabs::tab { background: transparent; color: #9DA0A8; padding: 0 12px; margin: 4px 2px;
+                                   height: 23px; border: none; border-radius: 4px; }
+        QTabBar#consoleTabs::tab:hover:!selected { background: %6; }
+        QTabBar#consoleTabs::tab:selected { background: %5; color: #DFE1E5; }
+        QLabel#blockedBanner { background: %7; color: #1E2127; padding: 6px 12px; }
+        QWidget#reviewBar { background: %3; border-top: 1px solid %4; }
         QLabel#reviewLabel { color: #9DA0A8; }
-        QPushButton#reviewButton { background: transparent; color: %5; border: 1px solid %5; border-radius: 2px; padding: 4px 12px; }
+        QPushButton#reviewButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
     )")
-        .arg(hex(theme::herdrBackground), hex(theme::text), hex(theme::textDim), hex(theme::statusBlocked),
-             hex(theme::accent));
+        .arg(hex(theme::chrome), hex(theme::island), hex(theme::islandToolbar), hex(theme::separator),
+             hex(theme::selection), hex(theme::hover), hex(theme::statusBlocked), hex(theme::accent));
 }
 
 QString statusName(herdr::AgentStatus status)
@@ -197,10 +196,11 @@ public:
 
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        painter->fillRect(rect, theme::herdrBackground);
-        if (option.state.testFlag(QStyle::State_Selected)) {
+        painter->fillRect(rect, theme::island);
+        const bool selected = option.state.testFlag(QStyle::State_Selected);
+        if (selected || option.state.testFlag(QStyle::State_MouseOver)) {
             painter->setPen(Qt::NoPen);
-            painter->setBrush(theme::sidebarSelection);
+            painter->setBrush(selected ? theme::selection : theme::hover);
             painter->drawRoundedRect(row, kRowRadius, kRowRadius);
         }
 
@@ -267,7 +267,6 @@ QLabel* sectionLabel(const QString& text)
 {
     auto* label = new QLabel(text);
     label->setObjectName(QStringLiteral("sectionLabel"));
-    label->setFont(theme::monoFont(9));
     return label;
 }
 
@@ -437,10 +436,10 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override
     {
-        if (splitter()->handleWidth() == 0)
+        if (!m_hovered)
             return;
         QPainter painter(this);
-        painter.fillRect(QRect((width() - 1) / 2, 0, 1, height()), m_hovered ? theme::accent : kSplitLine);
+        painter.fillRect(QRect((width() - 2) / 2, 0, 2, height()), theme::accent);
     }
 
     void enterEvent(QEnterEvent*) override
@@ -507,6 +506,7 @@ struct ConsoleView::Private {
     QWidget* sidebar = nullptr;
     QWidget* collapsedStrip = nullptr;
     QWidget* leftPane = nullptr;
+    QWidget* leftIsland = nullptr;
     ColumnSplitter* columns = nullptr;
     QSplitter* split = nullptr;
     SectionHeader* spacesHeader = nullptr;
@@ -631,9 +631,8 @@ struct ConsoleView::Private {
     {
         const int leftMax = sidebarCollapsed ? kCollapsedWidth : kMaxSidebarWidth;
         const int leftMin = sidebarCollapsed ? kCollapsedWidth : kMinSidebarWidth;
-        leftPane->setMinimumWidth(leftMin);
-        leftPane->setMaximumWidth(leftMax);
-        columns->setHandleWidth(sidebarCollapsed ? 0 : kSplitterHandleWidth);
+        leftIsland->setMinimumWidth(leftMin);
+        leftIsland->setMaximumWidth(leftMax);
         columns->handle(1)->setAttribute(Qt::WA_TransparentForMouseEvents, sidebarCollapsed);
         placeColumns();
     }
@@ -813,6 +812,17 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     sideLayout->setContentsMargins(0, 0, 0, 0);
     sideLayout->setSpacing(0);
 
+    auto* islandHeader = styledWidget(QStringLiteral("consoleHeader"));
+    auto* headerLayout = new QHBoxLayout(islandHeader);
+    headerLayout->setContentsMargins(12, 8, 6, 8);
+    auto* islandTitle = new QLabel(QStringLiteral("Console"));
+    islandTitle->setObjectName(QStringLiteral("islandTitle"));
+    headerLayout->addWidget(islandTitle);
+    headerLayout->addStretch();
+    auto* collapseButton = toggleButton(icons::Icon::SidebarCollapse, QStringLiteral("Esconder lista (Ctrl+Shift+B)"));
+    headerLayout->addWidget(collapseButton);
+    sideLayout->addWidget(islandHeader);
+
     d->split = new QSplitter(Qt::Vertical);
     QSplitter* split = d->split;
     split->setObjectName(QStringLiteral("sidebarSplit"));
@@ -824,8 +834,6 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     spacesLayout->setContentsMargins(0, 0, 0, 0);
     spacesLayout->setSpacing(0);
     d->spacesHeader = new SectionHeader(QStringLiteral("spaces"), QStringLiteral("spacesSection"));
-    auto* collapseButton = toggleButton(icons::Icon::SidebarCollapse, QStringLiteral("Esconder lista (Ctrl+Shift+B)"));
-    d->spacesHeader->addTrailing(collapseButton);
     spacesLayout->addWidget(d->spacesHeader);
     d->spaceList = makeList(QStringLiteral("spaceList"));
     spacesLayout->addWidget(d->spaceList, 1);
@@ -838,7 +846,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     agentsLayout->setContentsMargins(0, 0, 0, 0);
     agentsLayout->setSpacing(0);
     d->agentsHeader = new SectionHeader(QStringLiteral("agents"), QStringLiteral("agentsSection"));
-    d->agentsHeader->addTrailing(sectionLabel(QStringLiteral("agrupado")));
+    d->agentsHeader->addTrailing(actionLabel(QStringLiteral("agrupado")));
     agentsLayout->addWidget(d->agentsHeader);
     d->agentList = makeList(QStringLiteral("agentList"));
     agentsLayout->addWidget(d->agentList, 1);
@@ -910,16 +918,19 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
 
     d->columns = new ColumnSplitter(Qt::Horizontal);
     d->columns->setObjectName(QStringLiteral("consoleColumns"));
-    d->columns->setHandleWidth(kSplitterHandleWidth);
-    d->columns->addWidget(d->leftPane);
-    d->columns->addWidget(main);
+    d->leftIsland = new Island(d->leftPane);
+    auto* mainIsland = new Island(main);
+    mainIsland->setMinimumWidth(kMainMinWidth);
+
+    d->columns->setHandleWidth(theme::islandGap);
+    d->columns->addWidget(d->leftIsland);
+    d->columns->addWidget(mainIsland);
     d->columns->setCollapsible(0, false);
     d->columns->setCollapsible(1, false);
     d->columns->setStretchFactor(1, 1);
-    main->setMinimumWidth(kMainMinWidth);
 
     auto* root = new QHBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
+    root->setContentsMargins(theme::islandGap, theme::islandGap, theme::islandGap, theme::islandGap);
     root->setSpacing(0);
     root->addWidget(d->columns);
 

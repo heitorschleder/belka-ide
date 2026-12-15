@@ -1,6 +1,8 @@
 #include "consoleview.h"
 
 #include "herdr/herdrtypes.h"
+#include "island.h"
+#include "theme.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -100,6 +102,7 @@ private slots:
     void sectionStateIsRestored();
     void sectionSnapshots();
     void columnsSplitSidebarFromMain();
+    void columnsAreIslands();
     void collapseKeepsSidebarWidth();
     void sidebarWidthIsRestored();
     void splitterSnapshot();
@@ -410,6 +413,23 @@ void TestConsoleView::columnsSplitSidebarFromMain()
     QCOMPARE(columns->sizes().first(), 290);
 }
 
+void TestConsoleView::columnsAreIslands()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    auto* columns = view.findChild<QSplitter*>(QStringLiteral("consoleColumns"));
+    QVERIFY(columns);
+    for (int i = 0; i < columns->count(); ++i)
+        QVERIFY(qobject_cast<belka::app::Island*>(columns->widget(i)));
+    QVERIFY(view.findChild<QTabBar*>());
+    QVERIFY(view.findChild<QLabel*>(QStringLiteral("islandTitle")));
+}
+
 void TestConsoleView::collapseKeepsSidebarWidth()
 {
     ConsoleView view;
@@ -427,13 +447,13 @@ void TestConsoleView::collapseKeepsSidebarWidth()
     view.setSidebarCollapsed(true);
     QTest::qWait(20);
     QVERIFY(qAbs(columns->sizes().first() - 28) <= 2);
-    QCOMPARE(columns->handleWidth(), 0);
+    QCOMPARE(columns->handleWidth(), belka::theme::islandGap);
     QVERIFY(columns->handle(1)->testAttribute(Qt::WA_TransparentForMouseEvents));
 
     view.setSidebarCollapsed(false);
     QTest::qWait(20);
     QVERIFY(qAbs(columns->sizes().first() - 360) <= 2);
-    QCOMPARE(columns->handleWidth(), 5);
+    QCOMPARE(columns->handleWidth(), belka::theme::islandGap);
     QVERIFY(!columns->handle(1)->testAttribute(Qt::WA_TransparentForMouseEvents));
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     QCOMPARE(settings.value(QStringLiteral("console/sidebarWidth")).toInt(), 360);
