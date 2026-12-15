@@ -1,0 +1,40 @@
+#pragma once
+
+#include "herdr/herdrtypes.h"
+
+#include <QHash>
+#include <QWidget>
+
+#include <memory>
+
+namespace belka::app {
+
+class ConsoleView : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit ConsoleView(QWidget* parent = nullptr);
+    ~ConsoleView() override;
+
+    void setAttachEnabled(bool enabled);
+    void setSnapshot(const herdr::Snapshot& snapshot);
+    void setAgentStatus(const QString& paneId, herdr::AgentStatus status);
+    void setChangeCounts(const QHash<QString, int>& changedFilesByPane);
+    void setBranches(const QHash<QString, QString>& branchByPane);
+
+    QString currentWorkspaceId() const;
+    QString currentPaneId() const;
+    void selectWorkspace(const QString& workspaceId);
+    void selectAgent(const QString& paneId);
+
+signals:
+    void currentWorkspaceChanged(const QString& workspaceId);
+    void currentAgentChanged(const QString& paneId);
+    void reviewRequested(const QString& paneId);
+
+private:
+    struct Private;
+    std::unique_ptr<Private> d;
+};
+
+}

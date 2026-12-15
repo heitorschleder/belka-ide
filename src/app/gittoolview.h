@@ -1,0 +1,43 @@
+#pragma once
+
+#include <QList>
+#include <QString>
+#include <QWidget>
+
+#include <memory>
+
+namespace belka::app {
+
+struct ReviewTarget {
+    QString paneId;
+    QString name;
+    QString worktree;
+    QString baseRef;
+};
+
+class GitToolView : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit GitToolView(QWidget* parent = nullptr);
+    ~GitToolView() override;
+
+    void setTargets(const QList<ReviewTarget>& targets);
+    void showTarget(const QString& paneId);
+    QString currentPaneId() const;
+    QString currentFile() const;
+    int fileCount() const;
+    int reviewedCount() const;
+    void refresh();
+
+signals:
+    void currentTargetChanged(const QString& paneId);
+    void sendReviewRequested(const QString& paneId);
+    void approveRequested(const QString& paneId);
+
+private:
+    struct Private;
+    std::unique_ptr<Private> d;
+};
+
+}

@@ -1,6 +1,11 @@
-add_executable(belka-ide
-    main.cpp
+add_library(belka_app STATIC
     theme.h theme.cpp
+    consoleview.h consoleview.cpp
+    gittoolview.h gittoolview.cpp
     mainwindow.h mainwindow.cpp
 )
-target_link_libraries(belka-ide PRIVATE Qt6::Widgets belka_herdr belka_terminal belka_git belka_diff)
+target_include_directories(belka_app PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/app)
+target_link_libraries(belka_app PUBLIC Qt6::Widgets belka_herdr belka_terminal belka_git belka_diff)
+
+add_executable(belka-ide main.cpp)
+target_link_libraries(belka-ide PRIVATE belka_app)
