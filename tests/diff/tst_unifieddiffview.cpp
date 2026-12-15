@@ -1,6 +1,8 @@
 #include "diff/unifieddiffview.h"
 
+#include <QFont>
 #include <QSignalSpy>
+#include <QTextEdit>
 #include <QTest>
 
 using belka::diff::Chunk;
@@ -17,6 +19,7 @@ private slots:
     void navigationStaysWithinBounds();
     void documentWithoutChunks();
     void survivesShowAndGoToChunk();
+    void fontChangeWidensNumberGutter();
 
 private:
     static DiffDocument modifiedAndAdded();
@@ -117,6 +120,22 @@ void tst_UnifiedDiffView::survivesShowAndGoToChunk()
 
     view.goToChunk(1);
     QCOMPARE(view.currentChunk(), 1);
+}
+
+void tst_UnifiedDiffView::fontChangeWidensNumberGutter()
+{
+    UnifiedDiffView view;
+    view.setDocument(twoChunks());
+    QWidget* gutter = view.findChild<QWidget*>(QStringLiteral("lineGutter"));
+    QTextEdit* editor = view.findChild<QTextEdit*>(QStringLiteral("diffEditor"));
+    const int before = gutter->width();
+
+    QFont bigger = view.font();
+    bigger.setPointSize(24);
+    view.setFont(bigger);
+
+    QVERIFY(gutter->width() > before);
+    QCOMPARE(editor->font().pointSize(), 24);
 }
 
 QTEST_MAIN(tst_UnifiedDiffView)

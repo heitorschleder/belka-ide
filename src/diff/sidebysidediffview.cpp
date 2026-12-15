@@ -33,6 +33,11 @@ const QColor kModifiedWord("#2F5585");
 const QColor kAddedLine("#294436");
 const QColor kRemovedLine("#3C3E42");
 const QColor kAccent("#3574F0");
+const QColor kModifiedEdge("#3B5E8C");
+const QColor kAddedEdge("#4B7046");
+const QColor kRemovedEdge("#5A5D63");
+const QColor kAddedInsertion("#5F8C5A");
+const QColor kRemovedInsertion("#7A7D82");
 
 constexpr int kConnectorWidth = 48;
 constexpr int kNumberPadding = 16;
@@ -62,6 +67,29 @@ QColor chunkColor(ChunkKind kind)
         return kRemovedLine;
     }
     return kModifiedLine;
+}
+
+QColor chunkEdgeColor(ChunkKind kind)
+{
+    switch (kind) {
+    case ChunkKind::Modified:
+        return kModifiedEdge;
+    case ChunkKind::Added:
+        return kAddedEdge;
+    case ChunkKind::Removed:
+        return kRemovedEdge;
+    }
+    return kModifiedEdge;
+}
+
+QColor insertionColor(ChunkKind kind)
+{
+    return kind == ChunkKind::Added ? kAddedInsertion : kRemovedInsertion;
+}
+
+QColor emphasized(const QColor& color, bool current)
+{
+    return current ? color.lighter(112) : color;
 }
 
 QFont editorFont()
@@ -114,7 +142,6 @@ public:
         setReadOnly(true);
         setLineWrapMode(NoWrap);
         setFrameShape(NoFrame);
-        setFont(editorFont());
         QPalette pal = palette();
         pal.setColor(QPalette::Base, theme::island);
         pal.setColor(QPalette::Text, kEditorText);
@@ -165,10 +192,74 @@ private:
     QAbstractScrollArea* wheelRedirect = nullptr;
 };
 
+class ChunkOverlay : public QWidget {
+public:
+    explicit ChunkOverlay(QWidget* parent) : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+    std::function<void(QPainter&)> paintMarks;
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        if (paintMarks) {
+            paintMarks(painter);
+        }
+    }
+};
+
+class EventTap : public QObject {
+public:
+    EventTap(QObject* target, std::function<void(QEvent*)> handler) : QObject(target), handler(std::move(handler))
+    {
+        target->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        handler(event);
+        return false;
+    }
+
+private:
+    std::function<void(QEvent*)> handler;
+};
+
+QRect viewportRect(const DiffEditor* editor, const QWidget* overlay)
+{
+    return QRect(overlay->mapFromGlobal(editor->viewport()->mapToGlobal(QPoint(0, 0))), editor->viewport()->size());
+}
+
+void paintRangeMarks(QPainter& painter, const QWidget* overlay, const DiffEditor* editor, int start, int count,
+                     ChunkKind kind, bool current)
+{
+    if (editor->isHidden()) {
+        return;
+    }
+    const QRect area = viewportRect(editor, overlay);
+    const int top = area.top() + editor->lineTop(start);
+    painter.save();
+    painter.setClipRect(area);
+    if (count == 0) {
+        painter.fillRect(area.left(), top, area.width(), 1, emphasized(insertionColor(kind), current));
+    } else {
+        const int bottom = area.top() + editor->lineTop(start + count);
+        const QColor edge = emphasized(chunkEdgeColor(kind), current);
+        painter.fillRect(area.left(), top, area.width(), 1, edge);
+        painter.fillRect(area.left(), bottom - 1, area.width(), 1, edge);
+    }
+    painter.restore();
+}
+
 class SideHeader : public QWidget {
 public:
     explicit SideHeader(QWidget* parent) : QWidget(parent)
     {
+        setFont(parent->font());
         setFixedHeight(kHeaderHeight);
     }
 
@@ -200,7 +291,6 @@ public:
         : QWidget(parent), editor(editor), commentBand(withCommentBand ? kCommentBandWidth : 0),
           codeOnRight(codeOnRight)
     {
-        setFont(editor->font());
         setMouseTracking(withCommentBand);
     }
 
@@ -209,9 +299,7 @@ public:
     void setLineCount(int count)
     {
         lineCount = count;
-        const int digits = QString::number(qMax(1, count)).size();
-        const int numbersWidth = digits * QFontMetrics(font()).horizontalAdvance(QLatin1Char('0')) + kNumberPadding;
-        setFixedWidth(numbersWidth + commentBand);
+        applyWidth();
         update();
     }
 
@@ -222,6 +310,14 @@ public:
     }
 
 protected:
+    void changeEvent(QEvent* event) override
+    {
+        if (event->type() == QEvent::FontChange) {
+            applyWidth();
+        }
+        QWidget::changeEvent(event);
+    }
+
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
@@ -280,6 +376,13 @@ protected:
     }
 
 private:
+    void applyWidth()
+    {
+        const int digits = QString::number(qMax(1, lineCount)).size();
+        const int numbersWidth = digits * QFontMetrics(font()).horizontalAdvance(QLatin1Char('0')) + kNumberPadding;
+        setFixedWidth(numbersWidth + commentBand);
+    }
+
     int lineUnder(const QPoint& point) const
     {
         if (commentBand == 0 || point.x() < width() - commentBand || lineCount == 0) {
@@ -339,16 +442,24 @@ private:
         const qreal rt = right->lineTop(chunk.rightStart);
         const qreal rb = right->lineTop(chunk.rightStart + chunk.rightCount);
 
-        QPainterPath path;
-        path.moveTo(0, lt);
-        path.cubicTo(w / 2, lt, w / 2, rt, w, rt);
-        path.lineTo(w, rb);
-        path.cubicTo(w / 2, rb, w / 2, lb, 0, lb);
-        path.closeSubpath();
+        QPainterPath upper;
+        upper.moveTo(0, lt);
+        upper.cubicTo(w / 2, lt, w / 2, rt, w, rt);
+        QPainterPath lower;
+        lower.moveTo(w, rb);
+        lower.cubicTo(w / 2, rb, w / 2, lb, 0, lb);
+        QPainterPath band = upper;
+        band.lineTo(w, rb);
+        band.cubicTo(w / 2, rb, w / 2, lb, 0, lb);
+        band.closeSubpath();
 
-        painter.setPen(current ? QPen(kAccent, 1) : Qt::NoPen);
-        painter.setBrush(chunkColor(chunk.kind));
-        painter.drawPath(path);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(emphasized(chunkColor(chunk.kind), current));
+        painter.drawPath(band);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(emphasized(chunkEdgeColor(chunk.kind), current), 1));
+        painter.drawPath(upper);
+        painter.drawPath(lower);
     }
 
     const DiffEditor* left;
@@ -374,6 +485,7 @@ struct SideBySideDiffView::Private {
     CodeHighlighter* rightHighlighter = nullptr;
     bool leftShown = true;
     bool rightShown = true;
+    ChunkOverlay* overlay = nullptr;
 
     int mapRightToLeft(int rightValue) const;
     void applyHighlights();
@@ -385,12 +497,14 @@ void SideBySideDiffView::Private::applyHighlights()
     QList<QTextEdit::ExtraSelection> leftSelections;
     QList<QTextEdit::ExtraSelection> rightSelections;
 
-    for (const Chunk& chunk : document.chunks) {
+    for (int c = 0; c < document.chunks.size(); ++c) {
+        const Chunk& chunk = document.chunks.at(c);
+        const QColor fill = emphasized(chunkColor(chunk.kind), c == currentChunk);
         for (int i = 0; i < chunk.leftCount; ++i) {
-            leftSelections.append(lineSelection(leftEditor->document()->findBlockByNumber(chunk.leftStart + i), chunkColor(chunk.kind)));
+            leftSelections.append(lineSelection(leftEditor->document()->findBlockByNumber(chunk.leftStart + i), fill));
         }
         for (int i = 0; i < chunk.rightCount; ++i) {
-            rightSelections.append(lineSelection(rightEditor->document()->findBlockByNumber(chunk.rightStart + i), chunkColor(chunk.kind)));
+            rightSelections.append(lineSelection(rightEditor->document()->findBlockByNumber(chunk.rightStart + i), fill));
         }
         if (chunk.kind != ChunkKind::Modified) {
             continue;
@@ -471,6 +585,7 @@ void SideBySideDiffView::Private::refresh()
     leftEditor->verticalScrollBar()->setValue(0);
     rightEditor->verticalScrollBar()->setValue(0);
     strip->update();
+    overlay->update();
 }
 
 int SideBySideDiffView::Private::mapRightToLeft(int rightValue) const
@@ -538,19 +653,47 @@ SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std
     layout->addWidget(d->rightGutter, 1, 3);
     layout->addWidget(d->rightEditor, 1, 4);
 
+    d->overlay = new ChunkOverlay(this);
+    d->overlay->setGeometry(rect());
+    d->overlay->raise();
+    d->overlay->paintMarks = [p = d.get()](QPainter& painter) {
+        for (int i = 0; i < p->document.chunks.size(); ++i) {
+            const Chunk& chunk = p->document.chunks.at(i);
+            const bool current = i == p->currentChunk;
+            paintRangeMarks(painter, p->overlay, p->leftEditor, chunk.leftStart, chunk.leftCount, chunk.kind, current);
+            paintRangeMarks(painter, p->overlay, p->rightEditor, chunk.rightStart, chunk.rightCount, chunk.kind, current);
+        }
+    };
+
     d->rightGutter->onAddComment = [this](int line) { emit addCommentRequested(line); };
 
     connect(d->leftEditor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
         d->leftGutter->update();
         d->rightGutter->update();
         d->strip->update();
+        d->overlay->update();
     });
     connect(d->rightEditor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
         d->leftEditor->verticalScrollBar()->setValue(d->mapRightToLeft(value));
         d->leftGutter->update();
         d->rightGutter->update();
         d->strip->update();
+        d->overlay->update();
     });
+
+    new EventTap(this, [this](QEvent* event) {
+        if (event->type() == QEvent::Resize) {
+            d->overlay->setGeometry(rect());
+        } else if (event->type() == QEvent::FontChange) {
+            d->leftEditor->setFont(font());
+            d->rightEditor->setFont(font());
+            d->leftGutter->setFont(font());
+            d->rightGutter->setFont(font());
+            d->strip->update();
+            d->overlay->update();
+        }
+    });
+    setFont(editorFont());
 }
 
 SideBySideDiffView::~SideBySideDiffView() = default;
@@ -576,6 +719,8 @@ void SideBySideDiffView::goToChunk(int index)
     }
     d->currentChunk = index;
     d->strip->currentChunk = index;
+    d->applyHighlights();
+    d->overlay->update();
     const Chunk& chunk = d->document.chunks.at(index);
     DiffEditor* scroller = d->rightShown ? d->rightEditor : d->leftEditor;
     const int line = d->rightShown ? chunk.rightStart : chunk.leftStart;

@@ -1,3 +1,5 @@
+#include "app/island.h"
+#include "app/theme.h"
 #include "diff/sidebysidediffview.h"
 
 #include <QApplication>
@@ -5,6 +7,7 @@
 #include <QPalette>
 #include <QStatusBar>
 #include <QTimer>
+#include <QVBoxLayout>
 
 #include <cstring>
 
@@ -109,6 +112,9 @@ DiffDocument buildSample()
             QStringLiteral("    return first + second + third * 2;"),
             QStringLiteral("}")});
     same(QString());
+    change(ChunkKind::Removed, {QStringLiteral("// nota antiga")}, {});
+    same(QString());
+    change(ChunkKind::Added, {}, {QStringLiteral("// nota nova")});
     same(QStringLiteral("// fim do arquivo"));
     return doc;
 }
@@ -133,11 +139,16 @@ int main(int argc, char** argv)
     window.setWindowTitle(QStringLiteral("Belka diff demo"));
     window.resize(1300, 800);
     QPalette pal = window.palette();
-    pal.setColor(QPalette::Window, QColor("#1E1F22"));
+    pal.setColor(QPalette::Window, belka::theme::chrome);
     window.setPalette(pal);
 
-    auto* view = new belka::diff::SideBySideDiffView(&window);
-    window.setCentralWidget(view);
+    auto* view = new belka::diff::SideBySideDiffView;
+    auto* central = new QWidget(&window);
+    auto* layout = new QVBoxLayout(central);
+    layout->setContentsMargins(belka::theme::islandGap, belka::theme::islandGap, belka::theme::islandGap,
+                               belka::theme::islandGap);
+    layout->addWidget(new belka::app::Island(view, central));
+    window.setCentralWidget(central);
     QObject::connect(view, &belka::diff::SideBySideDiffView::currentChunkChanged, &window,
                      [&window](int index, int count) {
                          window.statusBar()->showMessage(

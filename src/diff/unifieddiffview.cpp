@@ -32,6 +32,27 @@ const QColor kAddedLine("#294436");
 const QColor kRemovedLine("#3C3E42");
 const QColor kAddedMark("#73BD79");
 const QColor kAccent("#3574F0");
+const QColor kModifiedEdge("#3B5E8C");
+const QColor kAddedEdge("#4B7046");
+const QColor kRemovedEdge("#5A5D63");
+
+QColor chunkEdgeColor(ChunkKind kind)
+{
+    switch (kind) {
+    case ChunkKind::Modified:
+        return kModifiedEdge;
+    case ChunkKind::Added:
+        return kAddedEdge;
+    case ChunkKind::Removed:
+        return kRemovedEdge;
+    }
+    return kModifiedEdge;
+}
+
+QColor emphasized(const QColor& color, bool current)
+{
+    return current ? color.lighter(112) : color;
+}
 
 constexpr int kNumberPadding = 16;
 constexpr int kPrefixWidth = 14;
@@ -97,7 +118,6 @@ public:
         setReadOnly(true);
         setLineWrapMode(NoWrap);
         setFrameShape(NoFrame);
-        setFont(editorFont());
         QPalette pal = palette();
         pal.setColor(QPalette::Base, theme::island);
         pal.setColor(QPalette::Text, kEditorText);
@@ -132,12 +152,65 @@ private:
     }
 };
 
+class ChunkOverlay : public QWidget {
+public:
+    explicit ChunkOverlay(QWidget* parent) : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+    std::function<void(QPainter&)> paintMarks;
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        if (paintMarks) {
+            paintMarks(painter);
+        }
+    }
+};
+
+class EventTap : public QObject {
+public:
+    EventTap(QObject* target, std::function<void(QEvent*)> handler) : QObject(target), handler(std::move(handler))
+    {
+        target->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        handler(event);
+        return false;
+    }
+
+private:
+    std::function<void(QEvent*)> handler;
+};
+
+void paintRegionMarks(QPainter& painter, const QWidget* overlay, const DiffEditor* editor, int first, int size,
+                      ChunkKind kind, bool current)
+{
+    if (size <= 0 || editor->isHidden()) {
+        return;
+    }
+    const QRect area(overlay->mapFromGlobal(editor->viewport()->mapToGlobal(QPoint(0, 0))), editor->viewport()->size());
+    const int top = area.top() + editor->lineTop(first);
+    const int bottom = area.top() + editor->lineTop(first + size);
+    const QColor edge = emphasized(chunkEdgeColor(kind), current);
+    painter.save();
+    painter.setClipRect(area);
+    painter.fillRect(area.left(), top, area.width(), 1, edge);
+    painter.fillRect(area.left(), bottom - 1, area.width(), 1, edge);
+    painter.restore();
+}
+
 class UnifiedGutter : public QWidget {
 public:
     UnifiedGutter(DiffEditor* editor, const QList<Row>* rows, QWidget* parent)
         : QWidget(parent), editor(editor), rows(rows)
     {
-        setFont(editor->font());
         setMouseTracking(true);
         updateLayout(1);
     }
@@ -146,6 +219,7 @@ public:
 
     void updateLayout(int maxLineNumber)
     {
+        maxLine = maxLineNumber;
         const int digits = QString::number(qMax(1, maxLineNumber)).size();
         numberWidth = digits * QFontMetrics(font()).horizontalAdvance(QLatin1Char('0')) + kNumberPadding;
         setFixedWidth(2 * numberWidth + kPrefixWidth + kCommentBandWidth);
@@ -153,6 +227,14 @@ public:
     }
 
 protected:
+    void changeEvent(QEvent* event) override
+    {
+        if (event->type() == QEvent::FontChange) {
+            updateLayout(maxLine);
+        }
+        QWidget::changeEvent(event);
+    }
+
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
@@ -241,6 +323,7 @@ private:
     DiffEditor* editor;
     const QList<Row>* rows;
     int numberWidth = 0;
+    int maxLine = 1;
     int hoveredLine = -1;
 };
 
@@ -254,6 +337,7 @@ struct UnifiedDiffView::Private {
     DiffEditor* editor = nullptr;
     UnifiedGutter* gutter = nullptr;
     CodeHighlighter* highlighter = nullptr;
+    ChunkOverlay* overlay = nullptr;
 
     void buildRows();
     void applyHighlights();
@@ -295,12 +379,14 @@ void UnifiedDiffView::Private::applyHighlights()
     QTextDocument* doc = editor->document();
     QList<QTextEdit::ExtraSelection> selections;
 
-    for (int i = 0; i < rows.size(); ++i) {
-        const Row& row = rows.at(i);
-        if (row.kind == RowKind::Context) {
-            continue;
+    for (int c = 0; c < document.chunks.size(); ++c) {
+        const Chunk& chunk = document.chunks.at(c);
+        const int first = chunkFirstRow.at(c);
+        const int size = chunk.leftCount + chunk.rightCount;
+        for (int i = first; i < first + size; ++i) {
+            const QColor base = rows.at(i).kind == RowKind::Removed ? kRemovedLine : kAddedLine;
+            selections.append(lineSelection(doc->findBlockByNumber(i), emphasized(base, c == currentChunk)));
         }
-        selections.append(lineSelection(doc->findBlockByNumber(i), row.kind == RowKind::Removed ? kRemovedLine : kAddedLine));
     }
 
     for (int c = 0; c < document.chunks.size(); ++c) {
@@ -340,12 +426,15 @@ void UnifiedDiffView::Private::refresh()
     gutter->updateLayout(static_cast<int>(qMax(document.leftLines.size(), document.rightLines.size())));
     applyHighlights();
     editor->verticalScrollBar()->setValue(0);
+    overlay->update();
 }
 
 UnifiedDiffView::UnifiedDiffView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
 {
     d->editor = new DiffEditor(this);
     d->gutter = new UnifiedGutter(d->editor, &d->rows, this);
+    d->editor->setObjectName(QStringLiteral("diffEditor"));
+    d->gutter->setObjectName(QStringLiteral("lineGutter"));
 
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -353,9 +442,34 @@ UnifiedDiffView::UnifiedDiffView(QWidget* parent) : QWidget(parent), d(std::make
     layout->addWidget(d->gutter);
     layout->addWidget(d->editor, 1);
 
+    d->overlay = new ChunkOverlay(this);
+    d->overlay->setGeometry(rect());
+    d->overlay->raise();
+    d->overlay->paintMarks = [p = d.get()](QPainter& painter) {
+        for (int c = 0; c < p->document.chunks.size(); ++c) {
+            const Chunk& chunk = p->document.chunks.at(c);
+            paintRegionMarks(painter, p->overlay, p->editor, p->chunkFirstRow.at(c),
+                             chunk.leftCount + chunk.rightCount, chunk.kind, c == p->currentChunk);
+        }
+    };
+
     d->gutter->onAddComment = [this](int rightLine) { emit addCommentRequested(rightLine); };
 
-    connect(d->editor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { d->gutter->update(); });
+    connect(d->editor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+        d->gutter->update();
+        d->overlay->update();
+    });
+
+    new EventTap(this, [this](QEvent* event) {
+        if (event->type() == QEvent::Resize) {
+            d->overlay->setGeometry(rect());
+        } else if (event->type() == QEvent::FontChange) {
+            d->editor->setFont(font());
+            d->gutter->setFont(font());
+            d->overlay->update();
+        }
+    });
+    setFont(editorFont());
 }
 
 UnifiedDiffView::~UnifiedDiffView() = default;
@@ -383,6 +497,8 @@ void UnifiedDiffView::goToChunk(int index)
         return;
     }
     d->currentChunk = index;
+    d->applyHighlights();
+    d->overlay->update();
     const int visibleLines = qMax(1, d->editor->viewport()->height() / d->editor->lineHeight());
     d->editor->verticalScrollBar()->setValue(qMax(0, d->chunkFirstRow.at(index) - visibleLines / 3));
     emit currentChunkChanged(index, chunkCount());
