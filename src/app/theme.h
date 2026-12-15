@@ -19,6 +19,15 @@ inline const QColor statusBlocked{0xE5, 0xA2, 0x3B};
 inline const QColor statusDone{0x73, 0xBD, 0x79};
 inline const QColor statusIdle{0x8A, 0x91, 0x9C};
 
+inline const QColor chrome{0x26, 0x28, 0x2C};
+inline const QColor island{0x19, 0x1A, 0x1C};
+inline const QColor islandToolbar{0x21, 0x23, 0x26};
+inline const QColor separator{0x32, 0x34, 0x38};
+inline const QColor selection{0x2A, 0x43, 0x71};
+inline const QColor hover{0x2E, 0x30, 0x34};
+constexpr int islandGap = 6;
+constexpr int islandRadius = 8;
+
 QFont monoFont(int pointSize = 10);
 QFont uiFont(int pointSize = 10);
 

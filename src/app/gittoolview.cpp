@@ -13,6 +13,7 @@
 #include <QCursor>
 #include <QEnterEvent>
 #include <QFontMetrics>
+
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHash>
