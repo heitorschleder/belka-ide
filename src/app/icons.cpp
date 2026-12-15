@@ -41,6 +41,7 @@ const char* fileName(Icon which)
     case Icon::WindowMaximize: return "window-maximize";
     case Icon::WindowRestore: return "window-restore";
     case Icon::WindowClose: return "window-close";
+    case Icon::Settings: return "settings";
     }
     return "";
 }
