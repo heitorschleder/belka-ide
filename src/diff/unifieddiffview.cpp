@@ -1,21 +1,363 @@
 #include "diff/unifieddiffview.h"
 
+#include "diff/worddiff.h"
+
+#include <QColor>
+#include <QFontDatabase>
+#include <QFontMetrics>
+#include <QHBoxLayout>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QScrollBar>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextEdit>
+
+#include <functional>
+
 namespace belka::diff {
+
+namespace {
+
+const QColor kEditorBg("#1E1F22");
+const QColor kEditorText("#BCBEC4");
+const QColor kGutterText("#7F8691");
+const QColor kModifiedWord("#2F5585");
+const QColor kAddedLine("#294436");
+const QColor kRemovedLine("#3C3E42");
+const QColor kAddedMark("#73BD79");
+const QColor kAccent("#3574F0");
+
+constexpr int kNumberPadding = 16;
+constexpr int kPrefixWidth = 14;
+constexpr int kCommentBandWidth = 18;
+
+enum class RowKind { Context, Removed, Added };
+
+struct Row {
+    RowKind kind = RowKind::Context;
+    int leftLine = -1;
+    int rightLine = -1;
+    QString text;
+};
+
+QFont editorFont()
+{
+    if (QFontDatabase::families().contains(QStringLiteral("JetBrains Mono"))) {
+        QFont font(QStringLiteral("JetBrains Mono"), 10);
+        font.setStyleHint(QFont::Monospace);
+        return font;
+    }
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setPointSize(10);
+    return font;
+}
+
+QTextEdit::ExtraSelection lineSelection(const QTextBlock& block, const QColor& color)
+{
+    QTextEdit::ExtraSelection selection;
+    selection.format.setBackground(color);
+    selection.format.setProperty(QTextFormat::FullWidthSelection, true);
+    selection.cursor = QTextCursor(block);
+    selection.cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    return selection;
+}
+
+QTextEdit::ExtraSelection wordSelection(const QTextBlock& block, const Range& range)
+{
+    QTextEdit::ExtraSelection selection;
+    selection.format.setBackground(kModifiedWord);
+    const int textLength = block.length() - 1;
+    const int start = qBound(0, range.start, textLength);
+    const int end = qBound(start, range.start + range.length, textLength);
+    selection.cursor = QTextCursor(block);
+    selection.cursor.setPosition(block.position() + start);
+    selection.cursor.setPosition(block.position() + end, QTextCursor::KeepAnchor);
+    return selection;
+}
+
+class DiffEditor : public QPlainTextEdit {
+public:
+    explicit DiffEditor(QWidget* parent) : QPlainTextEdit(parent)
+    {
+        setReadOnly(true);
+        setLineWrapMode(NoWrap);
+        setFrameShape(NoFrame);
+        setFont(editorFont());
+        QPalette pal = palette();
+        pal.setColor(QPalette::Base, kEditorBg);
+        pal.setColor(QPalette::Text, kEditorText);
+        setPalette(pal);
+    }
+
+    int lineTop(int line) const
+    {
+        const QTextBlock block = document()->findBlockByNumber(line);
+        if (block.isValid()) {
+            return qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
+        }
+        const QTextBlock last = document()->findBlockByNumber(document()->blockCount() - 1);
+        return qRound(blockBoundingGeometry(last).translated(contentOffset()).bottom());
+    }
+
+    int lineHeight() const { return fontMetrics().lineSpacing(); }
+
+    int firstVisibleLine() const { return firstVisibleBlock().blockNumber(); }
+
+    int lineAtY(int y) const { return cursorForPosition(QPoint(0, y)).blockNumber(); }
+};
+
+class UnifiedGutter : public QWidget {
+public:
+    UnifiedGutter(DiffEditor* editor, const QList<Row>* rows, QWidget* parent)
+        : QWidget(parent), editor(editor), rows(rows)
+    {
+        setFont(editor->font());
+        setMouseTracking(true);
+        updateLayout(1);
+    }
+
+    std::function<void(int)> onAddComment;
+
+    void updateLayout(int maxLineNumber)
+    {
+        const int digits = QString::number(qMax(1, maxLineNumber)).size();
+        numberWidth = digits * QFontMetrics(font()).horizontalAdvance(QLatin1Char('0')) + kNumberPadding;
+        setFixedWidth(2 * numberWidth + kPrefixWidth + kCommentBandWidth);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), kEditorBg);
+        painter.setFont(font());
+        const int lh = editor->lineHeight();
+        const int count = static_cast<int>(rows->size());
+        for (int line = editor->firstVisibleLine(); line < count; ++line) {
+            const int top = editor->lineTop(line);
+            if (top > height()) {
+                break;
+            }
+            if (top + lh < 0) {
+                continue;
+            }
+            const Row& row = rows->at(line);
+            painter.setPen(kGutterText);
+            if (row.leftLine >= 0) {
+                painter.drawText(QRect(0, top, numberWidth - 8, lh), Qt::AlignRight | Qt::AlignVCenter,
+                                 QString::number(row.leftLine + 1));
+            }
+            if (row.rightLine >= 0) {
+                painter.drawText(QRect(numberWidth, top, numberWidth - 8, lh), Qt::AlignRight | Qt::AlignVCenter,
+                                 QString::number(row.rightLine + 1));
+            }
+            const QRect prefixRect(2 * numberWidth, top, kPrefixWidth, lh);
+            if (row.kind == RowKind::Removed) {
+                painter.drawText(prefixRect, Qt::AlignCenter, QStringLiteral("-"));
+            } else if (row.kind == RowKind::Added) {
+                painter.setPen(kAddedMark);
+                painter.drawText(prefixRect, Qt::AlignCenter, QStringLiteral("+"));
+            }
+        }
+        if (hoveredLine >= 0 && hoveredLine < count) {
+            const qreal top = editor->lineTop(hoveredLine);
+            const QRectF button(width() - kCommentBandWidth / 2.0 - 7, top + lh / 2.0 - 7, 14, 14);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(kAccent);
+            painter.drawRoundedRect(button, 3, 3);
+            painter.setPen(Qt::white);
+            painter.drawText(button, Qt::AlignCenter, QStringLiteral("+"));
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        const int line = commentableLineUnder(event->position().toPoint());
+        if (line != hoveredLine) {
+            hoveredLine = line;
+            update();
+        }
+    }
+
+    void leaveEvent(QEvent*) override
+    {
+        hoveredLine = -1;
+        update();
+    }
+
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        const int line = commentableLineUnder(event->position().toPoint());
+        if (line >= 0 && onAddComment) {
+            onAddComment(rows->at(line).rightLine);
+        }
+    }
+
+private:
+    int commentableLineUnder(const QPoint& point) const
+    {
+        const int count = static_cast<int>(rows->size());
+        if (point.x() < width() - kCommentBandWidth || count == 0) {
+            return -1;
+        }
+        const int line = editor->lineAtY(point.y());
+        if (line < 0 || line >= count || point.y() >= editor->lineTop(count)) {
+            return -1;
+        }
+        return rows->at(line).rightLine >= 0 ? line : -1;
+    }
+
+    DiffEditor* editor;
+    const QList<Row>* rows;
+    int numberWidth = 0;
+    int hoveredLine = -1;
+};
+
+}
 
 struct UnifiedDiffView::Private {
     DiffDocument document;
+    QList<Row> rows;
+    QList<int> chunkFirstRow;
+    int currentChunk = -1;
+    DiffEditor* editor = nullptr;
+    UnifiedGutter* gutter = nullptr;
+
+    void buildRows();
+    void applyHighlights();
+    void refresh();
 };
 
-UnifiedDiffView::UnifiedDiffView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>()) {}
+void UnifiedDiffView::Private::buildRows()
+{
+    rows.clear();
+    chunkFirstRow.clear();
+    int left = 0;
+    int right = 0;
+    auto addContext = [&] {
+        rows.append({RowKind::Context, left, right, document.rightLines.value(right)});
+        ++left;
+        ++right;
+    };
+    for (const Chunk& chunk : document.chunks) {
+        while (right < chunk.rightStart && right < document.rightLines.size()) {
+            addContext();
+        }
+        chunkFirstRow.append(static_cast<int>(rows.size()));
+        for (int i = 0; i < chunk.leftCount; ++i) {
+            rows.append({RowKind::Removed, chunk.leftStart + i, -1, document.leftLines.value(chunk.leftStart + i)});
+        }
+        for (int i = 0; i < chunk.rightCount; ++i) {
+            rows.append({RowKind::Added, -1, chunk.rightStart + i, document.rightLines.value(chunk.rightStart + i)});
+        }
+        left = chunk.leftStart + chunk.leftCount;
+        right = chunk.rightStart + chunk.rightCount;
+    }
+    while (right < document.rightLines.size()) {
+        addContext();
+    }
+}
+
+void UnifiedDiffView::Private::applyHighlights()
+{
+    QTextDocument* doc = editor->document();
+    QList<QTextEdit::ExtraSelection> selections;
+
+    for (int i = 0; i < rows.size(); ++i) {
+        const Row& row = rows.at(i);
+        if (row.kind == RowKind::Context) {
+            continue;
+        }
+        selections.append(lineSelection(doc->findBlockByNumber(i), row.kind == RowKind::Removed ? kRemovedLine : kAddedLine));
+    }
+
+    for (int c = 0; c < document.chunks.size(); ++c) {
+        const Chunk& chunk = document.chunks.at(c);
+        if (chunk.kind != ChunkKind::Modified) {
+            continue;
+        }
+        const int first = chunkFirstRow.at(c);
+        const int paired = qMin(chunk.leftCount, chunk.rightCount);
+        for (int i = 0; i < paired; ++i) {
+            const WordDiff words = wordDiff(document.leftLines.value(chunk.leftStart + i),
+                                            document.rightLines.value(chunk.rightStart + i));
+            for (const Range& range : words.oldRanges) {
+                selections.append(wordSelection(doc->findBlockByNumber(first + i), range));
+            }
+            for (const Range& range : words.newRanges) {
+                selections.append(wordSelection(doc->findBlockByNumber(first + chunk.leftCount + i), range));
+            }
+        }
+    }
+
+    editor->setExtraSelections(selections);
+}
+
+void UnifiedDiffView::Private::refresh()
+{
+    QStringList texts;
+    for (const Row& row : rows) {
+        texts.append(row.text);
+    }
+    editor->setPlainText(texts.join(QLatin1Char('\n')));
+    gutter->updateLayout(static_cast<int>(qMax(document.leftLines.size(), document.rightLines.size())));
+    applyHighlights();
+    editor->verticalScrollBar()->setValue(0);
+}
+
+UnifiedDiffView::UnifiedDiffView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
+{
+    d->editor = new DiffEditor(this);
+    d->gutter = new UnifiedGutter(d->editor, &d->rows, this);
+
+    auto* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(d->gutter);
+    layout->addWidget(d->editor, 1);
+
+    d->gutter->onAddComment = [this](int rightLine) { emit addCommentRequested(rightLine); };
+
+    connect(d->editor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { d->gutter->update(); });
+}
+
 UnifiedDiffView::~UnifiedDiffView() = default;
 
-void UnifiedDiffView::setDocument(const DiffDocument& document) { d->document = document; }
+void UnifiedDiffView::setDocument(const DiffDocument& document)
+{
+    d->document = document;
+    d->buildRows();
+    d->currentChunk = document.chunks.isEmpty() ? -1 : 0;
+    d->refresh();
+    emit currentChunkChanged(d->currentChunk, chunkCount());
+}
+
 const DiffDocument& UnifiedDiffView::document() const { return d->document; }
-int UnifiedDiffView::rowCount() const { return 0; }
-int UnifiedDiffView::chunkCount() const { return 0; }
-int UnifiedDiffView::currentChunk() const { return -1; }
-void UnifiedDiffView::goToChunk(int) {}
-void UnifiedDiffView::nextChunk() {}
-void UnifiedDiffView::previousChunk() {}
+
+int UnifiedDiffView::rowCount() const { return static_cast<int>(d->rows.size()); }
+
+int UnifiedDiffView::chunkCount() const { return static_cast<int>(d->document.chunks.size()); }
+
+int UnifiedDiffView::currentChunk() const { return d->currentChunk; }
+
+void UnifiedDiffView::goToChunk(int index)
+{
+    if (index < 0 || index >= chunkCount()) {
+        return;
+    }
+    d->currentChunk = index;
+    const int visibleLines = qMax(1, d->editor->viewport()->height() / d->editor->lineHeight());
+    d->editor->verticalScrollBar()->setValue(qMax(0, d->chunkFirstRow.at(index) - visibleLines / 3));
+    emit currentChunkChanged(index, chunkCount());
+}
+
+void UnifiedDiffView::nextChunk() { goToChunk(d->currentChunk + 1); }
+
+void UnifiedDiffView::previousChunk() { goToChunk(d->currentChunk - 1); }
 
 }
