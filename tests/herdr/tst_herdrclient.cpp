@@ -105,6 +105,8 @@ private:
             QJsonObject response = snapshotFixture();
             response.insert(QLatin1String("id"), id);
             client->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
+            client->flush();
+            client->disconnectFromServer();
         } else if (method == QLatin1String("events.subscribe")) {
             subscriber = client;
             const QJsonObject response {

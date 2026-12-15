@@ -48,10 +48,13 @@ struct HerdrClient::Private {
     {
         retire(request);
         request = std::make_unique<QLocalSocket>(q);
-        QObject::connect(request.get(), &QLocalSocket::connected, q, [this] { requestSnapshot(); });
+        requestBuffer.clear();
+        QObject::connect(request.get(), &QLocalSocket::connected, q, [this] {
+            request->write(encodeRequest(QStringLiteral("snapshot-%1").arg(++requestCounter), QStringLiteral("session.snapshot")));
+        });
         QObject::connect(request.get(), &QLocalSocket::readyRead, q, [this] { onRequestReadyRead(); });
-        QObject::connect(request.get(), &QLocalSocket::errorOccurred, q, [this] { onLost(); });
-        QObject::connect(request.get(), &QLocalSocket::disconnected, q, [this] { onLost(); });
+        QObject::connect(request.get(), &QLocalSocket::errorOccurred, q, [this] { onRequestClosed(); });
+        QObject::connect(request.get(), &QLocalSocket::disconnected, q, [this] { onRequestClosed(); });
         request->connectToServer(socketPath);
     }
 
@@ -73,11 +76,15 @@ struct HerdrClient::Private {
             snapshotPending = true;
             return;
         }
-        if (!request || request->state() != QLocalSocket::ConnectedState) {
-            return;
-        }
         snapshotInFlight = true;
-        request->write(encodeRequest(QStringLiteral("snapshot-%1").arg(++requestCounter), QStringLiteral("session.snapshot")));
+        connectRequest();
+    }
+
+    // herdr answers one request per connection and then closes it.
+    void onRequestClosed()
+    {
+        if (snapshotInFlight)
+            onLost();
     }
 
     void sendSubscribe()
@@ -217,7 +224,7 @@ HerdrClient::HerdrClient(QObject* parent) : QObject(parent), d(std::make_unique<
     d->retryTimer.setSingleShot(true);
     d->retryTimer.setInterval(kRetryDelayMs);
     connect(&d->structuralDebounce, &QTimer::timeout, this, [this] { d->requestSnapshot(); });
-    connect(&d->retryTimer, &QTimer::timeout, this, [this] { d->connectRequest(); });
+    connect(&d->retryTimer, &QTimer::timeout, this, [this] { d->requestSnapshot(); });
 }
 
 HerdrClient::~HerdrClient()
@@ -243,7 +250,7 @@ void HerdrClient::start(const QString& socketPath)
     stop();
     d->socketPath = socketPath;
     d->running = true;
-    d->connectRequest();
+    d->requestSnapshot();
 }
 
 void HerdrClient::stop()
