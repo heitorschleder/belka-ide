@@ -39,22 +39,45 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 
 ## Requisitos
 
-- herdr 0.9.5 ou superior, disponível em https://herdr.dev.
-- Linux como alvo inicial.
+- herdr 0.9.5 ou superior, disponível em https://herdr.dev. A Belka não traz o herdr: instale-o à parte.
+- Linux como alvo inicial (Ubuntu 24.04 e derivados primeiro).
 
-## Como compilar
+## Instalar
 
-Linux (Ubuntu 24.04 ou derivados):
+O jeito mais simples é o AppImage, publicado na página de releases do GitHub:
+
+1. Baixe `Belka_IDE-x86_64.AppImage`.
+2. Dê permissão de execução e rode:
 
 ```
-sudo apt install cmake ninja-build qt6-base-dev qt6-svg-dev libgit2-dev libvterm-dev
-cmake -S . -B build -G Ninja
-cmake --build build
-ctest --test-dir build
-./build/src/app/belka-ide
+chmod +x Belka_IDE-x86_64.AppImage
+./Belka_IDE-x86_64.AppImage
 ```
+
+Lembre que o [herdr](https://herdr.dev) é obrigatório para ver os agentes. Sem ele, a IDE abre, mas as listas ficam vazias.
+
+## Compilar do código
+
+Instale as dependências de build (no Ubuntu 24.04 e derivados, use `--yes` para instalar pelo apt; sem ele, o script só mostra o comando):
+
+```
+scripts/install-deps.sh
+```
+
+Depois compile e rode:
+
+```
+scripts/build.sh            # release (padrão); use --debug para depuração
+scripts/run.sh              # compila se preciso e abre a IDE
+```
+
+Os testes ficam em `ctest --test-dir build --output-on-failure`.
 
 Com o herdr rodando, a IDE se conecta sozinha ao socket dele.
+
+## Sem o herdr
+
+Se o herdr não estiver instalado ou não estiver rodando, a Belka abre normalmente, sem agentes: a barra de status mostra "herdr · desconectado", o seletor de space mostra "sem space" e as listas do console ficam vazias. `scripts/run.sh` avisa no terminal que falta o herdr, sem bloquear a execução.
 
 ## Documentação
 

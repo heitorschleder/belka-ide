@@ -1,0 +1,47 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: scripts/install-deps.sh --yes
+      - name: Build (release)
+        run: scripts/build.sh --release
+      - name: Install into AppDir
+        run: cmake --install build --prefix AppDir/usr
+      - name: Download linuxdeploy
+        run: |
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage linuxdeploy-plugin-qt-x86_64.AppImage
+      - name: Build AppImage
+        env:
+          QMAKE: /usr/lib/qt6/bin/qmake
+          EXTRA_QT_MODULES: svg
+          LDAI_OUTPUT: Belka_IDE-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          ./linuxdeploy-x86_64.AppImage --appdir AppDir \
+            --executable AppDir/usr/bin/belka-ide \
+            --desktop-file AppDir/usr/share/applications/belka-ide.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/belka-ide.svg \
+            --plugin qt --output appimage
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Belka_IDE-x86_64.AppImage
+          path: Belka_IDE-x86_64.AppImage
+      - name: Publish to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Belka_IDE-x86_64.AppImage

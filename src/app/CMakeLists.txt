@@ -16,3 +16,8 @@ target_link_libraries(belka_app PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent bel
 
 add_executable(belka-ide main.cpp)
 target_link_libraries(belka-ide PRIVATE belka_app)
+
+include(GNUInstallDirs)
+install(TARGETS belka-ide RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ${CMAKE_SOURCE_DIR}/packaging/belka-ide.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES ${CMAKE_SOURCE_DIR}/assets/logo-classico.svg RENAME belka-ide.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
