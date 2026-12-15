@@ -96,6 +96,9 @@ private slots:
     void sidebarStateIsRestored();
     void shortcutTogglesSidebar();
     void sidebarSnapshots();
+    void sectionHeadersCollapseLists();
+    void sectionStateIsRestored();
+    void sectionSnapshots();
 };
 
 void TestConsoleView::initTestCase()
@@ -109,6 +112,8 @@ void TestConsoleView::init()
 {
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     settings.remove(QStringLiteral("console/sidebarCollapsed"));
+    settings.remove(QStringLiteral("console/spacesCollapsed"));
+    settings.remove(QStringLiteral("console/agentsCollapsed"));
 }
 
 void TestConsoleView::initialSelection()
@@ -331,6 +336,77 @@ void TestConsoleView::sidebarSnapshots()
     view.setSidebarCollapsed(true);
     QTest::qWait(50);
     QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("14-sidebar-fechada.png"))));
+}
+
+void TestConsoleView::sectionHeadersCollapseLists()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    auto* agents = view.findChild<QListWidget*>(QStringLiteral("agentList"));
+    auto* spaces = view.findChild<QListWidget*>(QStringLiteral("spaceList"));
+    auto* agentsHeader = view.findChild<QWidget*>(QStringLiteral("agentsSection"));
+    auto* spacesHeader = view.findChild<QWidget*>(QStringLiteral("spacesSection"));
+    QVERIFY(agentsHeader && spacesHeader);
+
+    QVERIFY(agents->isVisibleTo(&view));
+    QTest::mouseClick(agentsHeader, Qt::LeftButton);
+    QVERIFY(!agents->isVisibleTo(&view));
+    QTest::mouseClick(agentsHeader, Qt::LeftButton);
+    QVERIFY(agents->isVisibleTo(&view));
+
+    QVERIFY(spaces->isVisibleTo(&view));
+    QTest::mouseClick(spacesHeader, Qt::LeftButton);
+    QVERIFY(!spaces->isVisibleTo(&view));
+    QVERIFY(!view.findChild<QWidget*>(QStringLiteral("sidebarFooter"))->isVisibleTo(&view));
+    QTest::mouseClick(spacesHeader, Qt::LeftButton);
+    QVERIFY(spaces->isVisibleTo(&view));
+}
+
+void TestConsoleView::sectionStateIsRestored()
+{
+    {
+        QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+        settings.setValue(QStringLiteral("console/agentsCollapsed"), true);
+    }
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QVERIFY(!view.findChild<QListWidget*>(QStringLiteral("agentList"))->isVisibleTo(&view));
+    QVERIFY(view.findChild<QListWidget*>(QStringLiteral("spaceList"))->isVisibleTo(&view));
+
+    QTest::mouseClick(view.findChild<QWidget*>(QStringLiteral("agentsSection")), Qt::LeftButton);
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    QVERIFY(!settings.value(QStringLiteral("console/agentsCollapsed")).toBool());
+}
+
+void TestConsoleView::sectionSnapshots()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar os PNGs das seções");
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("17-normal.png"))));
+
+    QTest::mouseClick(view.findChild<QWidget*>(QStringLiteral("agentsSection")), Qt::LeftButton);
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("17-agents-recolhido.png"))));
 }
 
 QTEST_MAIN(TestConsoleView)
