@@ -8,21 +8,27 @@
 #include "theme.h"
 
 #include <QButtonGroup>
+#include <QCursor>
+#include <QFontMetrics>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLayout>
+#include <QLayoutItem>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QStackedWidget>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
-#include <QCursor>
 #include <QVBoxLayout>
+#include <QtConcurrent>
 
 #include <algorithm>
-#include <optional>
 
 namespace belka::app {
 
@@ -130,6 +136,169 @@ QString statsText(const git::FileChange& change)
              QString::number(change.deletions));
 }
 
+
+constexpr int kMaxSideLines = 5000;
+constexpr int kTargetPillWidth = 140;
+constexpr int kLeftTextMargin = 8;
+
+struct TargetResult {
+    bool opened = false;
+    QString error;
+    QString branch;
+    QString shortBase;
+    QList<git::FileChange> changes;
+};
+
+struct FileResult {
+    QString error;
+    bool binary = false;
+    int lines = 0;
+    diff::DiffDocument document;
+};
+
+TargetResult loadTarget(const QString& worktree, const QString& baseRef)
+{
+    TargetResult result;
+    QString error;
+    auto repo = git::Repository::open(worktree, &error);
+    if (!repo) {
+        result.error = error;
+        return result;
+    }
+    result.opened = true;
+    result.branch = repo->currentBranch();
+    if (const auto base = repo->mergeBase(baseRef))
+        result.shortBase = base->left(7);
+    error.clear();
+    result.changes = repo->changes(baseRef, &error);
+    result.error = error;
+    return result;
+}
+
+FileResult loadFileDiff(const QString& worktree, const QString& baseRef, const QString& path)
+{
+    FileResult result;
+    QString error;
+    auto repo = git::Repository::open(worktree, &error);
+    if (!repo) {
+        result.error = error.isEmpty() ? QStringLiteral("Repositório indisponível") : error;
+        return result;
+    }
+    const auto fileDiff = repo->fileDiff(baseRef, path, &error);
+    if (!fileDiff) {
+        result.error = error.isEmpty() ? QStringLiteral("Arquivo indisponível") : error;
+        return result;
+    }
+    if (fileDiff->change.binary) {
+        result.binary = true;
+        return result;
+    }
+    diff::DiffDocument document = git::toDocument(*fileDiff);
+    result.lines = qMax(document.leftLines.size(), document.rightLines.size());
+    if (result.lines > kMaxSideLines)
+        return result;
+    result.document = std::move(document);
+    return result;
+}
+
+class ElidedLabel : public QLabel {
+public:
+    explicit ElidedLabel(QWidget* parent) : QLabel(parent)
+    {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+    void setFullText(const QString& text)
+    {
+        fullText = text;
+        setToolTip(text);
+        refreshElision();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QLabel::resizeEvent(event);
+        refreshElision();
+    }
+
+private:
+    void refreshElision()
+    {
+        QLabel::setText(fontMetrics().elidedText(fullText, Qt::ElideMiddle, contentsRect().width()));
+    }
+
+    QString fullText;
+};
+
+class FlowLayout : public QLayout {
+public:
+    explicit FlowLayout(QWidget* parent) : QLayout(parent)
+    {
+        setContentsMargins(0, 0, 0, 0);
+    }
+
+    ~FlowLayout() override
+    {
+        while (QLayoutItem* item = takeAt(0))
+            delete item;
+    }
+
+    void addItem(QLayoutItem* item) override { items.append(item); }
+    int count() const override { return items.size(); }
+    QLayoutItem* itemAt(int index) const override { return items.value(index); }
+
+    QLayoutItem* takeAt(int index) override
+    {
+        return index >= 0 && index < items.size() ? items.takeAt(index) : nullptr;
+    }
+
+    Qt::Orientations expandingDirections() const override { return {}; }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override { return layoutHeight(QRect(0, 0, width, 0), true); }
+
+    void setGeometry(const QRect& rect) override
+    {
+        QLayout::setGeometry(rect);
+        layoutHeight(rect, false);
+    }
+
+    QSize sizeHint() const override { return minimumSize(); }
+
+    QSize minimumSize() const override
+    {
+        QSize size;
+        for (const QLayoutItem* item : items)
+            size = size.expandedTo(item->minimumSize());
+        const QMargins m = contentsMargins();
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom());
+    }
+
+private:
+    int layoutHeight(const QRect& rect, bool testOnly) const
+    {
+        const int gap = spacing() < 0 ? 6 : spacing();
+        int x = rect.x();
+        int y = rect.y();
+        int lineHeight = 0;
+        for (QLayoutItem* item : items) {
+            const QSize hint = item->sizeHint();
+            if (x + hint.width() > rect.right() && lineHeight > 0) {
+                x = rect.x();
+                y += lineHeight + gap;
+                lineHeight = 0;
+            }
+            if (!testOnly)
+                item->setGeometry(QRect(QPoint(x, y), hint));
+            x += hint.width() + gap;
+            lineHeight = qMax(lineHeight, hint.height());
+        }
+        return y + lineHeight - rect.y();
+    }
+
+    QList<QLayoutItem*> items;
+};
+
 }
 
 struct GitToolView::Private {
@@ -139,15 +308,18 @@ struct GitToolView::Private {
     QList<ReviewTarget> targets;
     QList<QPushButton*> targetButtons;
     QHash<QString, QSet<QString>> reviewed;
-    std::optional<git::Repository> repo;
     QString currentPane;
     QString currentFile;
+    QString branch;
     QString shortBase;
     bool documentShown = false;
+    bool loading = false;
+    int targetGeneration = 0;
+    int fileGeneration = 0;
 
-    QHBoxLayout* targetLayout = nullptr;
+    FlowLayout* targetLayout = nullptr;
     QButtonGroup* targetGroup = nullptr;
-    QLabel* branchLabel = nullptr;
+    ElidedLabel* branchLabel = nullptr;
     QLabel* worktreeLabel = nullptr;
     QTreeWidget* tree = nullptr;
     QLabel* tabLabel = nullptr;
@@ -188,9 +360,12 @@ struct GitToolView::Private {
         }
         targetButtons.clear();
         for (const auto& target : targets) {
-            auto* button = makeButton(target.name, QStringLiteral("targetButton"), true);
+            auto* button = makeButton(QString(), QStringLiteral("targetButton"), true);
+            button->setText(button->fontMetrics().elidedText(target.name, Qt::ElideMiddle, kTargetPillWidth));
+            button->setToolTip(target.name);
             button->setProperty("paneId", target.paneId);
             targetGroup->addButton(button);
+            button->setChecked(target.paneId == currentPane);
             targetLayout->addWidget(button);
             targetButtons.append(button);
             QObject::connect(button, &QPushButton::clicked, q, [this, paneId = target.paneId] {
@@ -198,20 +373,28 @@ struct GitToolView::Private {
                     openTarget(paneId, false);
             });
         }
-        targetLayout->addStretch();
     }
 
     void updateBranch()
     {
         const ReviewTarget* target = currentTarget();
         if (!target) {
-            branchLabel->clear();
+            branchLabel->setFullText(QString());
             worktreeLabel->clear();
             return;
         }
-        const QString branch = repo ? repo->currentBranch() : QStringLiteral("—");
-        branchLabel->setText(QStringLiteral("%1 → %2").arg(branch, target->baseRef));
+        branchLabel->setFullText(QStringLiteral("%1 → %2").arg(branch, target->baseRef));
         worktreeLabel->setText(target->worktree);
+    }
+
+    void showLoading()
+    {
+        const QSignalBlocker blocker(tree);
+        tree->clear();
+        auto* item = new QTreeWidgetItem(tree);
+        item->setText(kNameColumn, QStringLiteral("Carregando…"));
+        item->setFlags(Qt::NoItemFlags);
+        item->setForeground(kNameColumn, theme::textDim);
     }
 
     void openTarget(const QString& paneId, bool keepFile)
@@ -224,33 +407,46 @@ struct GitToolView::Private {
         const bool changed = paneId != currentPane;
         currentPane = paneId;
         for (QPushButton* button : targetButtons)
-            if (button->property("paneId").toString() == paneId)
-                button->setChecked(true);
+            button->setChecked(button->property("paneId").toString() == paneId);
 
-        QString error;
-        repo = git::Repository::open(target->worktree, &error);
+        const int generation = ++targetGeneration;
+        branch = QStringLiteral("…");
         shortBase.clear();
-        QList<git::FileChange> changes;
-        if (repo) {
-            error.clear();
-            changes = repo->changes(target->baseRef, &error);
-            if (const auto base = repo->mergeBase(target->baseRef))
-                shortBase = base->left(7);
-        }
-
-        updateBranch();
-        populateTree(changes);
         currentFile.clear();
-        if (!repo || !error.isEmpty())
-            showMessage(error.isEmpty() ? QStringLiteral("Repositório indisponível") : error);
-        else if (changes.isEmpty())
+        loading = true;
+        updateBranch();
+        showLoading();
+        updateControls();
+        if (changed)
+            emit q->currentTargetChanged(paneId);
+
+        auto* watcher = new QFutureWatcher<TargetResult>(q);
+        QObject::connect(watcher, &QFutureWatcher<TargetResult>::finished, q,
+                         [this, watcher, generation, previousFile] {
+                             if (generation == targetGeneration)
+                                 applyTarget(watcher->result(), previousFile);
+                             watcher->deleteLater();
+                         });
+        const QString worktree = target->worktree;
+        const QString baseRef = target->baseRef;
+        watcher->setFuture(QtConcurrent::run([worktree, baseRef] { return loadTarget(worktree, baseRef); }));
+    }
+
+    void applyTarget(const TargetResult& result, const QString& previousFile)
+    {
+        loading = false;
+        branch = result.opened ? result.branch : QStringLiteral("—");
+        shortBase = result.shortBase;
+        updateBranch();
+        populateTree(result.changes);
+        currentFile.clear();
+        if (!result.opened || !result.error.isEmpty())
+            showMessage(result.error.isEmpty() ? QStringLiteral("Repositório indisponível") : result.error);
+        else if (result.changes.isEmpty())
             showMessage(QStringLiteral("Nenhuma alteração"));
         else
             selectRow(std::max(0, rowOf(previousFile)));
         updateControls();
-
-        if (changed)
-            emit q->currentTargetChanged(paneId);
     }
 
     void clear()
@@ -258,7 +454,9 @@ struct GitToolView::Private {
         currentPane.clear();
         currentFile.clear();
         shortBase.clear();
-        repo.reset();
+        branch.clear();
+        ++targetGeneration;
+        loading = false;
         populateTree({});
         updateBranch();
         showMessage(QStringLiteral("Nenhuma alteração"));
@@ -352,27 +550,42 @@ struct GitToolView::Private {
     void loadFile(const QString& path)
     {
         currentFile = path;
-        documentShown = false;
+        const int fileGen = ++fileGeneration;
+        const int targetGen = targetGeneration;
         const ReviewTarget* target = currentTarget();
-        if (!repo || !target || path.isEmpty()) {
+        if (!target || path.isEmpty()) {
             showMessage(QStringLiteral("Nenhuma alteração"));
             updateControls();
             return;
         }
 
-        QString error;
-        const auto fileDiff = repo->fileDiff(target->baseRef, path, &error);
-        if (!fileDiff) {
-            showMessage(error.isEmpty() ? QStringLiteral("Arquivo indisponível") : error);
-        } else if (fileDiff->change.binary) {
+        updateControls();
+        const QString worktree = target->worktree;
+        const QString baseRef = target->baseRef;
+        auto* watcher = new QFutureWatcher<FileResult>(q);
+        QObject::connect(watcher, &QFutureWatcher<FileResult>::finished, q,
+                         [this, watcher, targetGen, fileGen] {
+                             if (targetGen == targetGeneration && fileGen == fileGeneration)
+                                 applyFile(watcher->result());
+                             watcher->deleteLater();
+                         });
+        watcher->setFuture(QtConcurrent::run([worktree, baseRef, path] { return loadFileDiff(worktree, baseRef, path); }));
+    }
+
+    void applyFile(const FileResult& result)
+    {
+        if (!result.error.isEmpty()) {
+            showMessage(result.error);
+        } else if (result.binary) {
             showMessage(QStringLiteral("Arquivo binário"));
+        } else if (result.lines > kMaxSideLines) {
+            showMessage(QStringLiteral("Arquivo grande demais para o diff lado a lado (%1 linhas)").arg(result.lines));
         } else {
-            const diff::DiffDocument document = git::toDocument(*fileDiff);
-            sideView->setDocument(document);
-            unifiedView->setDocument(document);
+            sideView->setDocument(result.document);
+            unifiedView->setDocument(result.document);
             documentShown = true;
             showDocument();
-            if (!document.chunks.isEmpty()) {
+            if (!result.document.chunks.isEmpty()) {
                 sideView->goToChunk(0);
                 unifiedView->goToChunk(0);
             }
@@ -446,8 +659,8 @@ struct GitToolView::Private {
     void updateControls()
     {
         const ReviewTarget* target = currentTarget();
-        const int count = tree->topLevelItemCount();
-        const int row = currentRow();
+        const int count = loading ? 0 : tree->topLevelItemCount();
+        const int row = loading ? -1 : currentRow();
 
         if (!target)
             tabLabel->setText(QStringLiteral("Revisão"));
@@ -509,14 +722,13 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     headerLayout->addWidget(title);
 
     auto* targetBar = new QWidget(header);
-    d->targetLayout = new QHBoxLayout(targetBar);
-    d->targetLayout->setContentsMargins(0, 0, 0, 0);
+    d->targetLayout = new FlowLayout(targetBar);
     d->targetLayout->setSpacing(6);
     headerLayout->addWidget(targetBar);
     d->targetGroup = new QButtonGroup(this);
     d->targetGroup->setExclusive(true);
 
-    d->branchLabel = makeLabel(QString());
+    d->branchLabel = new ElidedLabel(header);
     d->worktreeLabel = makeLabel(QString(), true);
     d->worktreeLabel->setWordWrap(true);
     auto* branchRow = new QHBoxLayout;
@@ -615,6 +827,7 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->sideView = new diff::SideBySideDiffView(d->stack);
     d->unifiedView = new diff::UnifiedDiffView(d->stack);
     d->messageLabel = makeLabel(QString());
+    d->messageLabel->setObjectName(QStringLiteral("gitMessage"));
     d->messageLabel->setAlignment(Qt::AlignCenter);
     d->messageLabel->setWordWrap(true);
     d->stack->addWidget(d->sideView);
@@ -632,8 +845,9 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(d->sideView, &diff::SideBySideDiffView::currentChunkChanged, this, [this] { d->updateControls(); });
     connect(d->unifiedView, &diff::UnifiedDiffView::currentChunkChanged, this, [this] { d->updateControls(); });
     connect(d->tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current) {
-        if (current)
-            d->loadFile(current->data(kNameColumn, kPathRole).toString());
+        const QString path = current ? current->data(kNameColumn, kPathRole).toString() : QString();
+        if (!path.isEmpty())
+            d->loadFile(path);
     });
     connect(d->tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
         if (column != kNameColumn)
@@ -662,14 +876,31 @@ GitToolView::~GitToolView() = default;
 
 void GitToolView::setTargets(const QList<ReviewTarget>& targets)
 {
+    const auto sameTargets = [](const QList<ReviewTarget>& a, const QList<ReviewTarget>& b) {
+        if (a.size() != b.size())
+            return false;
+        for (qsizetype i = 0; i < a.size(); ++i) {
+            if (a.at(i).paneId != b.at(i).paneId || a.at(i).name != b.at(i).name
+                || a.at(i).worktree != b.at(i).worktree || a.at(i).baseRef != b.at(i).baseRef)
+                return false;
+        }
+        return true;
+    };
+    if (sameTargets(d->targets, targets))
+        return;
+
+    const ReviewTarget* previous = d->currentTarget();
+    const ReviewTarget before = previous ? *previous : ReviewTarget{};
     d->targets = targets;
     d->rebuildTargetButtons();
-    if (d->findTarget(d->currentPane))
-        d->openTarget(d->currentPane, true);
-    else if (!targets.isEmpty())
+    if (const ReviewTarget* next = d->currentTarget()) {
+        if (next->worktree != before.worktree || next->baseRef != before.baseRef)
+            d->openTarget(d->currentPane, true);
+    } else if (!targets.isEmpty()) {
         d->openTarget(targets.first().paneId, false);
-    else
+    } else {
         d->clear();
+    }
 }
 
 void GitToolView::showTarget(const QString& paneId)
@@ -689,7 +920,7 @@ QString GitToolView::currentFile() const
 
 int GitToolView::fileCount() const
 {
-    return d->tree->topLevelItemCount();
+    return d->loading ? 0 : d->tree->topLevelItemCount();
 }
 
 int GitToolView::reviewedCount() const
