@@ -1,16 +1,160 @@
 #include "toolrail.h"
 
+#include "icons.h"
+
+#include <QButtonGroup>
+#include <QFontMetrics>
+#include <QPainter>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <array>
+
 namespace belka::app {
+
+namespace {
+
+constexpr int kRailWidth = 44;
+constexpr int kButtonSize = 36;
+constexpr int kMargin = 4;
+constexpr int kSpacing = 4;
+constexpr int kIconSize = 18;
+constexpr int kBadgeHeight = 14;
+constexpr int kBadgeInset = 2;
+constexpr int kBadgePadding = 8;
+
+const QColor kIconIdle{0x9D, 0xA0, 0xA8};
+const QColor kIconActive{0xFF, 0xFF, 0xFF};
+const QColor kBadgeText{0x1E, 0x1F, 0x22};
+
+icons::Icon iconFor(ToolRail::Tool tool)
+{
+    switch (tool) {
+    case ToolRail::Tool::Console: return icons::Icon::Terminal;
+    case ToolRail::Tool::Git: return icons::Icon::GitCompare;
+    case ToolRail::Tool::Channel: return icons::Icon::Message;
+    }
+    return icons::Icon::Terminal;
+}
+
+QString labelFor(ToolRail::Tool tool)
+{
+    switch (tool) {
+    case ToolRail::Tool::Console: return QStringLiteral("Console");
+    case ToolRail::Tool::Git: return QStringLiteral("Git");
+    case ToolRail::Tool::Channel: return QStringLiteral("Canal");
+    }
+    return {};
+}
+
+void applyIcon(QToolButton* button, ToolRail::Tool tool)
+{
+    button->setIcon(icons::icon(iconFor(tool), button->isChecked() ? kIconActive : kIconIdle, kIconSize));
+}
+
+class ToolButton : public QToolButton {
+public:
+    explicit ToolButton(QWidget* parent) : QToolButton(parent) {}
+
+    void setBadge(int count, const QColor& color)
+    {
+        count_ = count;
+        badgeColor_ = color;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QToolButton::paintEvent(event);
+        if (count_ <= 0)
+            return;
+
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QFont font = painter.font();
+        font.setPixelSize(10);
+        font.setBold(true);
+        painter.setFont(font);
+
+        const QString text = QString::number(count_);
+        const int width = std::max(kBadgeHeight, QFontMetrics(font).horizontalAdvance(text) + kBadgePadding);
+        const QRect rect(this->width() - kBadgeInset - width, kBadgeInset, width, kBadgeHeight);
+
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(badgeColor_);
+        painter.drawRoundedRect(rect, kBadgeHeight / 2.0, kBadgeHeight / 2.0);
+        painter.setPen(kBadgeText);
+        painter.drawText(rect, Qt::AlignCenter, text);
+    }
+
+private:
+    int count_ = 0;
+    QColor badgeColor_;
+};
+
+}
 
 struct ToolRail::Private {
     Tool current = Tool::Console;
+    std::array<ToolButton*, 3> buttons{};
+    QButtonGroup group;
 };
 
-ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>()) {}
+ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
+{
+    setFixedWidth(kRailWidth);
+    setObjectName(QStringLiteral("toolRail"));
+    setAttribute(Qt::WA_StyledBackground);
+    setStyleSheet(QStringLiteral("#toolRail { background: #2B2D30; border-right: 1px solid #1A1B1E; }"));
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
+    layout->setSpacing(kSpacing);
+
+    const std::array<Tool, 3> tools{Tool::Console, Tool::Git, Tool::Channel};
+    for (const Tool tool : tools) {
+        const int index = static_cast<int>(tool);
+        auto* button = new ToolButton(this);
+        button->setCheckable(true);
+        button->setToolTip(labelFor(tool));
+        button->setFixedSize(kButtonSize, kButtonSize);
+        button->setIconSize(QSize(kIconSize, kIconSize));
+        button->setStyleSheet(QStringLiteral(
+            "QToolButton { border: none; border-radius: 6px; background: transparent; }"
+            "QToolButton:hover:!checked { background: #393B40; }"
+            "QToolButton:checked { background: #3574F0; }"));
+        d->buttons[index] = button;
+        d->group.addButton(button, index);
+        layout->addWidget(button);
+        applyIcon(button, tool);
+
+        connect(button, &QToolButton::toggled, this, [button, tool] { applyIcon(button, tool); });
+        connect(button, &QToolButton::clicked, this, [this, tool] {
+            d->current = tool;
+            emit toolSelected(tool);
+        });
+    }
+    d->group.setExclusive(true);
+    layout->addStretch(1);
+
+    setCurrent(Tool::Console);
+}
+
 ToolRail::~ToolRail() = default;
 
-void ToolRail::setCurrent(Tool tool) { d->current = tool; }
+void ToolRail::setCurrent(Tool tool)
+{
+    d->current = tool;
+    d->buttons[static_cast<int>(tool)]->setChecked(true);
+}
+
 ToolRail::Tool ToolRail::current() const { return d->current; }
-void ToolRail::setBadge(Tool, int, const QColor&) {}
+
+void ToolRail::setBadge(Tool tool, int count, const QColor& color)
+{
+    d->buttons[static_cast<int>(tool)]->setBadge(count, color);
+}
 
 }
