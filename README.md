@@ -40,7 +40,7 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 ## Requisitos
 
 - herdr 0.9.5 ou superior, disponível em https://herdr.dev. A Belka não traz o herdr: instale-o à parte.
-- Linux como alvo inicial (Ubuntu 24.04 e derivados primeiro).
+- Linux (Ubuntu 24.04 e derivados primeiro) e macOS (Apple Silicon).
 
 ## Instalar
 
@@ -55,6 +55,26 @@ chmod +x Belka_IDE-x86_64.AppImage
 ```
 
 Lembre que o [herdr](https://herdr.dev) é obrigatório para ver os agentes. Sem ele, a IDE abre, mas as listas ficam vazias.
+
+## macOS
+
+Baixe `Belka_IDE-macos-arm64.dmg` na página de releases, abra-o e arraste o Belka IDE para a pasta Aplicativos.
+
+O app não é assinado (o projeto não tem conta de desenvolvedor Apple). Na primeira vez, abra-o com o botão direito sobre o ícone e escolha **Abrir**. Se o macOS ainda bloquear, rode no Terminal:
+
+```
+xattr -dr com.apple.quarantine "/Applications/Belka IDE.app"
+```
+
+O herdr também é obrigatório no macOS: instale-o em https://herdr.dev.
+
+Para compilar no macOS, use os mesmos scripts (dependências pelo Homebrew):
+
+```
+scripts/install-deps.sh --yes
+scripts/build.sh
+scripts/run.sh
+```
 
 ## Compilar do código
 
