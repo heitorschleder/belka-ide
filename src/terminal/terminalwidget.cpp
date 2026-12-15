@@ -28,7 +28,7 @@ using Scrollback = std::deque<std::vector<VTermScreenCell>>;
 using Range = std::pair<QPoint, QPoint>;
 
 constexpr std::size_t kMaxScrollback = 5000;
-constexpr int kWheelLinesPerStep = 3;
+constexpr int kWheelUnitsPerLine = 40;
 
 const QColor kBackground {QStringLiteral("#1E2127")};
 const QColor kDefaultForeground {QStringLiteral("#C8CCD4")};
@@ -182,6 +182,7 @@ struct TerminalWidget::Private {
     int cols = 80;
     Scrollback scrollback;
     int scrollOffset = 0;
+    int wheelAccumulator = 0;
     QPoint anchor;
     QPoint focus;
     bool selecting = false;
@@ -239,10 +240,14 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
         .bell = nullptr,
         .resize = nullptr,
         .sb_pushline = [](int cols, const VTermScreenCell* cells, void* user) -> int {
-            auto& scrollback = static_cast<TerminalWidget*>(user)->d->scrollback;
+            auto* widget = static_cast<TerminalWidget*>(user);
+            auto& scrollback = widget->d->scrollback;
             scrollback.emplace_back(cells, cells + cols);
             if (scrollback.size() > kMaxScrollback) {
                 scrollback.pop_front();
+            }
+            if (widget->d->scrollOffset > 0) {
+                widget->d->scrollOffset = std::min(widget->d->scrollOffset + 1, static_cast<int>(scrollback.size()));
             }
             return 1;
         },
@@ -368,9 +373,6 @@ int TerminalWidget::scrollOffset() const { return d->scrollOffset; }
 void TerminalWidget::feed(const QByteArray& bytes)
 {
     vterm_input_write(d->vt, bytes.constData(), static_cast<size_t>(bytes.size()));
-    if (!bytes.isEmpty()) {
-        d->scrollOffset = 0;
-    }
     update();
 }
 
@@ -646,9 +648,11 @@ void TerminalWidget::mouseDoubleClickEvent(QMouseEvent* event)
 
 void TerminalWidget::wheelEvent(QWheelEvent* event)
 {
-    const int steps = event->angleDelta().y() / 120;
+    d->wheelAccumulator += event->angleDelta().y();
+    const int lines = d->wheelAccumulator / kWheelUnitsPerLine;
+    d->wheelAccumulator -= lines * kWheelUnitsPerLine;
     const int maxOffset = static_cast<int>(d->scrollback.size());
-    d->scrollOffset = std::clamp(d->scrollOffset + steps * kWheelLinesPerStep, 0, maxOffset);
+    d->scrollOffset = std::clamp(d->scrollOffset + lines, 0, maxOffset);
     update();
     event->accept();
 }

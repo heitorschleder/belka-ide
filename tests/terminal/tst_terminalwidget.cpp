@@ -87,6 +87,8 @@ void TstTerminalWidget::wheelScrollsHistory()
     QApplication::sendEvent(&widget, &wheel);
     QCOMPARE(widget.scrollOffset(), 3);
     widget.feed("x");
+    QCOMPARE(widget.scrollOffset(), 3);
+    QTest::keyClick(&widget, Qt::Key_A);
     QCOMPARE(widget.scrollOffset(), 0);
 }
 
