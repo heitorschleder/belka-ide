@@ -29,8 +29,10 @@ public:
     int fileCount() const;
     int reviewedCount() const;
     void refresh();
+    void setPendingCommentCount(int count);
 
 signals:
+    void commentRequested(const QString& file, int line, const QString& lineText, const QPoint& globalPos);
     void currentTargetChanged(const QString& paneId);
     void sendReviewRequested(const QString& paneId);
     void approveRequested(const QString& paneId);

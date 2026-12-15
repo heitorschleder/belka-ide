@@ -17,6 +17,7 @@
 #include <QStackedWidget>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QCursor>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -50,6 +51,11 @@ QString gitToolStyleSheet()
         QLabel[dim="true"] { color: %4; }
         QLabel#gitTab { background: %5; padding: 3px 8px; }
         QPushButton#footerButton { background: %6; color: white; border: none; border-radius: 4px; padding: 5px 12px; }
+        QPushButton#footerButton:disabled { background: #393B40; color: %4; }
+        QWidget#gitDiffArea QPushButton { background: %2; color: %3; border: 1px solid #393B40; border-radius: 4px; padding: 3px 10px; }
+        QWidget#gitDiffArea QPushButton:hover { background: #393B40; }
+        QWidget#gitDiffArea QPushButton:checked { background: %5; }
+        QWidget#gitDiffArea QPushButton:disabled { color: #4E5157; }
         QTreeWidget#gitTree { background: %2; color: %3; border: none; }
         QTreeWidget#gitTree::item:selected { background: %7; }
     )")
@@ -105,6 +111,8 @@ struct GitToolView::Private {
     QLabel* fileCountLabel = nullptr;
     QLabel* chunkLabel = nullptr;
     QLabel* messageLabel = nullptr;
+    QLabel* pendingLabel = nullptr;
+    QPushButton* sendButton = nullptr;
     QPushButton* prevChunkButton = nullptr;
     QPushButton* nextChunkButton = nullptr;
     QPushButton* prevFileButton = nullptr;
@@ -318,6 +326,10 @@ struct GitToolView::Private {
             unifiedView->setDocument(document);
             documentShown = true;
             showDocument();
+            if (!document.chunks.isEmpty()) {
+                sideView->goToChunk(0);
+                unifiedView->goToChunk(0);
+            }
         }
         updateControls();
     }
@@ -469,10 +481,13 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tree->header()->setSectionResizeMode(kStatsColumn, QHeaderView::ResizeToContents);
     sideLayout->addWidget(d->tree, 1);
 
-    sideLayout->addWidget(makeLabel(QStringLiteral("Comentários pendentes: 0")));
+    d->pendingLabel = makeLabel(QStringLiteral("Comentários pendentes: 0"));
+    sideLayout->addWidget(d->pendingLabel);
 
     auto* footer = new QHBoxLayout;
     auto* sendButton = makeButton(QStringLiteral("Enviar revisão (0)"), QStringLiteral("footerButton"));
+    d->sendButton = sendButton;
+    sendButton->setEnabled(false);
     auto* approveButton = makeButton(QStringLiteral("Aprovar"), QStringLiteral("footerButton"));
     footer->addWidget(sendButton);
     footer->addWidget(approveButton);
@@ -536,6 +551,12 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     areaLayout->addWidget(d->stack, 1);
     layout->addWidget(diffArea, 1);
 
+    auto requestComment = [this](int line) {
+        const QStringList& lines = d->sideView->document().rightLines;
+        emit commentRequested(d->currentFile, line, line >= 0 && line < lines.size() ? lines.at(line) : QString(), QCursor::pos());
+    };
+    connect(d->sideView, &diff::SideBySideDiffView::addCommentRequested, this, requestComment);
+    connect(d->unifiedView, &diff::UnifiedDiffView::addCommentRequested, this, requestComment);
     connect(d->sideView, &diff::SideBySideDiffView::currentChunkChanged, this, [this] { d->updateControls(); });
     connect(d->unifiedView, &diff::UnifiedDiffView::currentChunkChanged, this, [this] { d->updateControls(); });
     connect(d->tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current) {
@@ -608,6 +629,13 @@ void GitToolView::refresh()
 {
     if (!d->currentPane.isEmpty())
         d->openTarget(d->currentPane, true);
+}
+
+void GitToolView::setPendingCommentCount(int count)
+{
+    d->pendingLabel->setText(QStringLiteral("Comentários pendentes: %1").arg(count));
+    d->sendButton->setText(QStringLiteral("Enviar revisão (%1)").arg(count));
+    d->sendButton->setEnabled(count > 0);
 }
 
 }
