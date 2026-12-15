@@ -1,0 +1,138 @@
+{
+  "id": "r1",
+  "result": {
+    "type": "session_snapshot",
+    "snapshot": {
+      "version": "0.9.5",
+      "protocol": 22,
+      "focused_workspace_id": "w1",
+      "focused_tab_id": "w1:t1",
+      "focused_pane_id": "w1:p1",
+      "workspaces": [
+        {
+          "workspace_id": "w1",
+          "label": "demo-app",
+          "number": 1,
+          "focused": true,
+          "agent_status": "working",
+          "active_tab_id": "w1:t1",
+          "pane_count": 3,
+          "tab_count": 3
+        },
+        {
+          "workspace_id": "w2",
+          "label": "docs-site",
+          "number": 2,
+          "focused": false,
+          "agent_status": "blocked",
+          "active_tab_id": "w2:t1",
+          "pane_count": 1,
+          "tab_count": 1
+        },
+        {
+          "workspace_id": "w3",
+          "label": "scratch",
+          "number": 3,
+          "focused": false,
+          "agent_status": "unknown",
+          "active_tab_id": "w3:t1",
+          "pane_count": 1,
+          "tab_count": 1
+        }
+      ],
+      "tabs": [],
+      "panes": [],
+      "layouts": [],
+      "agents": [
+        {
+          "agent": "claude",
+          "agent_session": {
+            "agent": "claude",
+            "kind": "id",
+            "source": "herdr:claude",
+            "value": "00000000-0000-0000-0000-000000000001"
+          },
+          "agent_status": "working",
+          "completion_seq": 10,
+          "cwd": "/home/user/src/demo-app",
+          "focused": true,
+          "foreground_cwd": "/home/user/src/demo-app",
+          "pane_id": "w1:p1",
+          "revision": 3,
+          "state_change_seq": 10,
+          "tab_id": "w1:t1",
+          "terminal_id": "term_w1_p1",
+          "terminal_title": "* alpha",
+          "terminal_title_stripped": "alpha",
+          "workspace_id": "w1"
+        },
+        {
+          "agent": "claude",
+          "agent_session": {
+            "agent": "claude",
+            "kind": "id",
+            "source": "herdr:claude",
+            "value": "00000000-0000-0000-0000-000000000002"
+          },
+          "agent_status": "done",
+          "completion_seq": 10,
+          "cwd": "/home/user/src/demo-app-wt/beta",
+          "focused": false,
+          "foreground_cwd": "/home/user/src/demo-app-wt/beta",
+          "pane_id": "w1:p2",
+          "revision": 3,
+          "state_change_seq": 10,
+          "tab_id": "w1:t2",
+          "terminal_id": "term_w1_p2",
+          "terminal_title": "* beta",
+          "terminal_title_stripped": "beta",
+          "workspace_id": "w1"
+        },
+        {
+          "agent": "claude",
+          "agent_session": {
+            "agent": "claude",
+            "kind": "id",
+            "source": "herdr:claude",
+            "value": "00000000-0000-0000-0000-000000000003"
+          },
+          "agent_status": "idle",
+          "completion_seq": 10,
+          "cwd": "/home/user/src/demo-app-wt/gamma",
+          "focused": false,
+          "foreground_cwd": "",
+          "pane_id": "w1:p3",
+          "revision": 3,
+          "state_change_seq": 10,
+          "tab_id": "w1:t3",
+          "terminal_id": "term_w1_p3",
+          "terminal_title": "* gamma",
+          "terminal_title_stripped": "gamma",
+          "workspace_id": "w1"
+        },
+        {
+          "agent": "claude",
+          "agent_session": {
+            "agent": "claude",
+            "kind": "id",
+            "source": "herdr:claude",
+            "value": "00000000-0000-0000-0000-000000000001"
+          },
+          "agent_status": "blocked",
+          "completion_seq": 10,
+          "cwd": "/home/user/src/docs-site",
+          "focused": false,
+          "foreground_cwd": "/home/user/src/docs-site",
+          "pane_id": "w2:p1",
+          "revision": 3,
+          "state_change_seq": 10,
+          "tab_id": "w2:t1",
+          "terminal_id": "term_w2_p1",
+          "terminal_title": "* delta",
+          "terminal_title_stripped": "delta",
+          "workspace_id": "w2"
+        }
+      ]
+    }
+  }
+}

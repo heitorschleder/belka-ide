@@ -1,0 +1,33 @@
+#pragma once
+
+#include "git/gittypes.h"
+
+#include <QString>
+
+#include <memory>
+#include <optional>
+
+namespace belka::git {
+
+class Repository {
+public:
+    static std::optional<Repository> open(const QString& path, QString* error = nullptr);
+
+    Repository(Repository&&) noexcept;
+    Repository& operator=(Repository&&) noexcept;
+    ~Repository();
+
+    QString workdir() const;
+    QString currentBranch() const;
+    std::optional<QString> mergeBase(const QString& baseRef) const;
+
+    QList<FileChange> changes(const QString& baseRef, QString* error = nullptr) const;
+    std::optional<FileDiff> fileDiff(const QString& baseRef, const QString& path, QString* error = nullptr) const;
+
+private:
+    Repository();
+    struct Private;
+    std::unique_ptr<Private> d;
+};
+
+}

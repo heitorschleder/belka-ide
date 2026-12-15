@@ -1,0 +1,25 @@
+#pragma once
+
+#include <QColor>
+#include <QFont>
+
+namespace belka::theme {
+
+inline const QColor herdrBackground{0x1E, 0x21, 0x27};
+inline const QColor sidebarSelection{0x34, 0x3B, 0x47};
+inline const QColor tabActive{0x4A, 0x54, 0x66};
+inline const QColor tabInactive{0x26, 0x2A, 0x31};
+inline const QColor text{0xC8, 0xCC, 0xD4};
+inline const QColor textDim{0x7F, 0x86, 0x91};
+inline const QColor editorBackground{0x1E, 0x1F, 0x22};
+inline const QColor panelBackground{0x2B, 0x2D, 0x30};
+inline const QColor accent{0x35, 0x74, 0xF0};
+inline const QColor statusWorking{0x35, 0x74, 0xF0};
+inline const QColor statusBlocked{0xE5, 0xA2, 0x3B};
+inline const QColor statusDone{0x73, 0xBD, 0x79};
+inline const QColor statusIdle{0x8A, 0x91, 0x9C};
+
+QFont monoFont(int pointSize = 10);
+QFont uiFont(int pointSize = 10);
+
+}
