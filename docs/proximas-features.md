@@ -1,10 +1,10 @@
-# Próximas features (depois da V1)
+# Próximas features: V2 (Docker) e V3 (banco de dados)
 
-Pedidas em 15/12/2026. Ainda não têm brief nem data: este documento guarda a ideia e um primeiro desenho do layout, para planejar as telas no protótipo (`docs/prototipo/`) antes de escrever código.
+Pedidas em 15/12/2026. Ordem decidida no mesmo dia: o foco agora é fechar a V1; o Docker é a V2 e o banco de dados é a V3. Ainda não têm brief nem data: este documento guarda a ideia e um primeiro desenho do layout, para planejar as telas no protótipo (`docs/prototipo/`) antes de escrever código.
 
 As duas entram como ferramentas novas na barra de ícones à esquerda, depois de Console, Git e Canal, e seguem o mesmo padrão visual: lateral com lista, área principal, barra de status.
 
-## 1. Docker local
+## V2: Docker local
 
 **Objetivo:** ver e controlar os containers da máquina sem sair da Belka, principalmente os que os agentes sobem para rodar testes (bancos, filas, serviços de apoio).
 
@@ -26,7 +26,7 @@ As duas entram como ferramentas novas na barra de ícones à esquerda, depois de
 
 **Dúvidas:** podman entra junto (API compatível)? Docker remoto (contexto, SSH) fica fora da primeira versão?
 
-## 2. Banco de dados (estilo DBeaver)
+## V3: Banco de dados (estilo DBeaver)
 
 **Objetivo:** consultar e explorar bancos locais e de desenvolvimento, em especial os que os agentes usam nos testes, com a mesma janela.
 

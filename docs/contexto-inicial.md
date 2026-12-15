@@ -132,7 +132,7 @@ As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) est
 
 A partir do passo 3, a ordem e a divisão entre workers estão em `docs/plano-v1.md`.
 
-Depois da V1: ferramenta Docker local e ferramenta de banco de dados (estilo DBeaver), pedidas em 15/12/2026. Ideia e layout proposto em `docs/proximas-features.md`.
+Depois da V1: a V2 traz a ferramenta Docker local e a V3 a de banco de dados (estilo DBeaver), decididas em 15/12/2026. Ideia e layout proposto em `docs/proximas-features.md`.
 
 ## Repositório
 
