@@ -1,5 +1,6 @@
 #include "diff/sidebysidediffview.h"
 
+#include <QPlainTextEdit>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -17,10 +18,33 @@ private slots:
     void navigationStaysWithinBounds();
     void documentWithoutChunks();
     void survivesShowAndGoToChunk();
+    void addedFileShowsOnlyRightSide();
+    void removedFileShowsOnlyLeftSide();
+    void bothSidesReturnForNextDocument();
 
 private:
     static DiffDocument sampleDocument();
+    static DiffDocument addedDocument();
+    static DiffDocument removedDocument();
 };
+
+DiffDocument tst_SideBySideDiffView::addedDocument()
+{
+    DiffDocument doc;
+    doc.rightTitle = QStringLiteral("novo");
+    doc.rightLines = {QStringLiteral("um"), QStringLiteral("dois")};
+    doc.chunks = {Chunk{0, 0, 0, 2, ChunkKind::Added}};
+    return doc;
+}
+
+DiffDocument tst_SideBySideDiffView::removedDocument()
+{
+    DiffDocument doc;
+    doc.leftTitle = QStringLiteral("antigo");
+    doc.leftLines = {QStringLiteral("um"), QStringLiteral("dois")};
+    doc.chunks = {Chunk{0, 2, 0, 0, ChunkKind::Removed}};
+    return doc;
+}
 
 DiffDocument tst_SideBySideDiffView::sampleDocument()
 {
@@ -113,6 +137,41 @@ void tst_SideBySideDiffView::survivesShowAndGoToChunk()
 
     view.goToChunk(2);
     QCOMPARE(view.currentChunk(), 2);
+}
+
+void tst_SideBySideDiffView::addedFileShowsOnlyRightSide()
+{
+    SideBySideDiffView view;
+    view.setDocument(addedDocument());
+
+    QVERIFY(view.findChild<QPlainTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
+    QVERIFY(view.findChild<QWidget*>(QStringLiteral("leftGutter"))->isHidden());
+    QVERIFY(view.findChild<QWidget*>(QStringLiteral("connectorStrip"))->isHidden());
+    QVERIFY(!view.findChild<QPlainTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
+    QVERIFY(!view.findChild<QWidget*>(QStringLiteral("rightGutter"))->isHidden());
+}
+
+void tst_SideBySideDiffView::removedFileShowsOnlyLeftSide()
+{
+    SideBySideDiffView view;
+    view.setDocument(removedDocument());
+
+    QVERIFY(!view.findChild<QPlainTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
+    QVERIFY(!view.findChild<QWidget*>(QStringLiteral("leftGutter"))->isHidden());
+    QVERIFY(view.findChild<QWidget*>(QStringLiteral("connectorStrip"))->isHidden());
+    QVERIFY(view.findChild<QPlainTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
+    QVERIFY(view.findChild<QWidget*>(QStringLiteral("rightGutter"))->isHidden());
+}
+
+void tst_SideBySideDiffView::bothSidesReturnForNextDocument()
+{
+    SideBySideDiffView view;
+    view.setDocument(addedDocument());
+    view.setDocument(sampleDocument());
+
+    QVERIFY(!view.findChild<QPlainTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
+    QVERIFY(!view.findChild<QPlainTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
+    QVERIFY(!view.findChild<QWidget*>(QStringLiteral("connectorStrip"))->isHidden());
 }
 
 QTEST_MAIN(tst_SideBySideDiffView)
