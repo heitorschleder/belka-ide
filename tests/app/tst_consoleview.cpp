@@ -2,10 +2,16 @@
 
 #include "herdr/herdrtypes.h"
 
+#include <QCoreApplication>
+#include <QDir>
 #include <QLabel>
+#include <QListWidget>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QSplitter>
 #include <QTabBar>
+#include <QTemporaryDir>
 #include <QTest>
 
 namespace herdr = belka::herdr;
@@ -72,14 +78,38 @@ QLabel* findLabel(QWidget* root, const QString& prefix)
 class TestConsoleView : public QObject {
     Q_OBJECT
 
+private:
+    QTemporaryDir m_settingsDir;
+
 private slots:
+    void initTestCase();
+    void init();
     void initialSelection();
     void selectWorkspaceSwitchesTabsAndBanner();
     void selectAgentAcrossWorkspaces();
     void reviewBarAndButton();
     void blockedBannerFollowsStatus();
     void snapshotWithoutCurrentPane();
+    void sidebarCollapseEmitsOnlyOnChange();
+    void collapsedSidebarHidesSpaceList();
+    void sidebarSplitsSpacesFromAgents();
+    void sidebarStateIsRestored();
+    void ctrlBTogglesSidebar();
+    void sidebarSnapshots();
 };
+
+void TestConsoleView::initTestCase()
+{
+    QVERIFY(m_settingsDir.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+}
+
+void TestConsoleView::init()
+{
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    settings.remove(QStringLiteral("console/sidebarCollapsed"));
+}
 
 void TestConsoleView::initialSelection()
 {
@@ -92,10 +122,12 @@ void TestConsoleView::initialSelection()
 
     auto* tabs = view.findChild<QTabBar*>();
     QVERIFY(tabs);
-    QCOMPARE(tabs->count(), 3);
+    QCOMPARE(tabs->count(), 4);
     QCOMPARE(tabs->tabText(0), QStringLiteral("alpha"));
     QCOMPARE(tabs->tabText(1), QStringLiteral("beta"));
     QCOMPARE(tabs->tabText(2), QStringLiteral("Term"));
+    QCOMPARE(tabs->tabText(3), QStringLiteral("+"));
+    QVERIFY(!tabs->isTabEnabled(3));
 }
 
 void TestConsoleView::selectWorkspaceSwitchesTabsAndBanner()
@@ -110,9 +142,10 @@ void TestConsoleView::selectWorkspaceSwitchesTabsAndBanner()
 
     QCOMPARE(workspaceSpy.count(), 1);
     QCOMPARE(workspaceSpy.first().first().toString(), QStringLiteral("w2"));
-    QCOMPARE(tabs->count(), 2);
+    QCOMPARE(tabs->count(), 3);
     QCOMPARE(tabs->tabText(0), QStringLiteral("delta"));
     QCOMPARE(tabs->tabText(1), QStringLiteral("Term"));
+    QCOMPARE(tabs->tabText(2), QStringLiteral("+"));
     QCOMPARE(view.currentPaneId(), QStringLiteral("w2:p1"));
 
     QLabel* banner = findLabel(&view, QStringLiteral("Agente aguardando"));
@@ -190,6 +223,114 @@ void TestConsoleView::snapshotWithoutCurrentPane()
 
     QCOMPARE(view.currentWorkspaceId(), QStringLiteral("w1"));
     QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p1"));
+}
+
+void TestConsoleView::sidebarCollapseEmitsOnlyOnChange()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    QSignalSpy spy(&view, &ConsoleView::sidebarCollapsedChanged);
+
+    QVERIFY(!view.isSidebarCollapsed());
+    view.setSidebarCollapsed(true);
+    QVERIFY(view.isSidebarCollapsed());
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.first().first().toBool(), true);
+
+    view.setSidebarCollapsed(true);
+    QCOMPARE(spy.count(), 1);
+
+    view.setSidebarCollapsed(false);
+    QVERIFY(!view.isSidebarCollapsed());
+    QCOMPARE(spy.count(), 2);
+    QCOMPARE(spy.last().first().toBool(), false);
+}
+
+void TestConsoleView::collapsedSidebarHidesSpaceList()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    auto* spaces = view.findChild<QListWidget*>(QStringLiteral("spaceList"));
+    QVERIFY(spaces);
+    QVERIFY(spaces->isVisibleTo(&view));
+
+    view.setSidebarCollapsed(true);
+    QVERIFY(!spaces->isVisibleTo(&view));
+
+    view.setSidebarCollapsed(false);
+    QVERIFY(spaces->isVisibleTo(&view));
+}
+
+void TestConsoleView::sidebarSplitsSpacesFromAgents()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    auto* split = view.findChild<QSplitter*>();
+    QVERIFY(split);
+    QCOMPARE(split->orientation(), Qt::Vertical);
+    QCOMPARE(split->count(), 2);
+    QVERIFY(split->isAncestorOf(view.findChild<QListWidget*>(QStringLiteral("spaceList"))));
+    QVERIFY(split->isAncestorOf(view.findChild<QListWidget*>(QStringLiteral("agentList"))));
+}
+
+void TestConsoleView::sidebarStateIsRestored()
+{
+    {
+        QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+        settings.setValue(QStringLiteral("console/sidebarCollapsed"), true);
+    }
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    QVERIFY(view.isSidebarCollapsed());
+    QVERIFY(!view.findChild<QListWidget*>(QStringLiteral("spaceList"))->isVisibleTo(&view));
+
+    view.setSidebarCollapsed(false);
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    QVERIFY(!settings.value(QStringLiteral("console/sidebarCollapsed")).toBool());
+}
+
+void TestConsoleView::ctrlBTogglesSidebar()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowActive(&view));
+
+    QTest::keyClick(&view, Qt::Key_B, Qt::ControlModifier);
+    QVERIFY(view.isSidebarCollapsed());
+
+    QTest::keyClick(&view, Qt::Key_B, Qt::ControlModifier);
+    QVERIFY(!view.isSidebarCollapsed());
+}
+
+void TestConsoleView::sidebarSnapshots()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar os PNGs da lateral");
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    view.setSidebarCollapsed(false);
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("14-sidebar-aberta.png"))));
+
+    view.setSidebarCollapsed(true);
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("14-sidebar-fechada.png"))));
 }
 
 QTEST_MAIN(TestConsoleView)

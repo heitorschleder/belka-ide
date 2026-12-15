@@ -1,31 +1,49 @@
 #include "consoleview.h"
 
 #include "herdr/herdrtypes.h"
+#include "icons.h"
 #include "terminal/terminalwidget.h"
 #include "theme.h"
 
 #include <QAbstractItemView>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QListWidget>
 #include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
+#include <QSettings>
+#include <QShortcut>
 #include <QSignalBlocker>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTabBar>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace belka::app {
 
 namespace {
 
-constexpr int kSidebarWidth = 260;
-constexpr int kRowHeight = 44;
+constexpr int kSidebarWidth = 290;
+constexpr int kCollapsedWidth = 28;
+constexpr int kSidebarHeaderHeight = 30;
+constexpr int kRowHeight = 36;
+constexpr int kRowMargin = 6;
+constexpr int kRowRadius = 3;
+constexpr int kTabDotSize = 12;
 constexpr int kIdRole = Qt::UserRole;
-constexpr int kSubtitleRole = Qt::UserRole + 1;
-constexpr int kStatusRole = Qt::UserRole + 2;
+constexpr int kLeadRole = Qt::UserRole + 1;
+constexpr int kRestRole = Qt::UserRole + 2;
+constexpr int kSubtitleRole = Qt::UserRole + 3;
+constexpr int kStatusRole = Qt::UserRole + 4;
+constexpr int kAlertRole = Qt::UserRole + 5;
+
+const QColor kIconNeutral(0x9D, 0xA0, 0xA8);
+const QString kSidebarCollapsedKey = QStringLiteral("console/sidebarCollapsed");
 
 QString hex(const QColor& color)
 {
@@ -36,18 +54,23 @@ QString consoleStyleSheet()
 {
     return QStringLiteral(R"(
         QWidget#console { background: %1; }
-        QWidget#sidebar { background: %1; }
+        QWidget#sidebar, QWidget#collapsedStrip { background: %1; border-right: 1px solid #2C3038; }
+        QWidget#sidebarFooter { border-bottom: 1px solid #2C3038; }
+        QSplitter::handle { background: #2C3038; }
         QListWidget { background: %1; border: none; outline: 0; }
         QLabel { color: %2; }
-        QLabel#sectionLabel { color: %3; }
-        QTabBar#consoleTabs::tab { background: %4; color: %2; padding: 6px 14px; border: none; }
-        QTabBar#consoleTabs::tab:selected { background: %5; }
-        QLabel#blockedBanner { background: %6; color: #1E2127; padding: 6px 12px; }
-        QWidget#reviewBar { background: %7; border-top: 1px solid #1A1B1E; }
-        QPushButton#reviewButton { background: %8; color: white; border: none; border-radius: 4px; padding: 4px 12px; }
+        QLabel#sectionLabel, QLabel#sidebarAction { color: %3; }
+        QToolButton#sidebarToggle { background: transparent; border: none; border-radius: 3px; }
+        QToolButton#sidebarToggle:hover { background: #343B47; }
+        QTabBar#consoleTabs::tab { background: %1; color: #9DA0A8; padding: 6px 12px; border: none; }
+        QTabBar#consoleTabs::tab:selected { background: %4; color: %2; font-weight: bold; }
+        QLabel#blockedBanner { background: %5; color: #1E2127; padding: 6px 12px; }
+        QWidget#reviewBar { background: %4; border-top: 1px solid #1A1B1E; }
+        QLabel#reviewLabel { color: #9DA0A8; }
+        QPushButton#reviewButton { background: transparent; color: %6; border: 1px solid %6; border-radius: 2px; padding: 4px 12px; }
     )")
-        .arg(hex(theme::herdrBackground), hex(theme::text), hex(theme::textDim), hex(theme::tabInactive),
-             hex(theme::tabActive), hex(theme::statusBlocked), hex(theme::panelBackground), hex(theme::accent));
+        .arg(hex(theme::herdrBackground), hex(theme::text), hex(theme::textDim), hex(theme::panelBackground),
+             hex(theme::statusBlocked), hex(theme::accent));
 }
 
 QString statusName(herdr::AgentStatus status)
@@ -67,6 +90,21 @@ QString statusName(herdr::AgentStatus status)
     return QStringLiteral("desconhecido");
 }
 
+QString statusGlyph(herdr::AgentStatus status)
+{
+    switch (status) {
+    case herdr::AgentStatus::Working:
+    case herdr::AgentStatus::Blocked:
+        return QStringLiteral("●");
+    case herdr::AgentStatus::Done:
+    case herdr::AgentStatus::Idle:
+        return QStringLiteral("○");
+    case herdr::AgentStatus::Unknown:
+        break;
+    }
+    return QStringLiteral("·");
+}
+
 QColor statusColor(herdr::AgentStatus status)
 {
     switch (status) {
@@ -83,6 +121,17 @@ QColor statusColor(herdr::AgentStatus status)
     return theme::statusIdle;
 }
 
+QIcon statusDot(herdr::AgentStatus status)
+{
+    QPixmap pixmap(kTabDotSize, kTabDotSize);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setFont(theme::monoFont(9));
+    painter.setPen(statusColor(status));
+    painter.drawText(pixmap.rect(), Qt::AlignCenter, statusGlyph(status));
+    return QIcon(pixmap);
+}
+
 QString changesText(int changes)
 {
     if (changes == 1)
@@ -97,6 +146,16 @@ QString filesText(int files)
     return QStringLiteral("%1 arquivos alterados").arg(files);
 }
 
+QString elided(const QFontMetrics& metrics, const QString& text, int width)
+{
+    return metrics.elidedText(text, Qt::ElideRight, qMax(0, width));
+}
+
+QSettings sidebarSettings()
+{
+    return QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+}
+
 class RowDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -109,38 +168,62 @@ public:
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
         const QRect rect = option.rect;
+        const QRect row = rect.adjusted(kRowMargin, 0, -kRowMargin, 0);
+        const auto status = static_cast<herdr::AgentStatus>(index.data(kStatusRole).toInt());
+        const int textLeft = row.left() + 18;
+        const int textWidth = row.right() - textLeft - 4;
+
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        painter->fillRect(rect, option.state.testFlag(QStyle::State_Selected) ? theme::sidebarSelection
-                                                                              : theme::herdrBackground);
+        painter->fillRect(rect, theme::herdrBackground);
+        if (option.state.testFlag(QStyle::State_Selected)) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(theme::sidebarSelection);
+            painter->drawRoundedRect(row, kRowRadius, kRowRadius);
+        }
 
-        const auto status = static_cast<herdr::AgentStatus>(index.data(kStatusRole).toInt());
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(statusColor(status));
-        painter->drawEllipse(QPointF(rect.left() + 16, rect.center().y()), 4.0, 4.0);
+        painter->setFont(theme::monoFont(10));
+        painter->setPen(statusColor(status));
+        painter->drawText(QRect(row.left(), rect.top() + 2, 16, 17), Qt::AlignCenter, statusGlyph(status));
 
-        const int left = rect.left() + 28;
-        const int width = rect.width() - 36;
-
+        QFont bold = theme::monoFont(10);
+        bold.setBold(true);
+        const QFontMetrics boldMetrics(bold);
+        const QString lead = elided(boldMetrics, index.data(kLeadRole).toString(), textWidth);
+        const int leadWidth = boldMetrics.horizontalAdvance(lead);
+        painter->setFont(bold);
         painter->setPen(theme::text);
-        painter->setFont(theme::uiFont(10));
-        const QString title =
-            painter->fontMetrics().elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, width);
-        painter->drawText(QRect(left, rect.top() + 6, width, 18), Qt::AlignLeft | Qt::AlignVCenter, title);
+        painter->drawText(QRect(textLeft, rect.top() + 2, leadWidth, 17), Qt::AlignLeft | Qt::AlignVCenter, lead);
 
+        const QFont regular = theme::monoFont(10);
+        const QFontMetrics regularMetrics(regular);
+        const QString rest = elided(regularMetrics, index.data(kRestRole).toString(), textWidth - leadWidth);
+        painter->setFont(regular);
         painter->setPen(theme::textDim);
-        painter->setFont(theme::uiFont(9));
-        const QString subtitle =
-            painter->fontMetrics().elidedText(index.data(kSubtitleRole).toString(), Qt::ElideRight, width);
-        painter->drawText(QRect(left, rect.top() + 24, width, 16), Qt::AlignLeft | Qt::AlignVCenter, subtitle);
+        painter->drawText(QRect(textLeft + leadWidth, rect.top() + 2, textWidth - leadWidth, 17),
+                          Qt::AlignLeft | Qt::AlignVCenter, rest);
 
+        const QString subtitle = elided(regularMetrics, index.data(kSubtitleRole).toString(), textWidth);
+        painter->setPen(index.data(kAlertRole).toBool() ? theme::statusBlocked : theme::textDim);
+        painter->drawText(QRect(textLeft, rect.top() + 18, textWidth, 16), Qt::AlignLeft | Qt::AlignVCenter,
+                          subtitle);
         painter->restore();
     }
 };
 
-QListWidget* makeList()
+struct RowData {
+    QString id;
+    QString lead;
+    QString rest;
+    QString subtitle;
+    herdr::AgentStatus status;
+    bool alert;
+};
+
+QListWidget* makeList(const QString& name)
 {
     auto* list = new QListWidget;
+    list->setObjectName(name);
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setTextElideMode(Qt::ElideRight);
     list->setItemDelegate(new RowDelegate(list));
@@ -150,21 +233,73 @@ QListWidget* makeList()
     return list;
 }
 
+QWidget* styledWidget(const QString& name)
+{
+    auto* widget = new QWidget;
+    widget->setObjectName(name);
+    widget->setAttribute(Qt::WA_StyledBackground);
+    return widget;
+}
+
 QLabel* sectionLabel(const QString& text)
 {
     auto* label = new QLabel(text);
     label->setObjectName(QStringLiteral("sectionLabel"));
-    label->setContentsMargins(11, 10, 11, 4);
+    label->setFont(theme::monoFont(9));
     return label;
 }
 
-void addRow(QListWidget* list, const QString& title, const QString& subtitle, herdr::AgentStatus status,
-            const QString& id)
+QLabel* actionLabel(const QString& text)
 {
-    auto* item = new QListWidgetItem(title);
-    item->setData(kIdRole, id);
-    item->setData(kSubtitleRole, subtitle);
-    item->setData(kStatusRole, static_cast<int>(status));
+    auto* label = new QLabel(text);
+    label->setObjectName(QStringLiteral("sidebarAction"));
+    label->setFont(theme::monoFont(10));
+    return label;
+}
+
+QToolButton* toggleButton(icons::Icon which, const QString& tooltip)
+{
+    auto* button = new QToolButton;
+    button->setObjectName(QStringLiteral("sidebarToggle"));
+    button->setIcon(icons::icon(which, kIconNeutral, 16));
+    button->setIconSize(QSize(16, 16));
+    button->setFixedSize(24, 24);
+    button->setToolTip(tooltip);
+    button->setCursor(Qt::PointingHandCursor);
+    return button;
+}
+
+QWidget* spaceActionBar()
+{
+    auto* bar = styledWidget(QStringLiteral("sidebarFooter"));
+    auto* layout = new QHBoxLayout(bar);
+    layout->setContentsMargins(12, 6, 12, 6);
+    layout->addWidget(actionLabel(QStringLiteral("novo")));
+    layout->addStretch();
+    layout->addWidget(actionLabel(QStringLiteral("menu")));
+    return bar;
+}
+
+QWidget* agentsHeader()
+{
+    auto* header = new QWidget;
+    auto* layout = new QHBoxLayout(header);
+    layout->setContentsMargins(12, 10, 12, 6);
+    layout->addWidget(sectionLabel(QStringLiteral("agents")));
+    layout->addStretch();
+    layout->addWidget(sectionLabel(QStringLiteral("agrupado")));
+    return header;
+}
+
+void addRow(QListWidget* list, const RowData& data)
+{
+    auto* item = new QListWidgetItem(data.lead + data.rest);
+    item->setData(kIdRole, data.id);
+    item->setData(kLeadRole, data.lead);
+    item->setData(kRestRole, data.rest);
+    item->setData(kSubtitleRole, data.subtitle);
+    item->setData(kStatusRole, static_cast<int>(data.status));
+    item->setData(kAlertRole, data.alert);
     list->addItem(item);
 }
 
@@ -198,12 +333,15 @@ struct ConsoleView::Private {
 
     ConsoleView* q;
     bool attachEnabled = true;
+    bool sidebarCollapsed = false;
     herdr::Snapshot snapshot;
     QHash<QString, int> changeCounts;
     QHash<QString, QString> branches;
     QString workspaceId;
     QString paneId;
 
+    QWidget* sidebar = nullptr;
+    QWidget* collapsedStrip = nullptr;
     QListWidget* spaceList = nullptr;
     QListWidget* agentList = nullptr;
     QTabBar* tabs = nullptr;
@@ -312,16 +450,19 @@ struct ConsoleView::Private {
         showCurrent();
     }
 
+    void applySidebarState()
+    {
+        sidebar->setVisible(!sidebarCollapsed);
+        collapsedStrip->setVisible(sidebarCollapsed);
+    }
+
     void rebuildSpaces()
     {
         const QSignalBlocker blocker(spaceList);
         spaceList->clear();
         for (const herdr::Workspace& ws : snapshot.workspaces) {
-            QString subtitle = QStringLiteral("#%1").arg(ws.number);
             const QString branch = branches.value(firstPaneOf(ws.id));
-            if (!branch.isEmpty())
-                subtitle += QStringLiteral(" · ") + branch;
-            addRow(spaceList, ws.label, subtitle, ws.status, ws.id);
+            addRow(spaceList, RowData{ws.id, ws.label, {}, branch, ws.status, false});
         }
         spaceList->setCurrentRow(rowOf(spaceList, workspaceId));
     }
@@ -331,8 +472,9 @@ struct ConsoleView::Private {
         const QSignalBlocker blocker(agentList);
         agentList->clear();
         for (const herdr::Agent& a : snapshot.agents) {
-            addRow(agentList, spaceLabel(a.workspaceId) + QStringLiteral(" · ") + a.title, agentSubtitle(a),
-                   a.status, a.paneId);
+            addRow(agentList,
+                   RowData{a.paneId, spaceLabel(a.workspaceId), QStringLiteral(" · ") + a.title, agentSubtitle(a),
+                           a.status, a.status == herdr::AgentStatus::Blocked});
         }
         agentList->setCurrentRow(rowOf(agentList, paneId));
     }
@@ -345,13 +487,15 @@ struct ConsoleView::Private {
 
         int current = -1;
         for (const herdr::Agent& a : panesOf(workspaceId)) {
-            const int index = tabs->addTab(a.title);
+            const int index = tabs->addTab(statusDot(a.status), a.title);
             tabs->setTabData(index, a.paneId);
             if (a.paneId == paneId)
                 current = index;
         }
         const int term = tabs->addTab(QStringLiteral("Term"));
         tabs->setTabData(term, QString());
+        const int plus = tabs->addTab(QStringLiteral("+"));
+        tabs->setTabEnabled(plus, false);
         tabs->setCurrentIndex(paneId.isEmpty() ? term : current);
     }
 
@@ -439,18 +583,57 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     setFont(theme::uiFont());
     setStyleSheet(consoleStyleSheet());
 
-    auto* sidebar = new QWidget;
-    sidebar->setObjectName(QStringLiteral("sidebar"));
-    sidebar->setFixedWidth(kSidebarWidth);
-    auto* sideLayout = new QVBoxLayout(sidebar);
+    d->sidebar = styledWidget(QStringLiteral("sidebar"));
+    d->sidebar->setFixedWidth(kSidebarWidth);
+    auto* sideLayout = new QVBoxLayout(d->sidebar);
     sideLayout->setContentsMargins(0, 0, 0, 0);
     sideLayout->setSpacing(0);
-    sideLayout->addWidget(sectionLabel(QStringLiteral("spaces")));
-    d->spaceList = makeList();
-    sideLayout->addWidget(d->spaceList, 1);
-    sideLayout->addWidget(sectionLabel(QStringLiteral("agents")));
-    d->agentList = makeList();
-    sideLayout->addWidget(d->agentList, 2);
+
+    auto* header = new QWidget;
+    header->setFixedHeight(kSidebarHeaderHeight);
+    auto* headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(12, 0, 6, 0);
+    auto* collapseButton = toggleButton(icons::Icon::SidebarCollapse, QStringLiteral("Esconder lista (Ctrl+B)"));
+    headerLayout->addWidget(sectionLabel(QStringLiteral("spaces")));
+    headerLayout->addStretch();
+    headerLayout->addWidget(collapseButton);
+    sideLayout->addWidget(header);
+
+    auto* split = new QSplitter(Qt::Vertical);
+    split->setObjectName(QStringLiteral("sidebarSplit"));
+    split->setHandleWidth(1);
+    split->setChildrenCollapsible(false);
+
+    auto* spacesPane = new QWidget;
+    auto* spacesLayout = new QVBoxLayout(spacesPane);
+    spacesLayout->setContentsMargins(0, 0, 0, 0);
+    spacesLayout->setSpacing(0);
+    d->spaceList = makeList(QStringLiteral("spaceList"));
+    spacesLayout->addWidget(d->spaceList, 1);
+    spacesLayout->addWidget(spaceActionBar());
+    split->addWidget(spacesPane);
+
+    auto* agentsPane = new QWidget;
+    auto* agentsLayout = new QVBoxLayout(agentsPane);
+    agentsLayout->setContentsMargins(0, 0, 0, 0);
+    agentsLayout->setSpacing(0);
+    agentsLayout->addWidget(agentsHeader());
+    d->agentList = makeList(QStringLiteral("agentList"));
+    agentsLayout->addWidget(d->agentList, 1);
+    split->addWidget(agentsPane);
+
+    split->setStretchFactor(0, 10);
+    split->setStretchFactor(1, 13);
+    sideLayout->addWidget(split, 1);
+
+    d->collapsedStrip = styledWidget(QStringLiteral("collapsedStrip"));
+    d->collapsedStrip->setFixedWidth(kCollapsedWidth);
+    auto* stripLayout = new QVBoxLayout(d->collapsedStrip);
+    stripLayout->setContentsMargins(2, 3, 1, 0);
+    stripLayout->setSpacing(0);
+    auto* expandButton = toggleButton(icons::Icon::SidebarExpand, QStringLiteral("Mostrar lista (Ctrl+B)"));
+    stripLayout->addWidget(expandButton);
+    stripLayout->addStretch();
 
     auto* main = new QWidget;
     auto* mainLayout = new QVBoxLayout(main);
@@ -459,6 +642,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
 
     d->tabs = new QTabBar;
     d->tabs->setObjectName(QStringLiteral("consoleTabs"));
+    d->tabs->setFont(theme::monoFont(10));
     d->tabs->setExpanding(false);
     d->tabs->setUsesScrollButtons(true);
     mainLayout->addWidget(d->tabs);
@@ -476,8 +660,11 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     auto* reviewLayout = new QHBoxLayout(d->reviewBar);
     reviewLayout->setContentsMargins(12, 6, 12, 6);
     d->reviewLabel = new QLabel;
+    d->reviewLabel->setObjectName(QStringLiteral("reviewLabel"));
+    d->reviewLabel->setFont(theme::monoFont(10));
     auto* reviewButton = new QPushButton(QStringLiteral("Revisar alterações"));
     reviewButton->setObjectName(QStringLiteral("reviewButton"));
+    reviewButton->setFont(theme::monoFont(10));
     reviewLayout->addWidget(d->reviewLabel);
     reviewLayout->addStretch();
     reviewLayout->addWidget(reviewButton);
@@ -487,8 +674,15 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     auto* root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
-    root->addWidget(sidebar);
+    root->addWidget(d->sidebar);
+    root->addWidget(d->collapsedStrip);
     root->addWidget(main, 1);
+
+    d->sidebarCollapsed = sidebarSettings().value(kSidebarCollapsedKey, false).toBool();
+    d->applySidebarState();
+
+    auto* toggleShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+B")), this);
+    toggleShortcut->setContext(Qt::WidgetWithChildrenShortcut);
 
     connect(d->spaceList, &QListWidget::itemClicked, this,
             [this](QListWidgetItem* item) { selectWorkspace(item->data(kIdRole).toString()); });
@@ -497,6 +691,9 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(d->tabs, &QTabBar::tabBarClicked, this,
             [this](int index) { selectAgent(d->tabs->tabData(index).toString()); });
     connect(reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
+    connect(collapseButton, &QToolButton::clicked, this, [this] { setSidebarCollapsed(true); });
+    connect(expandButton, &QToolButton::clicked, this, [this] { setSidebarCollapsed(false); });
+    connect(toggleShortcut, &QShortcut::activated, this, [this] { setSidebarCollapsed(!d->sidebarCollapsed); });
 }
 
 ConsoleView::~ConsoleView() = default;
@@ -562,6 +759,22 @@ void ConsoleView::selectAgent(const QString& paneId)
     }
     if (const herdr::Agent* a = d->agent(paneId))
         d->moveTo(a->workspaceId, paneId);
+}
+
+void ConsoleView::setSidebarCollapsed(bool collapsed)
+{
+    if (d->sidebarCollapsed == collapsed)
+        return;
+    d->sidebarCollapsed = collapsed;
+    d->applySidebarState();
+    QSettings settings = sidebarSettings();
+    settings.setValue(kSidebarCollapsedKey, collapsed);
+    emit sidebarCollapsedChanged(collapsed);
+}
+
+bool ConsoleView::isSidebarCollapsed() const
+{
+    return d->sidebarCollapsed;
 }
 
 }
