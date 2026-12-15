@@ -46,6 +46,7 @@ private slots:
     void hiddenCursorKeepsScreen();
     void partialUpdateRepaintsOnlyChangedCells();
     void biggerFontShrinksGrid();
+    void ctrlCSendsEtxToProgram();
 };
 
 void TstTerminalWidget::defaultGridSize()
@@ -169,6 +170,20 @@ void TstTerminalWidget::biggerFontShrinksGrid()
 
     QVERIFY(widget.gridSize().width() < before);
     QCOMPARE(widget.screenText(), QStringLiteral("abc"));
+}
+
+void TstTerminalWidget::ctrlCSendsEtxToProgram()
+{
+#ifdef Q_OS_MACOS
+    QSKIP("Ctrl do terminal e Qt::MetaModifier no macOS; o teste usa Qt::ControlModifier");
+#endif
+    TerminalWidget widget;
+    QVERIFY(widget.start(QStringLiteral("/bin/sh"),
+                         QStringList {QStringLiteral("-c"),
+                                      QStringLiteral("stty raw -echo; printf READY; dd bs=1 count=1 2>/dev/null | od -An -tx1")}));
+    QTRY_VERIFY(widget.screenText().contains(QStringLiteral("READY")));
+    QTest::keyClick(&widget, Qt::Key_C, Qt::ControlModifier);
+    QTRY_VERIFY(widget.screenText().contains(QStringLiteral(" 03")));
 }
 
 QTEST_MAIN(TstTerminalWidget)
