@@ -6,9 +6,7 @@
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
-#include <QKeyEvent>
 #include <QLabel>
-#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QToolButton>
@@ -30,8 +28,7 @@ constexpr auto kWhite = "#FFFFFF";
 
 constexpr int kBarHeight = 40;
 constexpr int kWindowButtonWidth = 46;
-constexpr int kSearchButtonSize = 28;
-constexpr int kSearchFieldWidth = 220;
+constexpr int kLogoSize = 28;
 
 class CallbackFilter : public QObject {
 public:
@@ -96,13 +93,6 @@ void updateCounter(QToolButton* button, int count, const QColor& dot, const QStr
     button->setStyleSheet(pillStyle(empty ? kTextDim : kTextColor));
 }
 
-void collapseSearch(QToolButton* button, QLineEdit* field)
-{
-    field->clear();
-    field->hide();
-    button->show();
-}
-
 bool isDragArea(const QWidget* bar, const QPoint& pos)
 {
     QWidget* child = bar->childAt(pos);
@@ -118,8 +108,6 @@ struct TopBar::Private {
     QLabel* branchIcon = nullptr;
     QLabel* branchText = nullptr;
     std::array<QToolButton*, 3> counters{};
-    QToolButton* searchButton = nullptr;
-    QLineEdit* searchField = nullptr;
     QToolButton* maximizeButton = nullptr;
 };
 
@@ -138,18 +126,20 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>()
         "QToolButton#CloseButton:hover { background: #E81123; }"));
 
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(8, 0, 0, 0);
+    layout->setContentsMargins(10, 0, 0, 0);
     layout->setSpacing(6);
 
-    d->appButton = makeButton(this, QIcon(icons::logoClassico(22)), QStringLiteral("Sobre o Belka IDE"));
-    d->appButton->setIconSize(QSize(22, 22));
+    d->appButton = makeButton(this, QIcon(icons::logoClassico(kLogoSize)), QStringLiteral("Sobre o Belka IDE"));
+    d->appButton->setIconSize(QSize(kLogoSize, kLogoSize));
     connect(d->appButton, &QToolButton::clicked, this, &TopBar::aboutRequested);
     layout->addWidget(d->appButton, 0, Qt::AlignVCenter);
 
     d->brand = new QLabel(QStringLiteral(
-                              "<b style='color:#C8CCD4'>Belka</b><span style='color:#7F8691'> IDE</span>"),
+                              "<b style='color:#DFE1E5'>Belka</b><span style='color:#9DA0A8'> IDE</span>"),
                           this);
     d->brand->setTextFormat(Qt::RichText);
+    d->brand->setFont(theme::uiFont(11));
+    d->brand->setContentsMargins(2, 0, 0, 0);
     d->brand->setCursor(Qt::PointingHandCursor);
     d->brand->installEventFilter(new CallbackFilter(d->brand, [this](QEvent* event) {
         if (event->type() == QEvent::MouseButtonPress) {
@@ -177,6 +167,7 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>()
     d->spaceButton->setFont(spaceFont);
     connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::fontSizeChanged, this, [this] {
         setFont(theme::uiFont(10));
+        d->brand->setFont(theme::uiFont(11));
         QFont boldSpaceFont = theme::uiFont(10);
         boldSpaceFont.setBold(true);
         d->spaceButton->setFont(boldSpaceFont);
@@ -204,44 +195,6 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>()
         layout->addWidget(counter, 0, Qt::AlignVCenter);
         d->counters[status] = counter;
     }
-
-    d->searchButton = makeButton(this, themedIcon(icons::Icon::Search, kIconColor, 16),
-                                 QStringLiteral("Buscar"));
-    d->searchButton->setFixedSize(kSearchButtonSize, kSearchButtonSize);
-    layout->addWidget(d->searchButton, 0, Qt::AlignVCenter);
-
-    d->searchField = new QLineEdit(this);
-    d->searchField->setPlaceholderText(QStringLiteral("Buscar"));
-    d->searchField->setFixedWidth(kSearchFieldWidth);
-    d->searchField->setFocusPolicy(Qt::ClickFocus);
-    d->searchField->setStyleSheet(QStringLiteral(
-        "QLineEdit { background: #1E1F22; border: 1px solid #393B40; border-radius: 4px;"
-        " padding: 2px 6px; color: #C8CCD4; }"));
-    d->searchField->addAction(themedIcon(icons::Icon::Search, kIconColor, 14), QLineEdit::LeadingPosition);
-    d->searchField->hide();
-    layout->addWidget(d->searchField, 0, Qt::AlignVCenter);
-
-    QToolButton* searchButton = d->searchButton;
-    QLineEdit* searchField = d->searchField;
-    connect(searchButton, &QToolButton::clicked, this, [searchButton, searchField] {
-        searchButton->hide();
-        searchField->show();
-        searchField->setFocus();
-    });
-    connect(searchField, &QLineEdit::returnPressed, this,
-            [this, searchField] { emit searchRequested(searchField->text()); });
-    connect(searchField, &QLineEdit::editingFinished, this, [searchButton, searchField] {
-        if (searchField->text().isEmpty()) {
-            collapseSearch(searchButton, searchField);
-        }
-    });
-    searchField->installEventFilter(new CallbackFilter(searchField, [searchButton, searchField](QEvent* event) {
-        if (event->type() != QEvent::KeyPress || static_cast<QKeyEvent*>(event)->key() != Qt::Key_Escape) {
-            return false;
-        }
-        collapseSearch(searchButton, searchField);
-        return true;
-    }));
 
     auto* minimize = makeWindowButton(this, "WindowButton",
                                       themedIcon(icons::Icon::WindowMinimize, kIconActive, 16),

@@ -22,7 +22,6 @@ signals:
     void aboutRequested();
     void spaceMenuRequested(const QPoint& globalPos);
     void counterClicked(int status);
-    void searchRequested(const QString& text);
     void minimizeRequested();
     void maximizeToggled();
     void closeRequested();
