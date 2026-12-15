@@ -1,5 +1,6 @@
 #include "diff/sidebysidediffview.h"
 
+#include "app/theme.h"
 #include "diff/codehighlighter.h"
 #include "diff/worddiff.h"
 
@@ -7,7 +8,7 @@
 #include <QCoreApplication>
 #include <QFontDatabase>
 #include <QFontMetrics>
-#include <QHBoxLayout>
+#include <QGridLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -24,9 +25,9 @@ namespace belka::diff {
 
 namespace {
 
-const QColor kEditorBg("#1E1F22");
 const QColor kEditorText("#BCBEC4");
-const QColor kGutterText("#7F8691");
+const QColor kGutterNumber("#4B5059");
+const QColor kGutterChangedNumber("#A1A6AE");
 const QColor kModifiedLine("#233A52");
 const QColor kModifiedWord("#2F5585");
 const QColor kAddedLine("#294436");
@@ -38,6 +39,17 @@ constexpr int kNumberPadding = 16;
 constexpr int kCommentBandWidth = 18;
 constexpr int kLeftTextMargin = 8;
 constexpr int kTextLeftMargin = 8;
+constexpr int kHeaderHeight = 26;
+constexpr int kHeaderTextLeftMargin = 12;
+constexpr int kLineHeightPercent = 140;
+
+const char kScrollBarStyle[] =
+    "QScrollBar:vertical { background: transparent; width: 8px; margin: 0px; border: none; }"
+    "QScrollBar::handle:vertical { background: #45484D; border-radius: 4px; min-height: 24px; }"
+    "QScrollBar:horizontal { background: transparent; height: 8px; margin: 0px; border: none; }"
+    "QScrollBar::handle:horizontal { background: #45484D; border-radius: 4px; min-width: 24px; }"
+    "QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; background: none; border: none; }"
+    "QScrollBar::add-page, QScrollBar::sub-page { background: none; }";
 
 QColor chunkColor(ChunkKind kind)
 {
@@ -95,18 +107,19 @@ QTextEdit::ExtraSelection wordSelection(const QTextBlock& block, const Range& ra
     return selection;
 }
 
-class DiffEditor : public QPlainTextEdit {
+class DiffEditor : public QTextEdit {
 public:
-    explicit DiffEditor(QWidget* parent) : QPlainTextEdit(parent)
+    explicit DiffEditor(QWidget* parent) : QTextEdit(parent)
     {
         setReadOnly(true);
         setLineWrapMode(NoWrap);
         setFrameShape(NoFrame);
         setFont(editorFont());
         QPalette pal = palette();
-        pal.setColor(QPalette::Base, kEditorBg);
+        pal.setColor(QPalette::Base, theme::island);
         pal.setColor(QPalette::Text, kEditorText);
         setPalette(pal);
+        setStyleSheet(QString::fromLatin1(kScrollBarStyle));
     }
 
     void setWheelRedirect(QAbstractScrollArea* target) { wheelRedirect = target; }
@@ -117,15 +130,19 @@ public:
     {
         const QTextBlock block = document()->findBlockByNumber(line);
         if (block.isValid()) {
-            return qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
+            return qRound(blockRect(block).top());
         }
         const QTextBlock last = document()->findBlockByNumber(document()->blockCount() - 1);
-        return qRound(blockBoundingGeometry(last).translated(contentOffset()).bottom());
+        return qRound(blockRect(last).bottom());
     }
 
-    int lineHeight() const { return fontMetrics().lineSpacing(); }
+    int lineHeight() const
+    {
+        const int height = qRound(blockRect(document()->firstBlock()).height());
+        return height > 0 ? height : fontMetrics().lineSpacing();
+    }
 
-    int firstVisibleLine() const { return firstVisibleBlock().blockNumber(); }
+    int firstVisibleLine() const { return lineAtY(0); }
 
     int lineAtY(int y) const { return cursorForPosition(QPoint(0, y)).blockNumber(); }
 
@@ -136,17 +153,52 @@ protected:
             QCoreApplication::sendEvent(wheelRedirect->viewport(), event);
             return;
         }
-        QPlainTextEdit::wheelEvent(event);
+        QTextEdit::wheelEvent(event);
     }
 
 private:
+    QRectF blockRect(const QTextBlock& block) const
+    {
+        return document()->documentLayout()->blockBoundingRect(block).translated(0, -verticalScrollBar()->value());
+    }
+
     QAbstractScrollArea* wheelRedirect = nullptr;
+};
+
+class SideHeader : public QWidget {
+public:
+    explicit SideHeader(QWidget* parent) : QWidget(parent)
+    {
+        setFixedHeight(kHeaderHeight);
+    }
+
+    void setText(const QString& value)
+    {
+        text = value;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), theme::island);
+        painter.setPen(theme::text);
+        painter.drawText(rect().adjusted(kHeaderTextLeftMargin, 0, -kTextLeftMargin, 0),
+                         Qt::AlignLeft | Qt::AlignVCenter, text);
+        painter.setPen(theme::separator);
+        painter.drawLine(0, height() - 1, width(), height() - 1);
+    }
+
+private:
+    QString text;
 };
 
 class LineGutter : public QWidget {
 public:
-    LineGutter(DiffEditor* editor, bool withCommentBand, QWidget* parent)
-        : QWidget(parent), editor(editor), commentBand(withCommentBand ? kCommentBandWidth : 0)
+    LineGutter(DiffEditor* editor, bool withCommentBand, bool codeOnRight, QWidget* parent)
+        : QWidget(parent), editor(editor), commentBand(withCommentBand ? kCommentBandWidth : 0),
+          codeOnRight(codeOnRight)
     {
         setFont(editor->font());
         setMouseTracking(withCommentBand);
@@ -163,13 +215,18 @@ public:
         update();
     }
 
+    void setChangedLines(QList<bool> changed)
+    {
+        changedLines = std::move(changed);
+        update();
+    }
+
 protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
-        painter.fillRect(rect(), kEditorBg);
+        painter.fillRect(rect(), theme::island);
         painter.setFont(font());
-        painter.setPen(kGutterText);
         const int lh = editor->lineHeight();
         const int textRight = width() - commentBand - 8;
         for (int line = editor->firstVisibleLine(); line < lineCount; ++line) {
@@ -180,9 +237,13 @@ protected:
             if (top + lh < 0) {
                 continue;
             }
+            painter.setPen(line < changedLines.size() && changedLines.at(line) ? kGutterChangedNumber : kGutterNumber);
             painter.drawText(QRect(0, top, textRight, lh), Qt::AlignRight | Qt::AlignVCenter,
                              QString::number(line + 1));
         }
+        const int separatorX = codeOnRight ? width() - 1 : 0;
+        painter.setPen(theme::separator);
+        painter.drawLine(separatorX, 0, separatorX, height());
         if (commentBand > 0 && hoveredLine >= 0 && hoveredLine < lineCount) {
             const qreal top = editor->lineTop(hoveredLine);
             const QRectF button(width() - commentBand / 2.0 - 7, top + lh / 2.0 - 7, 14, 14);
@@ -233,8 +294,10 @@ private:
 
     DiffEditor* editor;
     int commentBand;
+    bool codeOnRight;
     int lineCount = 0;
     int hoveredLine = -1;
+    QList<bool> changedLines;
 };
 
 class ConnectorStrip : public QWidget {
@@ -253,7 +316,7 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.fillRect(rect(), kEditorBg);
+        painter.fillRect(rect(), theme::island);
         if (!document) {
             return;
         }
@@ -302,6 +365,11 @@ struct SideBySideDiffView::Private {
     LineGutter* leftGutter = nullptr;
     LineGutter* rightGutter = nullptr;
     ConnectorStrip* strip = nullptr;
+    SideHeader* leftHeader = nullptr;
+    SideHeader* leftFiller = nullptr;
+    SideHeader* middleHeader = nullptr;
+    SideHeader* rightFiller = nullptr;
+    SideHeader* rightHeader = nullptr;
     CodeHighlighter* leftHighlighter = nullptr;
     CodeHighlighter* rightHighlighter = nullptr;
     bool leftShown = true;
@@ -356,6 +424,7 @@ void SideBySideDiffView::Private::refresh()
         cursor.select(QTextCursor::Document);
         QTextBlockFormat format;
         format.setLeftMargin(kTextLeftMargin);
+        format.setLineHeight(kLineHeightPercent, QTextBlockFormat::ProportionalHeight);
         cursor.mergeBlockFormat(format);
     }
     const Language language = languageForFile(document.rightTitle);
@@ -365,9 +434,31 @@ void SideBySideDiffView::Private::refresh()
     rightHighlighter = new CodeHighlighter(rightEditor->document(), language);
     leftGutter->setLineCount(document.leftLines.size());
     rightGutter->setLineCount(document.rightLines.size());
+
+    QList<bool> leftChanged(document.leftLines.size(), false);
+    QList<bool> rightChanged(document.rightLines.size(), false);
+    for (const Chunk& chunk : document.chunks) {
+        for (int i = 0; i < chunk.leftCount; ++i) {
+            leftChanged[chunk.leftStart + i] = true;
+        }
+        for (int i = 0; i < chunk.rightCount; ++i) {
+            rightChanged[chunk.rightStart + i] = true;
+        }
+    }
+    leftGutter->setChangedLines(leftChanged);
+    rightGutter->setChangedLines(rightChanged);
+
     applyHighlights();
     strip->document = &document;
     strip->currentChunk = currentChunk;
+
+    leftHeader->setText(document.leftTitle);
+    rightHeader->setText(QStringLiteral("Versão atual"));
+    leftHeader->setVisible(leftShown);
+    leftFiller->setVisible(leftShown);
+    rightHeader->setVisible(rightShown);
+    rightFiller->setVisible(rightShown);
+    middleHeader->setVisible(leftShown && rightShown);
 
     leftEditor->setVisible(leftShown);
     leftGutter->setVisible(leftShown);
@@ -420,21 +511,32 @@ SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std
     d->leftEditor->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     d->leftEditor->setTextRightMargin(kLeftTextMargin);
     d->leftEditor->setWheelRedirect(d->rightEditor);
-    d->leftGutter = new LineGutter(d->leftEditor, false, this);
-    d->rightGutter = new LineGutter(d->rightEditor, true, this);
+    d->leftGutter = new LineGutter(d->leftEditor, false, false, this);
+    d->rightGutter = new LineGutter(d->rightEditor, true, true, this);
     d->strip = new ConnectorStrip(d->leftEditor, d->rightEditor, this);
+    d->leftHeader = new SideHeader(this);
+    d->leftFiller = new SideHeader(this);
+    d->middleHeader = new SideHeader(this);
+    d->rightFiller = new SideHeader(this);
+    d->rightHeader = new SideHeader(this);
     d->leftGutter->setObjectName(QStringLiteral("leftGutter"));
     d->rightGutter->setObjectName(QStringLiteral("rightGutter"));
     d->strip->setObjectName(QStringLiteral("connectorStrip"));
 
-    auto* layout = new QHBoxLayout(this);
+    auto* layout = new QGridLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(d->leftEditor, 1);
-    layout->addWidget(d->leftGutter);
-    layout->addWidget(d->strip);
-    layout->addWidget(d->rightGutter);
-    layout->addWidget(d->rightEditor, 1);
+    layout->setRowStretch(1, 1);
+    layout->addWidget(d->leftHeader, 0, 0);
+    layout->addWidget(d->leftFiller, 0, 1);
+    layout->addWidget(d->middleHeader, 0, 2);
+    layout->addWidget(d->rightFiller, 0, 3);
+    layout->addWidget(d->rightHeader, 0, 4);
+    layout->addWidget(d->leftEditor, 1, 0);
+    layout->addWidget(d->leftGutter, 1, 1);
+    layout->addWidget(d->strip, 1, 2);
+    layout->addWidget(d->rightGutter, 1, 3);
+    layout->addWidget(d->rightEditor, 1, 4);
 
     d->rightGutter->onAddComment = [this](int line) { emit addCommentRequested(line); };
 
