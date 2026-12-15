@@ -2,7 +2,10 @@
 
 #include <QTest>
 
+using belka::diff::ChunkWordDiff;
+using belka::diff::LineRange;
 using belka::diff::Range;
+using belka::diff::chunkWordDiff;
 using belka::diff::wordDiff;
 
 class TstWordDiff : public QObject {
@@ -14,6 +17,10 @@ private slots:
     void insertedTokens();
     void emptyOldLine();
     void whitespaceToken();
+    void chunkReformatted();
+    void chunkTokenChanged();
+    void chunkInsertedLine();
+    void chunkIndentationOnly();
 };
 
 void TstWordDiff::changedToken()
@@ -49,6 +56,40 @@ void TstWordDiff::whitespaceToken()
     const auto result = wordDiff(QStringLiteral("return x;"), QStringLiteral("return  x;"));
     QCOMPARE(result.oldRanges, QList<Range>({{6, 1}}));
     QCOMPARE(result.newRanges, QList<Range>({{6, 2}}));
+}
+
+void TstWordDiff::chunkReformatted()
+{
+    const auto result = chunkWordDiff(
+        {QStringLiteral("f(@A Long x, @B Long y) {")},
+        {QStringLiteral("f("), QStringLiteral("    @A Long x,"), QStringLiteral("    @B Long y) {")});
+    QVERIFY(result.oldRanges.isEmpty());
+    QVERIFY(result.newRanges.isEmpty());
+}
+
+void TstWordDiff::chunkTokenChanged()
+{
+    const auto result = chunkWordDiff({QStringLiteral("branches: [dev, master]")},
+                                      {QStringLiteral("branches: [dev, main]")});
+    QCOMPARE(result.oldRanges, QList<LineRange>({{0, 16, 6}}));
+    QCOMPARE(result.newRanges, QList<LineRange>({{0, 16, 4}}));
+}
+
+void TstWordDiff::chunkInsertedLine()
+{
+    const auto result = chunkWordDiff({QStringLiteral("a(x)"), QStringLiteral("b(y)")},
+                                      {QStringLiteral("a(x)"), QStringLiteral("z(w)"), QStringLiteral("b(y)")});
+    QVERIFY(result.oldRanges.isEmpty());
+    QVERIFY(!result.newRanges.isEmpty());
+    for (const LineRange& range : result.newRanges)
+        QCOMPARE(range.line, 1);
+}
+
+void TstWordDiff::chunkIndentationOnly()
+{
+    const auto result = chunkWordDiff({QStringLiteral("  x = 1;")}, {QStringLiteral("    x = 1;")});
+    QVERIFY(result.oldRanges.isEmpty());
+    QVERIFY(result.newRanges.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstWordDiff)

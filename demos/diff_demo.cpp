@@ -97,6 +97,18 @@ DiffDocument buildSample()
             QStringLiteral("    return a > b && b > c;"),
             QStringLiteral("}")});
     same(QString());
+    change(ChunkKind::Modified,
+           {QStringLiteral("inline int sum(int first, int second, int third) {"),
+            QStringLiteral("    return first + second + third;"),
+            QStringLiteral("}")},
+           {QStringLiteral("inline int sum("),
+            QStringLiteral("    int first,"),
+            QStringLiteral("    int second,"),
+            QStringLiteral("    int third"),
+            QStringLiteral(") {"),
+            QStringLiteral("    return first + second + third * 2;"),
+            QStringLiteral("}")});
+    same(QString());
     same(QStringLiteral("// fim do arquivo"));
     return doc;
 }
@@ -108,9 +120,12 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
 
     QString screenshot;
+    int chunk = 0;
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::strcmp(argv[i], "--screenshot") == 0) {
             screenshot = QString::fromLocal8Bit(argv[i + 1]);
+        } else if (std::strcmp(argv[i], "--chunk") == 0) {
+            chunk = QString::fromLocal8Bit(argv[i + 1]).toInt();
         }
     }
 
@@ -134,8 +149,8 @@ int main(int argc, char** argv)
     window.show();
 
     if (!screenshot.isEmpty()) {
-        QTimer::singleShot(500, [&window, view, screenshot] {
-            view->goToChunk(0);
+        QTimer::singleShot(500, [&window, view, screenshot, chunk] {
+            view->goToChunk(chunk);
             window.grab().save(screenshot);
             QApplication::quit();
         });

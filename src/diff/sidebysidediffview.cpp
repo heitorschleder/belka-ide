@@ -318,18 +318,15 @@ void SideBySideDiffView::Private::applyHighlights()
         if (chunk.kind != ChunkKind::Modified) {
             continue;
         }
-        const int paired = qMin(chunk.leftCount, chunk.rightCount);
-        for (int i = 0; i < paired; ++i) {
-            const WordDiff words = wordDiff(document.leftLines.at(chunk.leftStart + i),
-                                            document.rightLines.at(chunk.rightStart + i));
-            const QTextBlock leftBlock = leftEditor->document()->findBlockByNumber(chunk.leftStart + i);
-            const QTextBlock rightBlock = rightEditor->document()->findBlockByNumber(chunk.rightStart + i);
-            for (const Range& range : words.oldRanges) {
-                leftSelections.append(wordSelection(leftBlock, range));
-            }
-            for (const Range& range : words.newRanges) {
-                rightSelections.append(wordSelection(rightBlock, range));
-            }
+        const ChunkWordDiff words = chunkWordDiff(document.leftLines.mid(chunk.leftStart, chunk.leftCount),
+                                                  document.rightLines.mid(chunk.rightStart, chunk.rightCount));
+        for (const LineRange& range : words.oldRanges) {
+            const QTextBlock block = leftEditor->document()->findBlockByNumber(chunk.leftStart + range.line);
+            leftSelections.append(wordSelection(block, Range{range.start, range.length}));
+        }
+        for (const LineRange& range : words.newRanges) {
+            const QTextBlock block = rightEditor->document()->findBlockByNumber(chunk.rightStart + range.line);
+            rightSelections.append(wordSelection(block, Range{range.start, range.length}));
         }
     }
 
