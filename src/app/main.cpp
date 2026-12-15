@@ -14,7 +14,7 @@ int main(int argc, char** argv)
     const qsizetype shot = args.indexOf(QStringLiteral("--screenshot"));
     if (shot >= 0 && shot + 1 < args.size()) {
         const QString path = args.at(shot + 1);
-        QTimer::singleShot(500, &window, [&window, path] {
+        QTimer::singleShot(qEnvironmentVariableIntValue("BELKA_SCREENSHOT_DELAY_MS") > 0 ? qEnvironmentVariableIntValue("BELKA_SCREENSHOT_DELAY_MS") : 3000, &window, [&window, path] {
             window.grab().save(path);
             QApplication::quit();
         });

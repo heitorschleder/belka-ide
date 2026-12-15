@@ -26,7 +26,7 @@ namespace belka::app {
 
 namespace {
 
-constexpr int kScanIntervalMs = 5000;
+constexpr int kScanIntervalMs = 15000;
 constexpr int kStatusMessageMs = 8000;
 
 QString hex(const QColor& color)
@@ -51,6 +51,13 @@ QString appStyleSheet()
         QLineEdit#search { background: %1; color: %3; border: 1px solid #393B40; border-radius: 4px; padding: 3px 8px; }
         QStatusBar { background: %2; color: %4; border-top: 1px solid #1A1B1E; }
         QStatusBar QLabel { color: %4; padding: 0 8px; }
+        QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
+        QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
+        QScrollBar::handle { background: #4E5157; border-radius: 4px; min-height: 24px; min-width: 24px; }
+        QScrollBar::handle:hover { background: #5F636B; }
+        QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+        QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+        QAbstractScrollArea::corner { background: transparent; }
     )")
         .arg(hex(theme::editorBackground), hex(theme::panelBackground), hex(theme::text), hex(theme::textDim),
              hex(theme::accent));

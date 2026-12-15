@@ -2,7 +2,7 @@
 
 Registro do que foi decidido na sessão de ideação de 15/12/2026, antes de existir código. Serve para quem continua o trabalho (pessoa ou agente) começar daqui sem precisar da conversa original.
 
-**Status:** design da V1 aprovado. Nome e logos escolhidos. Spike do herdr feito (o attach convive com a TUI). Terminal e licença escolhidos (libvterm, MIT). Plano de implementação aprovado em `docs/plano-v1.md`; código ainda não começou. Repositório público: https://github.com/thiemmerich/belka-ide
+**Status:** design da V1 aprovado. Nome e logos escolhidos. Spike do herdr feito (o attach convive com a TUI). Terminal e licença escolhidos (libvterm, MIT). Plano de implementação em `docs/plano-v1.md`; V1 quase completa (ver o andamento lá). Repositório público: https://github.com/thiemmerich/belka-ide
 
 ## O que é
 

@@ -1,6 +1,8 @@
 # Plano de implementação da V1
 
-Aprovado em 15/12/2026. O que a V1 faz está em `contexto-inicial.md`; aqui fica a ordem de construção e o modo de trabalho.
+Aprovado em 15/12/2026.
+
+**Andamento (15/12/2026):** fases 1 a 3 entregues e integradas na janela principal; da fase 4, comentários e envio (agente ou PR) entregues. Faltam o Canal (depende da dúvida 2 do contexto), a janela Sobre com o logo (precisa do Qt Svg) e o teste de uso real com attach. O que a V1 faz está em `contexto-inicial.md`; aqui fica a ordem de construção e o modo de trabalho.
 
 ## Modo de trabalho
 
@@ -40,3 +42,9 @@ Aprovado em 15/12/2026. O que a V1 faz está em `contexto-inicial.md`; aqui fica
 
 - Comentários pendentes; envio para o agente (`herdr agent prompt`) ou para o PR (`gh api`).
 - Canal, depois de resolvida a dúvida 2 do contexto.
+
+## Notas da execução
+
+- O herdr atende uma requisição por conexão; o cliente abre uma conexão por snapshot.
+- O scan de worktrees roda a cada 15 s e a cada snapshot. Num repositório grande leva ~2,5 s, porque calcula estatística de linha só para contar arquivos: otimizar com uma contagem barata.
+- `BELKA_NO_ATTACH=1` desliga o attach (útil para testar sem tocar nas sessões reais); `--screenshot <arquivo>` com `BELKA_SCREENSHOT_DELAY_MS` grava a janela e sai.

@@ -6,7 +6,7 @@ IDE leve em Qt 6/C++ para acompanhar agentes de código no herdr e revisar o dif
 
 ## Status
 
-Projeto em fase inicial. O design da V1 está aprovado, mas ainda não há código utilizável.
+Projeto em fase inicial. A V1 está em construção: Console, Git e revisão já funcionam; o Canal ainda não.
 
 ## O que é
 
@@ -44,7 +44,17 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 
 ## Como compilar
 
-As instruções de compilação entram junto com o primeiro código.
+Linux (Ubuntu 24.04 ou derivados):
+
+```
+sudo apt install cmake ninja-build qt6-base-dev libgit2-dev libvterm-dev
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build
+./build/src/app/belka-ide
+```
+
+Com o herdr rodando, a IDE se conecta sozinha ao socket dele.
 
 ## Documentação
 

@@ -141,6 +141,8 @@ public:
 QListWidget* makeList()
 {
     auto* list = new QListWidget;
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setTextElideMode(Qt::ElideRight);
     list->setItemDelegate(new RowDelegate(list));
     list->setFrameShape(QFrame::NoFrame);
     list->setUniformItemSizes(true);
