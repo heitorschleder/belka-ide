@@ -51,10 +51,10 @@ QString appStyleSheet()
 {
     return QStringLiteral(R"(
         QMainWindow, QWidget#central { background: #26282C; }
-        QLabel { color: %3; }
-        QLabel[dim="true"] { color: %4; }
-        QStatusBar { background: #26282C; color: %4; border: none; }
-        QStatusBar QLabel { color: %4; padding: 0 8px; }
+        QLabel { color: %1; }
+        QLabel[dim="true"] { color: %2; }
+        QStatusBar { background: #26282C; color: %2; border: none; }
+        QStatusBar QLabel { color: %2; padding: 0 8px; }
         QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
         QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
         QScrollBar::handle { background: #4E5157; border-radius: 4px; min-height: 24px; min-width: 24px; }
@@ -63,7 +63,7 @@ QString appStyleSheet()
         QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
         QAbstractScrollArea::corner { background: transparent; }
     )")
-        .arg(hex(theme::editorBackground), hex(theme::panelBackground), hex(theme::text), hex(theme::textDim));
+        .arg(hex(theme::text), hex(theme::textDim));
 }
 
 QLabel* makeLabel(const QString& text, bool dim = false)
