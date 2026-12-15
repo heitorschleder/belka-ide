@@ -73,18 +73,24 @@ VTermColor toVTermColor(const QColor& color)
     return vcolor;
 }
 
-QString cellText(const VTermScreenCell& cell)
+void appendCellText(QString& text, const VTermScreenCell& cell)
 {
     if (cell.chars[0] == 0) {
-        return QStringLiteral(" ");
+        text += QLatin1Char(' ');
+        return;
     }
-    QString text;
     for (uint32_t codepoint : cell.chars) {
         if (codepoint == 0) {
             break;
         }
-        text += QString::fromUcs4(reinterpret_cast<const char32_t*>(&codepoint), 1);
+        text += QChar::fromUcs4(codepoint);
     }
+}
+
+QString cellText(const VTermScreenCell& cell)
+{
+    QString text;
+    appendCellText(text, cell);
     return text;
 }
 
@@ -166,6 +172,143 @@ void sendPaste(VTerm* vt, const QString& text)
     vterm_keyboard_end_paste(vt);
 }
 
+QRect cellsRect(const VTermRect& rect, int cellW, int cellH)
+{
+    return QRect(rect.start_col * cellW, rect.start_row * cellH, (rect.end_col - rect.start_col) * cellW,
+                 (rect.end_row - rect.start_row) * cellH);
+}
+
+QRect posRect(const VTermPos& pos, int cellW, int cellH)
+{
+    return QRect(pos.col * cellW, pos.row * cellH, cellW, cellH);
+}
+
+void invalidate(QWidget* widget, int scrollOffset, const QRect& rect)
+{
+    if (scrollOffset > 0) {
+        widget->update();
+    } else {
+        widget->update(rect);
+    }
+}
+
+struct CellStyle {
+    QColor fg;
+    QColor bg;
+    bool paintBg = false;
+    bool selected = false;
+    bool bold = false;
+    bool italic = false;
+    bool underline = false;
+
+    bool operator==(const CellStyle&) const = default;
+};
+
+struct Run {
+    QString text;
+    CellStyle style;
+    int startCol = 0;
+    int endCol = 0;
+};
+
+struct PaintContext {
+    QPainter& painter;
+    const Scrollback& scrollback;
+    VTermScreen* screen;
+    const QFont (&fonts)[2][2];
+    int scrollOffset;
+    int cellW;
+    int cellH;
+    int ascent;
+    Range selection;
+    bool hasSelection;
+    const QFont* currentFont = nullptr;
+};
+
+CellStyle styleOf(const PaintContext& ctx, const VTermScreenCell& cell, int row, int col)
+{
+    VTermColor fg = cell.fg;
+    VTermColor bg = cell.bg;
+    vterm_screen_convert_color_to_rgb(ctx.screen, &fg);
+    vterm_screen_convert_color_to_rgb(ctx.screen, &bg);
+
+    CellStyle style;
+    style.fg = VTERM_COLOR_IS_DEFAULT_FG(&cell.fg) ? kDefaultForeground : toQColor(fg);
+    style.bg = VTERM_COLOR_IS_DEFAULT_BG(&cell.bg) ? kBackground : toQColor(bg);
+    style.paintBg = !VTERM_COLOR_IS_DEFAULT_BG(&cell.bg);
+    if (cell.attrs.reverse != 0) {
+        std::swap(style.fg, style.bg);
+        style.paintBg = true;
+    }
+    style.selected = ctx.hasSelection && inRange(ctx.selection, row, col);
+    style.bold = cell.attrs.bold != 0;
+    style.italic = cell.attrs.italic != 0;
+    style.underline = cell.attrs.underline != 0;
+    return style;
+}
+
+void flushRun(PaintContext& ctx, int row, Run& run)
+{
+    if (run.text.isEmpty()) {
+        return;
+    }
+    const QRect rect(run.startCol * ctx.cellW, row * ctx.cellH, (run.endCol - run.startCol) * ctx.cellW, ctx.cellH);
+    if (run.style.paintBg) {
+        ctx.painter.fillRect(rect, run.style.bg);
+    }
+    if (run.style.selected) {
+        ctx.painter.fillRect(rect, kSelection);
+    }
+    const QFont& font = ctx.fonts[run.style.bold ? 1 : 0][run.style.italic ? 1 : 0];
+    if (ctx.currentFont != &font) {
+        ctx.painter.setFont(font);
+        ctx.currentFont = &font;
+    }
+    ctx.painter.setPen(run.style.fg);
+    ctx.painter.drawText(QPoint(rect.left(), rect.top() + ctx.ascent), run.text);
+    if (run.style.underline) {
+        ctx.painter.fillRect(QRect(rect.left(), rect.bottom(), rect.width(), 1), run.style.fg);
+    }
+    run = Run {};
+}
+
+void paintRow(PaintContext& ctx, int row, int firstCol, int lastCol)
+{
+    const auto cellAt = [&ctx, row](int col) {
+        return displayedCell(ctx.scrollback, ctx.scrollOffset, ctx.screen, row, col);
+    };
+
+    int col = firstCol;
+    while (col > 0 && cellAt(col).width == 0) {
+        --col;
+    }
+
+    Run run;
+    while (col <= lastCol) {
+        const VTermScreenCell cell = cellAt(col);
+        if (cell.width == 0) {
+            ++col;
+            continue;
+        }
+        const int span = cell.width == 2 ? 2 : 1;
+        const CellStyle style = styleOf(ctx, cell, row, col);
+        if (!run.text.isEmpty() && (run.style != style || span == 2)) {
+            flushRun(ctx, row, run);
+        }
+        if (run.text.isEmpty()) {
+            run.style = style;
+            run.startCol = col;
+        }
+        appendCellText(run.text, cell);
+        run.endCol = col + span;
+        if (span == 2) {
+            flushRun(ctx, row, run);
+        }
+        col += span;
+    }
+    flushRun(ctx, row, run);
+}
+
 }
 
 struct TerminalWidget::Private {
@@ -173,6 +316,7 @@ struct TerminalWidget::Private {
     VTermScreen* screen = nullptr;
     Pty* pty = nullptr;
     QFont font;
+    QFont variants[2][2];
     int cellW = 1;
     int cellH = 1;
     VTermPos cursor {};
@@ -200,23 +344,37 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
         font.setPointSize(10);
     }
     d->font = font;
+    for (int bold = 0; bold < 2; ++bold) {
+        for (int italic = 0; italic < 2; ++italic) {
+            d->variants[bold][italic] = d->font;
+            d->variants[bold][italic].setBold(bold != 0);
+            d->variants[bold][italic].setItalic(italic != 0);
+        }
+    }
     const QFontMetrics metrics(font);
     d->cellW = metrics.horizontalAdvance(QLatin1Char('M'));
     d->cellH = metrics.height();
 
     static const VTermScreenCallbacks callbacks {
-        .damage = [](VTermRect, void* user) -> int {
-            static_cast<TerminalWidget*>(user)->update();
-            return 1;
-        },
-        .moverect = [](VTermRect, VTermRect, void* user) -> int {
-            static_cast<TerminalWidget*>(user)->update();
-            return 1;
-        },
-        .movecursor = [](VTermPos pos, VTermPos, int, void* user) -> int {
+        .damage = [](VTermRect rect, void* user) -> int {
             auto* widget = static_cast<TerminalWidget*>(user);
+            invalidate(widget, widget->d->scrollOffset, cellsRect(rect, widget->d->cellW, widget->d->cellH));
+            return 1;
+        },
+        .moverect = [](VTermRect dest, VTermRect src, void* user) -> int {
+            auto* widget = static_cast<TerminalWidget*>(user);
+            const int cellW = widget->d->cellW;
+            const int cellH = widget->d->cellH;
+            invalidate(widget, widget->d->scrollOffset,
+                       cellsRect(dest, cellW, cellH) | cellsRect(src, cellW, cellH));
+            return 1;
+        },
+        .movecursor = [](VTermPos pos, VTermPos oldPos, int, void* user) -> int {
+            auto* widget = static_cast<TerminalWidget*>(user);
+            const int cellW = widget->d->cellW;
+            const int cellH = widget->d->cellH;
             widget->d->cursor = pos;
-            widget->update();
+            invalidate(widget, widget->d->scrollOffset, posRect(oldPos, cellW, cellH) | posRect(pos, cellW, cellH));
             return 1;
         },
         .settermprop = [](VTermProp prop, VTermValue* val, void* user) -> int {
@@ -233,7 +391,8 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
             } else if (prop == VTERM_PROP_CURSORVISIBLE) {
                 auto* widget = static_cast<TerminalWidget*>(user);
                 widget->d->cursorVisible = val->boolean;
-                widget->update();
+                invalidate(widget, widget->d->scrollOffset,
+                           posRect(widget->d->cursor, widget->d->cellW, widget->d->cellH));
             }
             return 1;
         },
@@ -373,65 +532,33 @@ int TerminalWidget::scrollOffset() const { return d->scrollOffset; }
 void TerminalWidget::feed(const QByteArray& bytes)
 {
     vterm_input_write(d->vt, bytes.constData(), static_cast<size_t>(bytes.size()));
-    update();
+    vterm_screen_flush_damage(d->screen);
 }
 
-void TerminalWidget::paintEvent(QPaintEvent*)
+void TerminalWidget::paintEvent(QPaintEvent* event)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), kBackground);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    const QRect dirty = event->rect();
+    painter.fillRect(dirty, kBackground);
 
-    QFont variants[2][2];
-    for (int bold = 0; bold < 2; ++bold) {
-        for (int italic = 0; italic < 2; ++italic) {
-            variants[bold][italic] = d->font;
-            variants[bold][italic].setBold(bold != 0);
-            variants[bold][italic].setItalic(italic != 0);
-        }
-    }
-    const int ascent = QFontMetrics(d->font).ascent();
-    const Range selection = orderedRange(d->anchor, d->focus);
+    const int firstRow = std::max(0, dirty.top() / d->cellH);
+    const int lastRow = std::min(d->rows - 1, dirty.bottom() / d->cellH);
+    const int firstCol = std::max(0, dirty.left() / d->cellW);
+    const int lastCol = std::min(d->cols - 1, dirty.right() / d->cellW);
 
-    for (int row = 0; row < d->rows; ++row) {
-        for (int col = 0; col < d->cols; ++col) {
-            const VTermScreenCell cell = displayedCell(d->scrollback, d->scrollOffset, d->screen, row, col);
-            if (cell.width == 0) {
-                continue;
-            }
-            const int span = cell.width == 2 ? 2 : 1;
-
-            const bool defaultFg = VTERM_COLOR_IS_DEFAULT_FG(&cell.fg);
-            const bool defaultBg = VTERM_COLOR_IS_DEFAULT_BG(&cell.bg);
-            VTermColor fg = cell.fg;
-            VTermColor bg = cell.bg;
-            vterm_screen_convert_color_to_rgb(d->screen, &fg);
-            vterm_screen_convert_color_to_rgb(d->screen, &bg);
-
-            QColor fgColor = defaultFg ? kDefaultForeground : toQColor(fg);
-            QColor bgColor = defaultBg ? kBackground : toQColor(bg);
-            bool paintBg = !defaultBg;
-            if (cell.attrs.reverse) {
-                std::swap(fgColor, bgColor);
-                paintBg = true;
-            }
-
-            const QRect cellRect(col * d->cellW, row * d->cellH, span * d->cellW, d->cellH);
-            if (paintBg) {
-                painter.fillRect(cellRect, bgColor);
-            }
-            if (d->hasSelection && inRange(selection, row, col)) {
-                painter.fillRect(cellRect, kSelection);
-            }
-            if (cell.chars[0] != 0 && cell.chars[0] != ' ') {
-                painter.setFont(variants[cell.attrs.bold ? 1 : 0][cell.attrs.italic ? 1 : 0]);
-                painter.setPen(fgColor);
-                painter.drawText(QPoint(cellRect.left(), cellRect.top() + ascent), cellText(cell));
-            }
-            if (cell.attrs.underline) {
-                painter.fillRect(QRect(cellRect.left(), cellRect.bottom(), span * d->cellW, 1), fgColor);
-            }
-            col += span - 1;
-        }
+    PaintContext ctx {painter,
+                      d->scrollback,
+                      d->screen,
+                      d->variants,
+                      d->scrollOffset,
+                      d->cellW,
+                      d->cellH,
+                      QFontMetrics(d->font).ascent(),
+                      orderedRange(d->anchor, d->focus),
+                      d->hasSelection};
+    for (int row = firstRow; row <= lastRow; ++row) {
+        paintRow(ctx, row, firstCol, lastCol);
     }
 
     const bool cursorOnScreen = d->cursor.row < d->rows && d->cursor.col < d->cols;
