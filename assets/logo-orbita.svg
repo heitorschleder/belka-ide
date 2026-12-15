@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-label="Belka IDE">
+<rect width="128" height="128" rx="28" fill="#141A2E"/>
+<circle cx="22" cy="24" r="1.6" fill="#FFFFFF"/>
+<circle cx="104" cy="20" r="1.2" fill="#FFFFFF"/>
+<circle cx="110" cy="96" r="1.6" fill="#FFFFFF"/>
+<circle cx="18" cy="100" r="1.2" fill="#FFFFFF"/>
+<path d="M12 78 A54 16 -20 0 1 116 42" stroke="#F2C14E" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+<circle cx="64" cy="62" r="36" fill="#23324A"/>
+<g transform="translate(64 64) scale(0.82) translate(-64 -64)">
+<path d="M43 52 C36 40 39 28 48 32 C53 36 53 46 51 54 Z" fill="#C98A55"/>
+<path d="M85 52 C92 40 89 28 80 32 C75 36 75 46 77 54 Z" fill="#C98A55"/>
+<ellipse cx="64" cy="63" rx="23" ry="21" fill="#F4EDE1"/>
+<ellipse cx="55" cy="59" rx="8" ry="7" fill="#C98A55"/>
+<circle cx="56" cy="60" r="3.2" fill="#2A2522"/>
+<circle cx="72" cy="60" r="3.2" fill="#2A2522"/>
+<circle cx="57" cy="59" r="1" fill="#FFFFFF"/>
+<circle cx="73" cy="59" r="1" fill="#FFFFFF"/>
+<ellipse cx="64" cy="72" rx="11" ry="8" fill="#FFFFFF"/>
+<ellipse cx="64" cy="68.5" rx="4.2" ry="3" fill="#2A2522"/>
+<path d="M64 71 V74 M59.5 75 Q64 78.5 68.5 75" stroke="#2A2522" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+</g>
+<circle cx="64" cy="62" r="36" fill="#BEE3FF" fill-opacity="0.12" stroke="#E8EEF5" stroke-width="4.5"/>
+<path d="M40 50 A26 26 0 0 1 56 34" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="4" fill="none" stroke-linecap="round"/>
+<path d="M116 42 A54 16 -20 0 1 12 78" stroke="#F2C14E" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+<circle cx="104" cy="74" r="5" fill="#E8EEF5"/>
+<path d="M108 77 L118 84 M107 79 L113 90 M101 78 L96 88 M100 76 L90 80" stroke="#E8EEF5" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

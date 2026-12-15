@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Belka IDE</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#1E2127}
+a{color:#61AFEF}a:hover{color:#8CC4F5}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #3574F0;outline-offset:1px}
+input::placeholder,textarea::placeholder{color:#7F8691}
+.ln:hover .cb{opacity:1}
+.it:hover{background:#2A2F37}
+@media (prefers-reduced-motion: no-preference){.pulse{animation:pl 1.6s ease-in-out infinite}}
+@keyframes pl{50%{opacity:.35}}
+</style>
+</helmet>
+<div style="height: 100vh; min-height: 720px; display: flex; flex-direction: column; background: #1E2127; color: #C8CCD4; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; overflow: hidden">
+
+<div style="height: 36px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #26292F; border-bottom: 1px solid #16181C; font-family: Inter, system-ui, sans-serif">
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+<defs>
+<symbol id="dog-front" viewBox="0 0 128 128">
+<path d="M43 52 C36 40 39 28 48 32 C53 36 53 46 51 54 Z" fill="#C98A55"></path>
+<path d="M85 52 C92 40 89 28 80 32 C75 36 75 46 77 54 Z" fill="#C98A55"></path>
+<ellipse cx="64" cy="63" rx="23" ry="21" fill="#F4EDE1"></ellipse>
+<ellipse cx="55" cy="59" rx="8" ry="7" fill="#C98A55"></ellipse>
+<circle cx="56" cy="60" r="3.2" fill="#2A2522"></circle>
+<circle cx="72" cy="60" r="3.2" fill="#2A2522"></circle>
+<circle cx="57" cy="59" r="1" fill="#FFFFFF"></circle>
+<circle cx="73" cy="59" r="1" fill="#FFFFFF"></circle>
+<ellipse cx="64" cy="72" rx="11" ry="8" fill="#FFFFFF"></ellipse>
+<ellipse cx="64" cy="68.5" rx="4.2" ry="3" fill="#2A2522"></ellipse>
+<path d="M64 71 V74 M59.5 75 Q64 78.5 68.5 75" stroke="#2A2522" stroke-width="1.8" fill="none" stroke-linecap="round"></path>
+</symbol>
+<symbol id="logo-classico" viewBox="0 0 128 128">
+<rect width="128" height="128" rx="28" fill="#1E2127"></rect>
+<circle cx="64" cy="60" r="42" fill="#23324A"></circle>
+<use href="#dog-front"></use>
+<path d="M32 92 Q64 110 96 92 L96 102 Q64 120 32 102 Z" fill="#3574F0"></path>
+<circle cx="64" cy="60" r="42" fill="#BEE3FF" fill-opacity="0.12" stroke="#E8EEF5" stroke-width="5"></circle>
+<path d="M36 44 A32 32 0 0 1 58 25" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="4.5" fill="none" stroke-linecap="round"></path>
+</symbol>
+<symbol id="logo-orbita" viewBox="0 0 128 128">
+<rect width="128" height="128" rx="28" fill="#141A2E"></rect>
+<circle cx="22" cy="24" r="1.6" fill="#FFFFFF"></circle>
+<circle cx="104" cy="20" r="1.2" fill="#FFFFFF"></circle>
+<circle cx="110" cy="96" r="1.6" fill="#FFFFFF"></circle>
+<circle cx="18" cy="100" r="1.2" fill="#FFFFFF"></circle>
+<path d="M12 78 A54 16 -20 0 1 116 42" stroke="#F2C14E" stroke-width="3.5" fill="none" stroke-linecap="round"></path>
+<circle cx="64" cy="62" r="36" fill="#23324A"></circle>
+<g transform="translate(64 64) scale(0.82) translate(-64 -64)"><use href="#dog-front"></use></g>
+<circle cx="64" cy="62" r="36" fill="#BEE3FF" fill-opacity="0.12" stroke="#E8EEF5" stroke-width="4.5"></circle>
+<path d="M40 50 A26 26 0 0 1 56 34" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="4" fill="none" stroke-linecap="round"></path>
+<path d="M116 42 A54 16 -20 0 1 12 78" stroke="#F2C14E" stroke-width="3.5" fill="none" stroke-linecap="round"></path>
+<circle cx="104" cy="74" r="5" fill="#E8EEF5"></circle>
+<path d="M108 77 L118 84 M107 79 L113 90 M101 78 L96 88 M100 76 L90 80" stroke="#E8EEF5" stroke-width="1.6" stroke-linecap="round"></path>
+</symbol>
+</defs>
+</svg>
+<button onClick="{{openAbout}}" aria-label="Sobre a Belka IDE" title="Sobre a Belka IDE" style="background: none; border: 0; padding: 2px; border-radius: 6px; display: flex; align-items: center; gap: 8px"><svg width="22" height="22" aria-hidden="true"><use href="#logo-classico"></use></svg><span style="font-weight: 700">Belka</span><span style="color: #9DA0A8; margin-left: -4px">IDE</span></button>
+<span style="width: 1px; height: 16px; background: #3A3F48; margin: 0 4px"></span>
+<button style="background: none; border: 0; padding: 4px 8px; border-radius: 6px; display: flex; align-items: center; gap: 8px; font-weight: 600">{{spaceName}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9DA0A8" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+<button style="background: none; border: 0; padding: 4px 8px; border-radius: 6px; display: flex; align-items: center; gap: 6px; color: #C8CCD4"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9DA0A8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 3v12"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>{{agentBranch}}</button>
+<div style="flex: 1"></div>
+<sc-for list="{{pills}}" as="p" hint-placeholder-count="3">
+<button onClick="{{p.go}}" style="display: flex; align-items: center; gap: 6px; background: none; border: 1px solid #3A3F48; border-radius: 12px; padding: 2px 10px"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{p.c}}"></span>{{p.label}}</button>
+</sc-for>
+<button aria-label="Buscar em tudo" style="background: none; border: 0; padding: 6px; border-radius: 6px; display: flex"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C9CBD1" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></button>
+</div>
+
+<div style="flex: 1; min-height: 0; display: flex">
+
+<div style="width: 44px; flex: none; background: #2B2D30; border-right: 1px solid #16181C; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0">
+<sc-for list="{{tools}}" as="t" hint-placeholder-count="3">
+<button onClick="{{t.pick}}" aria-label="{{t.label}}" title="{{t.label}}" style="width: 34px; height: 34px; border: 0; border-radius: 7px; background: {{t.bg}}; display: flex; align-items: center; justify-content: center; position: relative"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{t.c}}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><sc-for list="{{t.paths}}" as="d" hint-placeholder-count="2"><path d="{{d}}"></path></sc-for></svg><sc-if value="{{t.hasBadge}}" hint-placeholder-val="{{false}}"><span style="position: absolute; top: 2px; right: 2px; min-width: 14px; height: 14px; border-radius: 7px; background: {{t.bc}}; color: #1E1F22; font: 600 10px Inter, system-ui, sans-serif; display: flex; align-items: center; justify-content: center; padding: 0 3px">{{t.badge}}</span></sc-if></button>
+</sc-for>
+</div>
+
+<sc-if value="{{isTerm}}" hint-placeholder-val="{{true}}">
+<div style="width: 290px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid #2C3038">
+<div style="padding: 6px 12px; color: #7F8691">spaces</div>
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 0 6px">
+<sc-for list="{{spaces}}" as="s" hint-placeholder-count="6">
+<button class="it" onClick="{{s.pick}}" style="width: 100%; display: flex; gap: 8px; background: {{s.bg}}; border: 0; padding: 2px 6px; text-align: left; border-radius: 2px">
+<span style="width: 10px; flex: none; color: {{s.dc}}">{{s.dot}}</span>
+<span style="display: flex; flex-direction: column; min-width: 0; flex: 1"><span style="color: {{s.fg}}; font-weight: {{s.w}}">{{s.name}}</span><span style="color: {{s.bc}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{s.branch}}</span></span>
+</button>
+</sc-for>
+</div>
+<div style="display: flex; justify-content: space-between; padding: 4px 12px; color: #7F8691; border-bottom: 1px solid #2C3038"><button style="background: none; border: 0; padding: 0; color: #7F8691">novo</button><button style="background: none; border: 0; padding: 0; color: #7F8691">menu</button></div>
+<div style="display: flex; justify-content: space-between; padding: 10px 12px 6px; color: #7F8691"><span>agents</span><span>agrupado</span></div>
+<div style="flex: 1.3; min-height: 0; overflow: auto; padding: 0 6px 8px">
+<sc-for list="{{agentRows}}" as="a" hint-placeholder-count="7">
+<button class="it" onClick="{{a.pick}}" style="width: 100%; display: flex; gap: 8px; background: {{a.bg}}; border: 0; padding: 2px 6px; text-align: left; border-radius: 2px">
+<span class="{{a.pulse}}" style="width: 10px; flex: none; color: {{a.c}}">{{a.dot}}</span>
+<span style="display: flex; flex-direction: column; min-width: 0; flex: 1">
+<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><b style="color: #E3E6EB">{{a.space}}</b><span style="color: #7F8691"> · {{a.name}}</span></span>
+<span style="color: {{a.sc}}">{{a.sub}}</span>
+</span>
+</button>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<sc-if value="{{isTerm}}" hint-placeholder-val="{{true}}">
+<div style="flex: none; display: flex; gap: 4px; padding: 4px 6px 0; flex-wrap: wrap; border-bottom: 1px solid #2C3038; padding-bottom: 4px">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="5">
+<button onClick="{{t.pick}}" style="background: {{t.bg}}; color: {{t.fg}}; border: 0; padding: 2px 14px; font-weight: {{t.w}}; border-radius: 1px; display: flex; align-items: center; gap: 6px"><sc-if value="{{t.hasDot}}" hint-placeholder-val="{{false}}"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{t.dc}}"></span></sc-if>{{t.label}}</button>
+</sc-for>
+<button aria-label="Novo pane" style="background: #262A31; color: #7F8691; border: 0; padding: 2px 12px">+</button>
+</div>
+</sc-if>
+
+<sc-if value="{{isTerm}}" hint-placeholder-val="{{true}}">
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: column">
+<sc-if value="{{blocked}}" hint-placeholder-val="{{false}}">
+<div style="padding: 4px 16px; color: #E5A23B; border-bottom: 1px solid #3A3020">{{agentName}} aguarda você neste terminal. A IDE não responde o diálogo por você.</div>
+</sc-if>
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 10px 16px 16px; line-height: 1.55">
+<sc-for list="{{tlines}}" as="l" hint-placeholder-count="10">
+<div style="color: {{l.c}}; background: {{l.bg}}; font-weight: {{l.w}}; font-style: {{l.i}}; white-space: pre-wrap; padding: {{l.pad}}; margin: {{l.m}}">{{l.t}}</div>
+</sc-for>
+</div>
+<sc-if value="{{hasChanges}}" hint-placeholder-val="{{true}}">
+<div style="display: flex; align-items: center; gap: 12px; padding: 4px 16px; color: #7F8691; flex-wrap: wrap"><span style="flex: 1">{{changesLine}}</span><button onClick="{{openReview}}" style="background: none; border: 1px solid #3574F0; color: #8CB4FF; padding: 2px 10px; border-radius: 3px">Revisar alterações</button></div>
+</sc-if>
+<div style="border-top: 1px solid #3A3F48; margin: 0 16px; display: flex; align-items: center; gap: 8px; padding: 6px 0">
+<span style="color: #C8CCD4">&gt;</span>
+<input value="{{draft}}" onChange="{{onDraft}}" onKeyDown="{{onKey}}" aria-label="{{ph}}" placeholder="{{ph}}" style="flex: 1; background: none; border: 0; color: #E3E6EB; font: 13px 'JetBrains Mono', monospace; outline-offset: 4px">
+</div>
+<div style="border-top: 1px solid #3A3F48; margin: 0 16px 8px; padding-top: 4px; color: #9AA1AC; line-height: 1.5">
+<div>Opus 5.5 | ctx: {{ctx}} | session: 22% (1h12m)</div>
+<div><span style="color: #E5A23B">&gt;&gt; auto mode on</span> (shift+tab to cycle) · {{agentBranch}}</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{isReview}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; display: flex; font-family: Inter, system-ui, sans-serif; background: #1E1F22; color: #DFE1E5">
+<div style="width: 280px; flex: none; background: #2B2D30; border-right: 1px solid #1E1F22; display: flex; flex-direction: column; min-height: 0">
+<div style="padding: 10px 14px 6px; font-weight: 600">Alterações</div>
+<div style="display: flex; gap: 6px; padding: 0 14px 8px; flex-wrap: wrap">
+<sc-for list="{{revAgents}}" as="a" hint-placeholder-count="3">
+<button onClick="{{a.pick}}" style="display: flex; align-items: center; gap: 6px; background: {{a.bg}}; border: 1px solid {{a.bd}}; border-radius: 12px; padding: 3px 10px"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{a.c}}"></span>{{a.name}}<span style="color: #9DA0A8">{{a.changes}}</span></button>
+</sc-for>
+</div>
+<div style="padding: 0 14px 8px; color: #9DA0A8; line-height: 1.5">{{agentBranch}} → dev<br>{{agentWt}}</div>
+<div style="flex: 1; overflow: auto; padding: 0 6px">
+<div style="padding: 4px 8px; color: #9DA0A8">Changes {{nFiles}} arquivos · {{viewedLabel}}</div>
+<sc-for list="{{files}}" as="f" hint-placeholder-count="6">
+<div style="display: flex; align-items: center; gap: 6px; background: {{f.bg}}; border-radius: 6px; padding: 0 6px 0 12px; height: 26px">
+<button onClick="{{f.toggle}}" aria-label="Marcar como revisado" aria-pressed="{{f.viewed}}" style="width: 16px; height: 16px; flex: none; border-radius: 3px; border: 1px solid {{f.boxBd}}; background: {{f.boxBg}}; padding: 0; display: flex; align-items: center; justify-content: center"><sc-if value="{{f.viewed}}" hint-placeholder-val="{{false}}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg></sc-if></button>
+<button onClick="{{f.pick}}" style="flex: 1; display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; text-align: left; overflow: hidden; white-space: nowrap"><span style="color: {{f.c}}">{{f.name}}</span><span style="color: #8C9098; overflow: hidden; text-overflow: ellipsis">{{f.dir}}</span></button>
+<span style="color: #73BD79; font-family: 'JetBrains Mono', monospace; font-size: 12px">+{{f.add}}</span><span style="color: #E0787B; font-family: 'JetBrains Mono', monospace; font-size: 12px">−{{f.del}}</span>
+</div>
+</sc-for>
+<div style="padding: 14px 8px 4px; color: #9DA0A8">Comentários pendentes ({{nComments}})</div>
+<sc-for list="{{comments}}" as="c" hint-placeholder-count="1">
+<div style="display: flex; gap: 8px; padding: 6px 8px; margin: 2px 0; border-radius: 6px; background: #1E1F22">
+<span style="color: #548AF7; font-family: 'JetBrains Mono', monospace; font-size: 12px; flex: none">L{{c.line}}</span>
+<span style="flex: 1; line-height: 1.45">{{c.text}}</span>
+<button onClick="{{c.remove}}" aria-label="Remover comentário" style="background: none; border: 0; padding: 0 2px; color: #9DA0A8; align-self: flex-start">×</button>
+</div>
+</sc-for>
+<sc-if value="{{noComments}}" hint-placeholder-val="{{false}}"><div style="padding: 4px 8px; color: #8C9098; line-height: 1.45">Passe o mouse numa linha do lado direito e clique em + para comentar.</div></sc-if>
+</div>
+<div style="padding: 12px 14px; border-top: 1px solid #1E1F22; display: flex; gap: 8px">
+<button onClick="{{openModal}}" style="flex: 1; height: 32px; border-radius: 6px; border: 0; background: #3574F0; color: #fff; font-weight: 500">Enviar revisão ({{nComments}})</button>
+<button onClick="{{approve}}" style="height: 32px; border-radius: 6px; border: 1px solid #4E5157; background: none; padding: 0 12px">Aprovar</button>
+</div>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="height: 36px; flex: none; display: flex; align-items: flex-end; padding: 0 8px; border-bottom: 1px solid #2B2D30">
+<div style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 6px 6px 0 0; background: #2B2D30; border-bottom: 2px solid #3574F0">Revisão: {{agentName}} · {{fileName}}<span style="color: #9DA0A8">×</span></div>
+</div>
+<div style="height: 40px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; border-bottom: 1px solid #2B2D30; flex-wrap: wrap">
+<button onClick="{{prevChunk}}" aria-label="Diferença anterior" title="Diferença anterior" style="background: none; border: 0; padding: 6px; border-radius: 6px; display: flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C9CBD1" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg></button>
+<button onClick="{{nextChunk}}" aria-label="Próxima diferença" title="Próxima diferença" style="background: none; border: 0; padding: 6px; border-radius: 6px; display: flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C9CBD1" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M19 12l-7 7-7-7"></path></svg></button>
+<span style="width: 1px; height: 18px; background: #393B40; margin: 0 6px"></span>
+<button onClick="{{prevFile}}" aria-label="Arquivo anterior" style="background: none; border: 0; padding: 6px; border-radius: 6px; display: flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C9CBD1" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"></path></svg></button>
+<span style="color: #548AF7">{{fileLabel}}</span>
+<button onClick="{{nextFile}}" aria-label="Próximo arquivo" style="background: none; border: 0; padding: 6px; border-radius: 6px; display: flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C9CBD1" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"></path></svg></button>
+<div style="flex: 1"></div>
+<span style="color: #9DA0A8; margin-right: 8px">{{chunkLabel}}</span>
+<div style="display: flex; border: 1px solid #393B40; border-radius: 6px; overflow: hidden">
+<button onClick="{{setSplit}}" aria-pressed="{{split}}" style="border: 0; background: {{splitBg}}; padding: 5px 10px">Lado a lado</button>
+<button onClick="{{setUni}}" aria-pressed="{{uni}}" style="border: 0; background: {{uniBg}}; padding: 5px 10px">Unificado</button>
+</div>
+<button onClick="{{markViewed}}" style="margin-left: 8px; height: 28px; border-radius: 6px; border: 1px solid #4E5157; background: none; padding: 0 10px">{{viewedBtn}}</button>
+</div>
+<div style="height: 28px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; color: #9DA0A8; border-bottom: 1px solid #2B2D30; white-space: nowrap; overflow: hidden">
+<span style="font-family: 'JetBrains Mono', monospace; color: #C9CBD1">4e1a9c2</span><span style="overflow: hidden; text-overflow: ellipsis">{{filePath}}</span><div style="flex: 1"></div><span>Base: dev · worktree atual</span>
+</div>
+
+<sc-if value="{{showSplit}}" hint-placeholder-val="{{true}}">
+<div style="flex: 1; min-height: 0; overflow: auto; font-family: 'JetBrains Mono', monospace; font-size: 13px">
+<div style="display: flex; align-items: flex-start; min-width: 880px; padding-bottom: 40px">
+<div style="flex: 1; min-width: 0">
+<sc-for list="{{leftLines}}" as="r" hint-placeholder-count="30">
+<div style="height: 20px; display: flex; background: {{r.bg}}"><div style="flex: 1; overflow: hidden; white-space: pre; line-height: 20px; padding-left: 12px"><sc-for list="{{r.toks}}" as="t" hint-placeholder-count="4"><span style="color: {{t.c}}; background: {{t.bg}}">{{t.t}}</span></sc-for></div><div style="width: 40px; flex: none; text-align: right; padding-right: 8px; color: #6F737A; line-height: 20px">{{r.n}}</div></div>
+</sc-for>
+</div>
+<svg width="44" height="{{svgH}}" style="flex: none; display: block" aria-hidden="true">
+<sc-for list="{{conns}}" as="cn" hint-placeholder-count="5"><path d="{{cn.d}}" fill="{{cn.fill}}" stroke="{{cn.stroke}}" stroke-width="1"></path></sc-for>
+</svg>
+<div style="flex: 1; min-width: 0; position: relative">
+<sc-for list="{{rightLines}}" as="r" hint-placeholder-count="30">
+<div class="ln" style="height: 20px; display: flex; background: {{r.bg}}"><div style="width: 40px; flex: none; text-align: right; padding-right: 4px; color: #6F737A; line-height: 20px">{{r.n}}</div><button class="cb" onClick="{{r.cmt}}" aria-label="Comentar na linha {{r.n}}" style="width: 20px; flex: none; border: 0; padding: 0; background: none; color: {{r.cc}}; opacity: {{r.op}}; line-height: 20px; font-weight: 600">{{r.mark}}</button><div style="flex: 1; overflow: hidden; white-space: pre; line-height: 20px; padding-left: 4px"><sc-for list="{{r.toks}}" as="t" hint-placeholder-count="4"><span style="color: {{t.c}}; background: {{t.bg}}">{{t.t}}</span></sc-for></div></div>
+</sc-for>
+<sc-if value="{{hasPop}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; left: 60px; right: 16px; top: {{popTop}}px; z-index: 2; background: #2B2D30; border: 1px solid #4E5157; border-radius: 8px; padding: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.45); font-family: Inter, system-ui, sans-serif">
+<div style="color: #9DA0A8; margin-bottom: 6px">Comentário na linha {{popLine}} para {{agentName}}</div>
+<textarea value="{{cdraft}}" onChange="{{onCDraft}}" aria-label="Comentário" placeholder="O que o agente deve mudar aqui?" style="width: 100%; box-sizing: border-box; height: 72px; resize: vertical; border-radius: 6px; border: 1px solid #393B40; background: #1E1F22; color: #DFE1E5; padding: 8px; font: 13px Inter, system-ui, sans-serif"></textarea>
+<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px">
+<button onClick="{{cancelPop}}" style="height: 28px; border-radius: 6px; border: 1px solid #4E5157; background: none; padding: 0 12px">Cancelar</button>
+<button onClick="{{savePop}}" style="height: 28px; border-radius: 6px; border: 0; background: #3574F0; color: #fff; padding: 0 12px">Adicionar à revisão</button>
+</div>
+</div>
+</sc-if>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showUni}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; overflow: auto; font-family: 'JetBrains Mono', monospace; font-size: 13px; padding-bottom: 40px">
+<sc-for list="{{uniLines}}" as="r" hint-placeholder-count="30">
+<div style="height: 20px; display: flex; background: {{r.bg}}; line-height: 20px"><div style="width: 40px; flex: none; text-align: right; color: #6F737A">{{r.ln}}</div><div style="width: 40px; flex: none; text-align: right; color: #6F737A">{{r.rn}}</div><div style="width: 24px; flex: none; text-align: center; color: {{r.sc}}">{{r.sign}}</div><div style="flex: 1; white-space: pre; overflow: hidden"><sc-for list="{{r.toks}}" as="t" hint-placeholder-count="4"><span style="color: {{t.c}}">{{t.t}}</span></sc-for></div></div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{showEmpty}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #9DA0A8">
+<span style="color: #DFE1E5; font-weight: 500">{{filePath}}</span>
+<span>No protótipo só AgentPanel.cpp tem diff de exemplo.</span>
+<button onClick="{{goMainFile}}" style="height: 30px; border-radius: 6px; border: 1px solid #4E5157; background: none; padding: 0 12px">Abrir AgentPanel.cpp</button>
+</div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{isCanal}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 10px 16px; line-height: 1.55">
+<sc-for list="{{msgs}}" as="m" hint-placeholder-count="4">
+<div style="margin-bottom: 14px">
+<div><span style="color: #7F8691">{{m.time}}  </span><span style="color: {{m.c}}">● </span><b style="color: #E3E6EB">{{m.from}}</b><span style="color: #7F8691"> → </span><b style="color: #E3E6EB">{{m.to}}</b><span style="color: #7F8691">  {{m.kind}}</span></div>
+<div style="padding-left: 7ch; white-space: pre-wrap">{{m.text}}</div>
+</div>
+</sc-for>
+<div style="color: #7F8691">Dados de exemplo.</div>
+</div>
+</sc-if>
+</div>
+</div>
+
+<div style="height: 24px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 12px; background: #26292F; border-top: 1px solid #16181C; color: #9DA0A8; white-space: nowrap; overflow: hidden; font-family: Inter, system-ui, sans-serif">
+<span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #5FB865"></span>herdr 0.9.5 · socket conectado</span>
+<span>{{statusAgents}}</span>
+<div style="flex: 1"></div>
+<span>{{agentWt}}</span>
+</div>
+
+<sc-if value="{{modal}}" hint-placeholder-val="{{false}}">
+<div style="position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; font-family: Inter, system-ui, sans-serif; color: #DFE1E5">
+<div role="dialog" aria-label="Enviar revisão" style="width: 600px; max-width: 100%; background: #2B2D30; border: 1px solid #4E5157; border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="font-size: 15px; font-weight: 600">Enviar revisão de {{agentName}}</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<button onClick="{{pickAgent}}" aria-pressed="{{toAgent}}" style="text-align: left; border-radius: 8px; border: 1px solid {{agentBd}}; background: {{agentBg}}; padding: 10px 12px; line-height: 1.45"><b>Prompt para o agente</b><br><span style="color: #9DA0A8">herdr agent prompt {{agentId}}</span></button>
+<button onClick="{{pickPr}}" aria-pressed="{{toPr}}" style="text-align: left; border-radius: 8px; border: 1px solid {{prBd}}; background: {{prBg}}; padding: 10px 12px; line-height: 1.45"><b>Comentários no PR #412</b><br><span style="color: #9DA0A8">gh api, um por linha</span></button>
+</div>
+<pre style="margin: 0; max-height: 220px; overflow: auto; background: #1E1F22; border: 1px solid #393B40; border-radius: 6px; padding: 10px; font: 12.5px/1.55 'JetBrains Mono', monospace; color: #C9CBD1; white-space: pre-wrap">{{preview}}</pre>
+<div style="display: flex; justify-content: flex-end; gap: 8px">
+<button onClick="{{closeModal}}" style="height: 32px; border-radius: 6px; border: 1px solid #4E5157; background: none; padding: 0 14px">Cancelar</button>
+<button onClick="{{send}}" style="height: 32px; border-radius: 6px; border: 0; background: #3574F0; color: #fff; padding: 0 14px; font-weight: 500">Enviar</button>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{about}}" hint-placeholder-val="{{false}}">
+<div style="position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 12; padding: 16px; font-family: Inter, system-ui, sans-serif">
+<div role="dialog" aria-label="Sobre a Belka IDE" style="width: 440px; max-width: 100%; background: #141A2E; border: 1px solid #2E3A5C; border-radius: 16px; padding: 32px 28px 24px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; color: #E3E6EB">
+<svg width="168" height="168" role="img" aria-label="Logo da Belka IDE: cachorrinha de capacete em órbita"><use href="#logo-orbita"></use></svg>
+<div style="font-size: 30px; line-height: 1.05; font-weight: 700">Belka <span style="font-weight: 400; color: #A9AFB9">IDE</span></div>
+<div style="color: #A9AFB9">versão 0.1 · protótipo</div>
+<div style="line-height: 1.55; color: #C8CCD4">Acompanhe os agentes do herdr e revise o que eles entregam, sem sair da mesma janela.</div>
+<div style="font-size: 13px; color: #8A919C">A Belka foi à órbita em agosto de 1960 e voltou para casa.</div>
+<button onClick="{{closeAbout}}" style="margin-top: 6px; height: 34px; border-radius: 8px; border: 1px solid #3574F0; background: none; color: #8CB4FF; padding: 0 18px">Fechar</button>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{hasToast}}" hint-placeholder-val="{{false}}">
+<div role="status" style="position: fixed; right: 16px; bottom: 36px; z-index: 11; max-width: 420px; display: flex; gap: 10px; align-items: flex-start; background: #2B2D30; border: 1px solid #4E5157; border-radius: 8px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.45); font-family: Inter, system-ui, sans-serif; color: #DFE1E5">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5FB865" stroke-width="2.5" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg>
+<span style="flex: 1; line-height: 1.45">{{toast}}</span>
+<button onClick="{{closeToast}}" aria-label="Fechar aviso" style="background: none; border: 0; color: #9DA0A8; padding: 0">×</button>
+</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      view: 'term', space: 'w14', agent: 'w14:p1',
+      file: 0, mode: 'split', chunk: 0, pop: -1, cdraft: '',
+      comments: [{ line: 29, text: 'Singleton aqui dificulta o teste. Injete o ReviewQueue pelo construtor, como já é feito com o HerdrClient.' }],
+      viewed: [false, true, true, false, false, false],
+      modal: false, about: false, target: 'agente', toast: '', drafts: {},
+      agents: this.seed()
+    };
+  }
+
+  seed() {
+    return [
+      { id: 'w14:p1', space: 'w14', name: 'claude-ide', st: 'working', branch: 'feature/agent-panel', wt: '.worktrees/agent-panel', changes: 6, ctx: '38%', log: [
+        ['user', '> implementa o AgentPanel anexando o terminal pelo herdr agent attach, e manda para a fila de revisão quando terminar com diff'],
+        ['meta', '* Cogitated for 21s'],
+        ['bot', '● Vou trocar o read por attach e ouvir o snapshot do herdr em vez do sinal de estado.'],
+        ['tool', '  Edit  src/agents/AgentPanel.cpp  (+9 −5)'],
+        ['tool', '  Write src/review/ReviewQueue.cpp  (+41)'],
+        ['tool', '  Write src/herdr/AgentSnapshot.h  (+28)'],
+        ['tool', '  Bash  heavy-run.sh ctest -R agentpanel'],
+        ['ok', '        12/12 testes passaram'],
+        ['bot', '● Pronto. 3 commits na feature/agent-panel; a entrega está em _entrega-agent-panel.md.'],
+        ['text', '  O ReviewQueue ficou singleton para não mexer no construtor da MainWindow. Se preferir injetado, eu ajusto.'],
+        ['meta', '* Worked for 6m 12s · done 14:05']
+      ] },
+      { id: 'w14:p2', space: 'w14', name: 'claude-diff', st: 'blocked', branch: 'feature/diff-connectors', wt: '.worktrees/diff-connectors', changes: 3, ctx: '51%', log: [
+        ['user', '> pinta os conectores curvos entre os dois painéis do diff, igual ao IntelliJ'],
+        ['bot', '● Os conectores ficam num widget próprio entre os dois editores, desenhados com QPainterPath.'],
+        ['tool', '  Edit  src/diff/DiffSplitter.cpp  (+64 −3)'],
+        ['tool', '  Bash  git commit -m "feat(diff): conectores entre os painéis"'],
+        ['ok', '        [feature/diff-connectors 4e1a9c2]'],
+        ['warn', 'Bash command'],
+        ['text', '  git push origin feature/diff-connectors'],
+        ['dim', '  Publica a branch para abrir o PR'],
+        ['text', 'Quer rodar este comando?'],
+        ['choice', '> 1. Sim'],
+        ['text', '  2. Sim, e não perguntar de novo para git push'],
+        ['text', '  3. Não, e dizer ao Claude o que fazer diferente (esc)']
+      ] },
+      { id: 'w14:p3', space: 'w14', name: 'claude-tests', st: 'done', branch: 'feature/agent-panel-tests', wt: '.worktrees/agent-panel-tests', changes: 2, ctx: '24%', log: [
+        ['user', '> cobre o AgentPanel com teste usando um HerdrClient falso'],
+        ['tool', '  Write tests/tst_agentpanel.cpp  (+88)'],
+        ['tool', '  Write tests/fakes/FakeHerdrClient.h  (+35)'],
+        ['ok', '        ctest -R agentpanel: 12 passaram, 0 falharam'],
+        ['bot', '● Mandei o resultado para claude-ide pelo canal. FIM'],
+        ['meta', '* Worked for 3m 40s · done 14:02']
+      ] },
+      { id: 'w14:p4', space: 'w14', name: 'codex-docs', st: 'idle', branch: 'docs/arquitetura', wt: '.worktrees/arquitetura', changes: 0, ctx: '12%', log: [
+        ['bot', '● docs/arquitetura.md atualizado com o fluxo herdr → IDE.'],
+        ['meta', '* done 13:40']
+      ] },
+      { id: 'w13:p1', space: 'w13', name: 'manager', st: 'working', branch: 'main', wt: 'checkout principal', changes: 0, ctx: '60%', log: [
+        ['recap', 'recap: worker-api entregou o relatório mensal; falta conferir o git log da worktree.'],
+        ['bot', '● Conferindo a entrega de worker-api.']
+      ] },
+      { id: 'w13:p2', space: 'w13', name: 'worker-api', st: 'idle', branch: 'feature/relatorio-mensal', wt: '.worktrees/relatorio-mensal', changes: 4, ctx: '33%', log: [
+        ['bot', '● Entrega em _entrega-relatorio-mensal.md. FIM'],
+        ['meta', '* done 12:58']
+      ] },
+      { id: 'w15:p1', space: 'w15', name: 'claude-hotfix', st: 'done', branch: 'hotfix/v4.12.1', wt: '.worktrees/hotfix', changes: 1, ctx: '41%', log: [
+        ['bot', '● PR Release v4.12.1 aberto pelo workflow. FIM'],
+        ['meta', '* done 11:20']
+      ] }
+    ];
+  }
+
+  ops() {
+    return [
+      ['=', '#include "AgentPanel.h"'],
+      ['=', '#include "HerdrClient.h"'],
+      ['+', '#include "ReviewQueue.h"'],
+      ['=', ''],
+      ['=', 'AgentPanel::AgentPanel(HerdrClient *client, QWidget *parent)'],
+      ['=', '    : QWidget(parent), m_client(client)'],
+      ['=', '{'],
+      ['=', '    m_terminal = new TerminalView(this);'],
+      ['=', '    m_header = new AgentHeader(this);'],
+      ['~', '    connect(m_client, &HerdrClient::stateChanged, this, &AgentPanel::onState);', '    connect(m_client, &HerdrClient::agentChanged, this, &AgentPanel::onAgentChanged);'],
+      ['=', '}'],
+      ['=', ''],
+      ['=', 'void AgentPanel::attach(const QString &paneId)'],
+      ['=', '{'],
+      ['=', '    m_paneId = paneId;'],
+      ['-', '    m_terminal->run("herdr", {"agent", "read", paneId, "--source", "visible"});'],
+      ['+', '    m_terminal->run("herdr", {"agent", "attach", paneId});'],
+      ['+', '    m_terminal->setScrollback(10000);'],
+      ['=', '    m_header->setTitle(paneId);'],
+      ['=', '}'],
+      ['=', ''],
+      ['~', 'void AgentPanel::onState(const QString &paneId, AgentState state)', 'void AgentPanel::onAgentChanged(const AgentSnapshot &agent)'],
+      ['=', '{'],
+      ['~', '    if (paneId != m_paneId)', '    if (agent.paneId != m_paneId)'],
+      ['=', '        return;'],
+      ['~', '    m_header->setState(state);', '    m_header->setState(agent.state);'],
+      ['-', '    if (state == AgentState::Done)'],
+      ['-', '        emit finished(m_paneId);'],
+      ['+', '    if (agent.state == AgentState::Blocked)'],
+      ['+', '        emit needsHuman(m_paneId, agent.blockReason);'],
+      ['+', '    if (agent.state == AgentState::Done && agent.hasDiff)'],
+      ['+', '        ReviewQueue::instance().enqueue(m_paneId, agent.worktree);'],
+      ['=', '}'],
+      ['=', ''],
+      ['=', 'void AgentPanel::sendPrompt(const QString &text)'],
+      ['=', '{'],
+      ['=', '    if (m_header->state() == AgentState::Blocked)'],
+      ['=', '        return;'],
+      ['=', '    m_client->prompt(m_paneId, text);'],
+      ['=', '}']
+    ];
+  }
+
+  tok(s, bg) {
+    const out = [];
+    const kw = /^(void|const|if|return|emit|new|this|auto|nullptr|true|false)$/;
+    const re = /(\/\/.*$)|("(?:[^"\\]|\\.)*")|(#include)|(\b\d+\b)|([A-Za-z_]\w*)|(\s+)|([^\sA-Za-z_\d"]+)/g;
+    let m;
+    while ((m = re.exec(s))) {
+      const t = m[0];
+      let c = '#BCBEC4';
+      if (m[1]) c = '#7A7E85';
+      else if (m[2]) c = '#6AAB73';
+      else if (m[3]) c = '#B3AE60';
+      else if (m[4]) c = '#2AACB8';
+      else if (m[5]) {
+        if (kw.test(t)) c = '#CF8E6D';
+        else if (/^m_/.test(t)) c = '#C77DBB';
+        else if (/^\s*\(/.test(s.slice(re.lastIndex))) c = '#56A8F5';
+      }
+      out.push({ t, c, bg: bg || 'transparent' });
+    }
+    return out;
+  }
+
+  hl(s, p, suf, bg) {
+    return [].concat(this.tok(s.slice(0, p)), this.tok(s.slice(p, s.length - suf), bg), this.tok(s.slice(s.length - suf)));
+  }
+
+  range(a, b) {
+    const W = (ch) => /\w/.test(ch || '');
+    let p = 0;
+    while (p < a.length && p < b.length && a[p] === b[p]) p++;
+    while (p > 0 && W(a[p - 1]) && (W(a[p]) || W(b[p]))) p--;
+    let s = 0;
+    while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+    while (s > 0 && W(a[a.length - s]) && (W(a[a.length - s - 1]) || W(b[b.length - s - 1]))) s--;
+    return [p, s];
+  }
+
+  diff() {
+    if (this._diff) return this._diff;
+    const MOD = '#233A52', MODW = '#2F5585', ADD = '#294436', DEL = '#3C3E42';
+    const L = [], R = [], U = [], ch = [];
+    let cur = null;
+    for (const op of this.ops()) {
+      const k = op[0];
+      if (k === '=') {
+        if (cur) { ch.push(cur); cur = null; }
+        const t = this.tok(op[1]);
+        L.push({ toks: t, bg: 'transparent' });
+        R.push({ toks: t, bg: 'transparent' });
+        U.push({ ln: L.length, rn: R.length, sign: '', sc: '#6F737A', toks: t, bg: 'transparent' });
+        continue;
+      }
+      if (!cur) cur = { a: L.length, b: L.length, c: R.length, d: R.length, del: 0, add: 0, mod: 0 };
+      if (k === '-') {
+        const t = this.tok(op[1]);
+        L.push({ toks: t, bg: DEL }); cur.b = L.length; cur.del = 1;
+        U.push({ ln: L.length, rn: '', sign: '−', sc: '#E0787B', toks: t, bg: '#3B2A2C' });
+      } else if (k === '+') {
+        const t = this.tok(op[1]);
+        R.push({ toks: t, bg: ADD }); cur.d = R.length; cur.add = 1;
+        U.push({ ln: '', rn: R.length, sign: '+', sc: '#73BD79', toks: t, bg: ADD });
+      } else {
+        const [p, s] = this.range(op[1], op[2]);
+        L.push({ toks: this.hl(op[1], p, s, MODW), bg: MOD });
+        R.push({ toks: this.hl(op[2], p, s, MODW), bg: MOD });
+        cur.b = L.length; cur.d = R.length; cur.mod = 1;
+        U.push({ ln: L.length, rn: '', sign: '−', sc: '#E0787B', toks: this.tok(op[1]), bg: '#3B2A2C' });
+        U.push({ ln: '', rn: R.length, sign: '+', sc: '#73BD79', toks: this.tok(op[2]), bg: ADD });
+      }
+    }
+    if (cur) ch.push(cur);
+    ch.forEach((c) => {
+      c.type = c.mod || (c.add && c.del) ? 'mod' : c.add ? 'add' : 'del';
+      if (c.type === 'mod') {
+        for (let i = c.a; i < c.b; i++) L[i].bg = MOD;
+        for (let i = c.c; i < c.d; i++) R[i].bg = MOD;
+      }
+    });
+    L.forEach((r, i) => { r.n = i + 1; });
+    R.forEach((r, i) => { r.n = i + 1; });
+    this._diff = { L, R, U, ch };
+    return this._diff;
+  }
+
+  renderVals() {
+    const S = this.state;
+    const ST = { working: ['#3574F0', 'trabalhando', '●'], blocked: ['#E5A23B', 'bloqueado', '●'], done: ['#73BD79', 'concluído', '○'], idle: ['#8A919C', 'ocioso', '○'] };
+    const K = {
+      user: { c: '#E3E6EB', bg: '#2C313A', pad: '1px 6px', m: '10px 0 8px' },
+      meta: { c: '#7F8691', m: '8px 0' }, bot: { c: '#E3E6EB', m: '8px 0 2px' }, tool: { c: '#9AA1AC' },
+      ok: { c: '#98C379' }, warn: { c: '#E5A23B', w: 700, m: '10px 0 0' }, text: { c: '#C8CCD4' },
+      recap: { c: '#9AA1AC', i: 'italic', m: '4px 0' }, dim: { c: '#7F8691', m: '0 0 8px' },
+      choice: { c: '#E3E6EB', bg: '#2C313A', pad: '0 6px' }, sh: { c: '#C8CCD4' }
+    };
+    const fmt = (log) => log.map(([k, t]) => {
+      const s = K[k] || K.text;
+      return { t, c: s.c, bg: s.bg || 'transparent', w: s.w || 400, i: s.i || 'normal', pad: s.pad || '0', m: s.m || '0' };
+    });
+    const set = (o) => this.setState(o);
+    const agents = S.agents;
+    const ag = agents.find((a) => a.id === S.agent) || agents[0];
+    const SP = [
+      { id: 'w14', name: 'poc-ide', branch: 'feature/agent-panel' }, { id: 'w13', name: 'meu-workspace', branch: 'main' },
+      { id: 'w15', name: 'api-service', branch: 'hotfix/v4.12.1' }, { id: 'w16', name: 'Terraform', branch: 'main' },
+      { id: 'w17', name: 'Kubernetes', branch: 'main' }, { id: 'w18', name: 'Console', branch: 'main' }
+    ];
+    const sp = SP.find((s) => s.id === S.space);
+    const count = (st) => agents.filter((a) => a.st === st).length;
+    const goAgent = (a) => set({ view: 'term', space: a.space, agent: a.id, pop: -1 });
+    const goReview = () => set({ view: 'review', file: 0, chunk: 0, pop: -1 });
+
+    const pills = [['working', 'trabalhando'], ['blocked', 'bloqueado'], ['done', 'concluídos']].map(([st, l]) => ({
+      c: ST[st][0], label: count(st) + ' ' + l,
+      go: () => { const a = agents.find((x) => x.st === st); if (a) goAgent(a); }
+    }));
+
+    const spaces = SP.map((s) => {
+      const mine = agents.filter((a) => a.space === s.id);
+      const st = ['blocked', 'working', 'done', 'idle'].find((x) => mine.some((a) => a.st === x));
+      const on = s.id === S.space;
+      return {
+        name: s.name, branch: s.branch, dot: st ? ST[st][2] : '·', dc: st ? ST[st][0] : '#5C6370',
+        bg: on ? '#343B47' : 'transparent', fg: on ? '#FFFFFF' : '#C8CCD4', w: on ? 700 : 400, bc: on ? '#AEB4BE' : '#7F8691',
+        pick: () => { const a = mine[0]; set({ space: s.id, view: 'term', agent: a ? a.id : S.agent }); }
+      };
+    });
+
+    const agentRows = agents.map((a) => ({
+      space: SP.find((s) => s.id === a.space).name, name: a.name, dot: ST[a.st][2], c: ST[a.st][0],
+      pulse: a.st === 'working' ? 'pulse' : '',
+      sub: a.st === 'blocked' ? 'claude · bloqueado' : a.changes ? 'claude · ' + a.changes + ' alterações' : 'claude',
+      sc: a.st === 'blocked' ? '#E5A23B' : '#7F8691',
+      bg: a.id === S.agent && S.view !== 'shell' ? '#343B47' : 'transparent', pick: () => goAgent(a)
+    }));
+
+    const inSpace = agents.filter((a) => a.space === S.space);
+    const tab = (label, on, pick, dc) => ({ label, pick, hasDot: !!dc, dc: dc || 'transparent', bg: on ? '#4A5466' : '#262A31', fg: on ? '#FFFFFF' : '#8A919C', w: on ? 700 : 400 });
+    const tabs = inSpace.map((a) => tab(a.name, S.view === 'term' && a.id === S.agent, () => goAgent(a), ST[a.st][0]))
+      .concat([tab('Term', S.view === 'shell', () => set({ view: 'shell' }))]);
+
+    const circ = (cx, cy, r) => 'M' + (cx - r) + ' ' + cy + 'a' + r + ' ' + r + ' 0 1 0 ' + 2 * r + ' 0a' + r + ' ' + r + ' 0 1 0 ' + -2 * r + ' 0';
+    const changed = agents.filter((a) => a.changes > 0 && a.space === S.space);
+    const tools = [
+      { id: ['term', 'shell'], label: 'Console (herdr)', paths: ['m4 17 6-6-6-6', 'M12 19h8'], badge: count('blocked'), bc: '#E5A23B', pick: () => set({ view: 'term', pop: -1 }) },
+      { id: ['review'], label: 'Git: alterações e diff', paths: [circ(18, 18, 3), circ(6, 6, 3), 'M13 6h3a2 2 0 0 1 2 2v7', 'M11 18H8a2 2 0 0 1-2-2V9'], badge: changed.length, bc: '#8CB4FF', pick: goReview },
+      { id: ['canal'], label: 'Canal entre agentes', paths: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'], badge: 0, bc: '#8CB4FF', pick: () => set({ view: 'canal', pop: -1 }) }
+    ].map((t) => {
+      const on = t.id.includes(S.view);
+      return { ...t, bg: on ? '#3574F0' : 'transparent', c: on ? '#FFFFFF' : '#C9CBD1', hasBadge: t.badge > 0 };
+    });
+    const revAgents = changed.map((a) => ({
+      name: a.name, changes: a.changes, c: ST[a.st][0], bg: a.id === S.agent ? '#2E436E' : 'transparent', bd: a.id === S.agent ? '#3574F0' : '#4E5157',
+      pick: () => set({ agent: a.id, view: 'review', file: 0, chunk: 0, pop: -1 })
+    }));
+
+    const shell = S.view === 'shell';
+    const key = shell ? 'shell' : ag.id;
+    const draft = S.drafts[key] || '';
+    const append = (id, extra, st) => agents.map((x) => x.id === id ? { ...x, st: st || x.st, log: x.log.concat(extra) } : x);
+    const submit = () => {
+      const txt = draft.trim();
+      if (!txt) return;
+      const drafts = { ...S.drafts, [key]: '' };
+      if (shell) { set({ drafts, toast: 'No protótipo o Term não executa comandos.' }); return; }
+      if (ag.st === 'blocked') {
+        if (txt === '1' || txt === '2') { set({ drafts, agents: append(ag.id, [['choice', '> ' + txt], ['ok', '        To github.com:<org>/poc-ide.git  feature/diff-connectors'], ['bot', '● Push feito. Abrindo o PR em rascunho.']], 'working') }); return; }
+        if (txt === '3') { set({ drafts, agents: append(ag.id, [['choice', '> 3'], ['dim', '  Interrompido. Diga ao Claude o que fazer diferente.']], 'idle') }); return; }
+        set({ toast: 'O diálogo espera 1, 2 ou 3. Prompt livre o herdr recusa (agent_blocked).' });
+        return;
+      }
+      set({ drafts, agents: append(ag.id, [['user', '> ' + txt], ['meta', '* Thinking...']], 'working') });
+    };
+    const shellLog = [['sh', '~/Projetos/poc-ide (feature/agent-panel) $ git worktree list'], ['dim', '/home/dev/Projetos/poc-ide                      a91c0de [main]'], ['dim', '.worktrees/agent-panel                         4e1a9c2 [feature/agent-panel]'], ['dim', '.worktrees/diff-connectors                     4e1a9c2 [feature/diff-connectors]'], ['sh', '~/Projetos/poc-ide (feature/agent-panel) $']];
+
+    const FILES = [
+      ['AgentPanel.cpp', 'src/agents', 9, 5, 'm'], ['AgentPanel.h', 'src/agents', 3, 1, 'm'], ['HerdrClient.cpp', 'src/herdr', 14, 6, 'm'],
+      ['AgentSnapshot.h', 'src/herdr', 28, 0, 'n'], ['ReviewQueue.cpp', 'src/review', 41, 0, 'n'], ['CMakeLists.txt', '', 2, 0, 'm']
+    ];
+    const files = FILES.map(([name, dir, add, del, k], i) => ({
+      name, dir, add, del, viewed: !!S.viewed[i], c: k === 'n' ? '#73BD79' : '#6FA8F5',
+      bg: i === S.file ? '#2E436E' : 'transparent',
+      boxBg: S.viewed[i] ? '#3574F0' : 'transparent', boxBd: S.viewed[i] ? '#3574F0' : '#6F737A',
+      toggle: () => { const v = S.viewed.slice(); v[i] = !v[i]; set({ viewed: v }); },
+      pick: () => set({ file: i, pop: -1, chunk: 0 })
+    }));
+    const nViewed = S.viewed.filter(Boolean).length;
+    const f = FILES[S.file];
+
+    const D = this.diff();
+    const isMain = S.file === 0;
+    const cmtLines = S.comments.map((c) => c.line);
+    const rightLines = D.R.map((r, i) => {
+      const has = cmtLines.includes(i + 1);
+      return { ...r, mark: has ? '●' : '+', cc: has ? '#548AF7' : '#9DA0A8', op: has ? 1 : 0, cmt: () => set({ pop: i, cdraft: '' }) };
+    });
+    const sel = Math.min(S.chunk, D.ch.length - 1);
+    const conns = D.ch.map((c, i) => {
+      const y1 = c.a * 20, y2 = c.b * 20, y3 = c.c * 20, y4 = c.d * 20;
+      const base = c.type === 'mod' ? [35, 58, 82] : c.type === 'add' ? [41, 68, 54] : [60, 62, 66];
+      return {
+        d: 'M0 ' + y1 + ' C22 ' + y1 + ' 22 ' + y3 + ' 44 ' + y3 + ' L44 ' + y4 + ' C22 ' + y4 + ' 22 ' + y2 + ' 0 ' + y2 + ' Z',
+        fill: 'rgba(' + base.join(',') + ',' + (i === sel ? 1 : 0.75) + ')', stroke: i === sel ? '#548AF7' : 'transparent'
+      };
+    });
+
+    const toAgent = S.target === 'agente';
+    const lines = S.comments.map((c) => '- src/agents/AgentPanel.cpp:' + c.line + ': ' + c.text).join('\n');
+    const preview = S.comments.length === 0
+      ? 'Sem comentários. Enviar só aprova a revisão.'
+      : toAgent
+        ? 'Revisão de ' + ag.branch + ' (' + ag.wt + ')\n\n' + lines + '\n\nCorrija, rode os testes do escopo e responda com o SHA.'
+        : S.comments.map((c) => 'POST repos/<org>/poc-ide/pulls/412/comments\n  path: src/agents/AgentPanel.cpp  line: ' + c.line + '\n  body: ' + c.text).join('\n\n');
+
+    const msgs = [
+      ['13:58', 'manager', 'claude-diff', 'brief', 'Implementar os conectores curvos entre os painéis do diff. Brief em _brief-diff.md, worktree .worktrees/diff-connectors.', '#3574F0'],
+      ['14:02', 'claude-tests', 'claude-ide', 'resultado', 'tst_agentpanel: 12/12 verdes depois de onAgentChanged. Pode seguir.', '#73BD79'],
+      ['14:05', 'claude-ide', 'manager', 'entrega', 'Entrega em _entrega-agent-panel.md. 3 commits na feature/agent-panel. FIM', '#3574F0'],
+      ['14:11', 'claude-diff', 'manager', 'bloqueio', 'Parado no git push: aguardando a permissão no terminal.', '#E5A23B']
+    ].map(([time, from, to, kind, text, c]) => ({ time, from, to, kind, text, c }));
+
+    return {
+      spaceName: sp.name, agentBranch: ag.branch, agentWt: ag.wt, agentName: ag.name, agentId: ag.id,
+      pills, spaces, agentRows, tabs, tools, revAgents, fileName: f[0],
+      about: S.about, openAbout: () => set({ about: true }), closeAbout: () => set({ about: false }),
+      isTerm: S.view === 'term' || shell, isReview: S.view === 'review', isCanal: S.view === 'canal',
+      blocked: !shell && ag.st === 'blocked',
+      tlines: fmt(shell ? shellLog : ag.log), ctx: ag.ctx,
+      hasChanges: !shell && ag.changes > 0,
+      changesLine: ag.changes + ' arquivos alterados em ' + ag.wt,
+      openReview: goReview,
+      draft, ph: shell ? 'comando' : ag.st === 'blocked' ? 'Responda o diálogo: 1, 2 ou 3' : 'Prompt para ' + ag.name,
+      onDraft: (e) => set({ drafts: { ...S.drafts, [key]: e.target.value } }),
+      onKey: (e) => { if (e.key === 'Enter') submit(); },
+      files, nFiles: files.length, viewedLabel: nViewed + ' de ' + files.length + ' revisados',
+      comments: S.comments.map((c, i) => ({ ...c, remove: () => set({ comments: S.comments.filter((_, j) => j !== i) }) })),
+      nComments: S.comments.length, noComments: S.comments.length === 0,
+      fileLabel: (S.file + 1) + '/' + files.length + ' arquivos', filePath: (f[1] ? f[1] + '/' : '') + f[0],
+      prevFile: () => set({ file: (S.file + files.length - 1) % files.length, pop: -1 }),
+      nextFile: () => set({ file: (S.file + 1) % files.length, pop: -1 }),
+      chunkLabel: isMain ? 'Diferença ' + (sel + 1) + ' de ' + D.ch.length : '',
+      prevChunk: () => set({ chunk: (sel + D.ch.length - 1) % D.ch.length }),
+      nextChunk: () => set({ chunk: (sel + 1) % D.ch.length }),
+      split: S.mode === 'split', uni: S.mode === 'uni',
+      splitBg: S.mode === 'split' ? '#3574F0' : 'transparent', uniBg: S.mode === 'uni' ? '#3574F0' : 'transparent',
+      setSplit: () => set({ mode: 'split' }), setUni: () => set({ mode: 'uni', pop: -1 }),
+      viewedBtn: S.viewed[S.file] ? 'Revisado' : 'Marcar como revisado',
+      markViewed: () => { const v = S.viewed.slice(); v[S.file] = true; const nx = v.findIndex((x) => !x); set({ viewed: v, file: nx < 0 ? S.file : nx, pop: -1 }); },
+      showSplit: isMain && S.mode === 'split', showUni: isMain && S.mode === 'uni', showEmpty: !isMain,
+      goMainFile: () => set({ file: 0 }),
+      leftLines: D.L, rightLines, conns, svgH: Math.max(D.L.length, D.R.length) * 20, uniLines: D.U,
+      hasPop: S.pop >= 0, popTop: (S.pop + 1) * 20 + 4, popLine: S.pop + 1, cdraft: S.cdraft,
+      onCDraft: (e) => set({ cdraft: e.target.value }),
+      cancelPop: () => set({ pop: -1, cdraft: '' }),
+      savePop: () => { if (!S.cdraft.trim()) return; set({ comments: S.comments.concat([{ line: S.pop + 1, text: S.cdraft.trim() }]), pop: -1, cdraft: '' }); },
+      modal: S.modal, openModal: () => set({ modal: true, pop: -1 }), closeModal: () => set({ modal: false }),
+      approve: () => set({ viewed: S.viewed.map(() => true), toast: 'Revisão de ' + ag.name + ' aprovada. Próximo passo: o agente abre o PR em rascunho.' }),
+      toAgent, toPr: !toAgent,
+      agentBd: toAgent ? '#3574F0' : '#4E5157', agentBg: toAgent ? '#2E436E' : 'transparent',
+      prBd: toAgent ? '#4E5157' : '#3574F0', prBg: toAgent ? 'transparent' : '#2E436E',
+      pickAgent: () => set({ target: 'agente' }), pickPr: () => set({ target: 'pr' }),
+      preview,
+      send: () => {
+        const n = S.comments.length;
+        if (toAgent) {
+          set({
+            modal: false, comments: [], view: 'term',
+            agents: append(ag.id, [['user', '> Revisão: ' + n + ' comentário(s) em AgentPanel.cpp (enviada pela IDE)'], ['meta', '* Thinking...']], 'working'),
+            toast: 'Revisão enviada para ' + ag.name + ' (herdr agent prompt ' + ag.id + ').'
+          });
+        } else {
+          set({ modal: false, comments: [], toast: n + ' comentário(s) publicados no PR #412.' });
+        }
+      },
+      msgs,
+      statusAgents: agents.length + ' agentes · ' + count('working') + ' trabalhando · ' + count('blocked') + ' bloqueado',
+      hasToast: !!S.toast, toast: S.toast, closeToast: () => set({ toast: '' })
+    };
+  }
+}
+</script>
+</body>
+</html>

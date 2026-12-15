@@ -1,0 +1,132 @@
+# Belka IDE: contexto inicial
+
+Registro do que foi decidido na sessão de ideação de 15/12/2026, antes de existir código. Serve para quem continua o trabalho (pessoa ou agente) começar daqui sem precisar da conversa original.
+
+**Status:** design da V1 aprovado. Nome e logos escolhidos. Nenhuma linha de código escrita. Repositório público criado e vazio: https://github.com/thiemmerich/belka-ide
+
+## O que é
+
+Uma IDE leve, em Qt 6 e C++, que junta duas coisas usadas hoje em ferramentas separadas:
+
+- **O herdr** (https://herdr.dev), multiplexador de terminais que reconhece agentes de código: spaces organizados, um pane por agente, estado de cada agente (trabalhando, bloqueado, concluído, ocioso) e comunicação entre eles.
+- **A revisão de código no estilo IntelliJ**: lista de alterações e diff lado a lado com conectores curvos entre os dois lados.
+
+O problema que resolve: acompanhar vários agentes no herdr é bom, mas revisar o que cada um produziu obriga a sair para o VS Code ou para o PR no GitHub. A Belka IDE mantém as duas coisas na mesma janela.
+
+## Decisões
+
+1. **Nome: Belka IDE.** Belka foi a cachorrinha que foi à órbita com a Strelka em agosto de 1960 e voltou viva, as primeiras a voltar da órbita. A metáfora: os agentes saem para trabalhar e voltam com o resultado para revisão. Nome conferido no GitHub em 15/12/2026: nenhum projeto "Belka IDE"; com "Belka" só projetos pequenos. Registro de marca e domínio **não** foram conferidos.
+   - Descartados por já estarem em uso: Laika, Korolev, TsUP (conflita com o bundler `tsup`), Strelka, Vostok (`vostok-ide` existe), Overseer, Hypnotoad (servidor do Mojolicious), Nibbler, Kif, Calculon.
+   - Alternativas livres que ficaram de reserva: Lunokhod, Zarya, Eyebot (marca do Fallout), Planet Express (marca do Futurama, e são duas palavras).
+2. **Stack: Qt 6 com Widgets, em C++.** Electron foi descartado pelo peso (centenas de MB por janela); o objetivo é ser leve e fluido. A interface do IntelliJ é desenhada à mão, e Widgets com pintura própria fazem isso bem. Se um dia a estilização web fizer falta, a alternativa considerada foi Tauri, não Electron.
+3. **O herdr é a fonte da verdade.** A IDE não recria spaces nem agentes. Lê o estado pelo socket do herdr (`herdr api snapshot`; o formato sai de `herdr api schema`) e cada terminal da IDE roda `herdr agent attach <pane>`. Fechar a IDE não mata nenhum agente.
+4. **Agente bloqueado nunca é aprovado pela IDE.** Quando o agente está num diálogo de permissão, a IDE só avisa (uma linha laranja no topo do terminal). Quem responde (1, 2 ou 3) é a pessoa, digitando no próprio terminal. Prompt livre para agente bloqueado é recusado, como o herdr faz (`agent_blocked`).
+5. **A revisão é por worktree do agente**, não pelo checkout principal. Alterações = `git diff <base>...HEAD` mais o que está sujo na worktree.
+6. **Comentário de revisão fica pendente até ser enviado.** No envio, a pessoa escolhe o destino: prompt para o agente (`herdr agent prompt <pane>`) ou comentários inline no PR (`gh api`, um por linha). Enviando para o agente, a IDE volta ao terminal dele.
+7. **Logos:** o logo 1 (Clássico) é o ícone do app; o logo 5 (Órbita) é o logo de vitrine (janela Sobre, README, tela de abertura). Detalhes em *Identidade visual*.
+
+## Layout da V1 (aprovado)
+
+Referência navegável: o protótipo em `docs/prototipo/` (ver *Referências*).
+
+- **Barra superior fina (estilo IntelliJ):** ícone do app (logo 1) + "Belka IDE", que abre a janela Sobre; seletor do space; branch do agente atual; contadores clicáveis de agentes trabalhando, bloqueados e concluídos; busca.
+- **Barra de ícones à esquerda (estilo IntelliJ), três ferramentas:**
+  - **Console:** a tela do herdr. Mostra um número laranja quando há agente bloqueado.
+  - **Git:** alterações e diff. Mostra quantos agentes do space têm alterações.
+  - **Canal:** mensagens trocadas entre os agentes.
+- **Console (base: a tela do herdr, sem caixas nem grade de terminais):**
+  - Lateral com duas listas, como no herdr: *spaces* (nome com a branch embaixo, bolinha de estado) e *agents* ("space · agente", com "claude · N alterações" ou "claude · bloqueado" embaixo).
+  - Abas no topo: uma por agente do space, mais `Term` (shell comum) e `+`.
+  - Área principal: um terminal só, ocupando tudo, no formato do Claude Code: linhas `>` com fundo, linhas `●` do agente, `* Worked for…`, prompt e linha de status embaixo.
+  - Quando o agente tem alterações, uma linha acima do prompt: "N arquivos alterados em <worktree>" + botão **Revisar alterações**, que leva à ferramenta Git com as alterações desse agente.
+- **Git (base: o IntelliJ):**
+  - Painel esquerdo: "Alterações", botões para trocar de agente (os do space com alterações), branch → base e worktree, lista de arquivos com caixa de "revisado" e contagem +/−, comentários pendentes, botões **Enviar revisão (N)** e **Aprovar**.
+  - Área do diff: aba "Revisão: <agente> · <arquivo>"; barra com diferença anterior/próxima, arquivo anterior/próximo ("2/6 arquivos"), "Diferença 2 de 6", alternância *Lado a lado* / *Unificado* e "Marcar como revisado"; linha com commit, caminho e base.
+  - Diff lado a lado: código à esquerda, números, faixa de conectores curvos, números + botão `+` de comentário, código à direita. Destaque da palavra que mudou dentro da linha.
+  - Comentário: passar o mouse numa linha da direita, clicar em `+`, escrever num popover ("Adicionar à revisão"). Linha com comentário mostra `●`.
+  - Envio: diálogo com os dois destinos (agente ou PR) e a prévia do texto gerado.
+- **Canal:** linha do tempo das mensagens: hora, origem → destino, tipo (brief, resultado, entrega, bloqueio) e texto.
+- **Barra de status:** "herdr 0.9.5 · socket conectado", contagem de agentes por estado, worktree atual.
+
+## Identidade visual
+
+**Logo 1, Clássico (ícone do app):** cachorrinha de frente, creme com orelhas e mancha num olho em caramelo, dentro de um capacete de vidro escuro com reflexo branco e gola azul, sobre quadrado arredondado escuro. É o que continua legível em 16 a 48 px. Arquivo: `assets/logo-classico.svg`.
+
+**Logo 5, Órbita (vitrine):** a mesma cachorrinha de capacete, atravessada por um anel de órbita amarelo, com um Sputnik de quatro antenas e estrelas, sobre azul-noite. Só funciona grande: em ícone pequeno o anel e o Sputnik somem. Arquivo: `assets/logo-orbita.svg`.
+
+As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) estão na prancheta `docs/prototipo/Logos.dc.html`. O "Mínimo" fica de reserva se o logo 1 não aguentar 16 px na barra do sistema.
+
+**Cores:**
+
+| Uso | Cor |
+|---|---|
+| Fundo da área herdr | `#1E2127` |
+| Seleção na lateral | `#343B47` |
+| Aba ativa / inativa | `#4A5466` / `#262A31` |
+| Texto / texto apagado | `#C8CCD4` / `#7F8691` |
+| Editor e painéis da revisão (IntelliJ escuro) | `#1E1F22` / `#2B2D30` |
+| Destaque (botões, seleção) | `#3574F0` |
+| Diff: linha alterada / palavra alterada | `#233A52` / `#2F5585` |
+| Diff: adicionada / removida | `#294436` / `#3C3E42` |
+| Estado: trabalhando / bloqueado / concluído / ocioso | `#3574F0` / `#E5A23B` / `#73BD79` / `#8A919C` |
+| Cachorrinha: pelo / manchas / olhos e nariz | `#F4EDE1` / `#C98A55` / `#2A2522` |
+| Órbita (logo 5) | `#F2C14E` sobre `#141A2E` |
+
+**Fontes:** JetBrains Mono no terminal e no código; Inter na moldura estilo IntelliJ (barras, painéis, diálogos).
+
+**Cores de sintaxe usadas no protótipo (tema escuro do IntelliJ):** palavra-chave `#CF8E6D`, string `#6AAB73`, número `#2AACB8`, comentário `#7A7E85`, chamada de função `#56A8F5`, membro `m_` `#C77DBB`, pré-processador `#B3AE60`, texto `#BCBEC4`.
+
+## Peças técnicas sugeridas
+
+| Parte | Sugestão | Observação |
+|---|---|---|
+| Interface | Qt 6 Widgets, C++20, CMake | QSS + `paintEvent` próprios para o visual |
+| Estado dos agentes | Socket do herdr (`herdr api snapshot`) | Formato em `herdr api schema` |
+| Terminal | QTermWidget, ou libvterm com desenho próprio | **Conferir a licença:** se for GPL, a IDE inteira vira GPL |
+| Diff (cálculo) | libgit2 (`git_patch`) para os trechos; diff por palavra próprio | |
+| Diff (tela) | Dois `QPlainTextEdit` + widget central com os conectores (`QPainterPath`) e rolagem sincronizada por trecho | É o coração do projeto: vale escrever à mão |
+| Cores do código | KSyntaxHighlighting (KDE Frameworks) | Já traz temas |
+| GitHub | CLI `gh` via `QProcess` | Comentários inline: `pulls/<n>/comments` |
+
+## herdr: o que foi verificado (versão 0.9.5)
+
+- `herdr agent list | get | read | wait | prompt | send-keys | attach | rename | focus | start | explain`
+- `herdr agent attach <TARGET> [--takeover]`: anexa direto ao terminal do agente.
+- `herdr api snapshot` (estado vivo da sessão) e `herdr api schema` (formato da API do socket).
+- `herdr worktree list | create | open | remove`: workspaces apoiados em worktree.
+- `herdr agent prompt` é recusado com `agent_blocked` quando o agente está num diálogo.
+
+## Dúvidas em aberto
+
+1. **Attach junto com a TUI do herdr.** A opção `--takeover` sugere que só um cliente por vez anexa a um pane. Se for assim, a IDE "rouba" o terminal da TUI do herdr. **Testar antes de tudo**, porque muda a arquitetura do console.
+2. **De onde o Canal lê.** As mensagens entre agentes hoje passam pelo `SendMessage` do Claude Code, que o herdr não expõe. Opções: arquivos de entrega (com a linha `FIM`) nas worktrees, ou um log que os agentes escrevem.
+3. **Fila de revisão.** Agente que termina com diff entra sozinho na fila, ou só quando a pessoa clica em Revisar?
+4. **Licença.** MIT se o terminal escolhido permitir; GPL-3.0 se a biblioteca de terminal for GPL.
+
+## Próximos passos
+
+1. **Spike do herdr:** ler `herdr api schema`, rodar `herdr api snapshot` e testar `herdr agent attach` com a TUI do herdr aberta (dúvida 1).
+2. **Escolher o terminal e a licença** (dúvida 4) e criar o `LICENSE`.
+3. **Esqueleto:** `CMakeLists.txt` com Qt 6, janela principal com a barra superior, a barra de ícones e as três áreas vazias; CI no GitHub Actions compilando no Linux.
+4. **Cliente do herdr:** lê o snapshot e alimenta as listas de spaces e agentes, com estados ao vivo.
+5. **Console:** abas por agente e terminal anexado.
+6. **Diff:** widget lado a lado com conectores, depois o modo unificado.
+7. **Git:** lista de alterações por worktree via libgit2.
+8. **Revisão:** comentários pendentes e envio para o agente ou para o PR.
+
+## Repositório
+
+- Público, vazio em 15/12/2026, sem descrição, licença nem tópicos.
+- Sugestões: descrição "IDE leve em Qt/C++ para acompanhar agentes de código no herdr e revisar o diff de cada um"; tópicos `qt6`, `cpp`, `ide`, `ai-agents`, `code-review`, `herdr`; desligar a wiki (a documentação fica em `docs/`); proteger a `main` (PR + build verde) depois do primeiro push; aviso no README de que o projeto é independente e não tem ligação oficial com o herdr.
+- Estrutura sugerida: `src/` (`app/`, `herdr/`, `terminal/`, `diff/`, `git/`), `tests/`, `docs/` (com `decisoes/` e `prototipo/`), `assets/`, `.github/workflows/`.
+
+## Cuidados
+
+- **Repositório aberto:** nada de dados do trabalho. Os dados de exemplo do protótipo já foram trocados por nomes genéricos.
+- **Não commitar as imagens de referência** `diff_intellij.png` e `herdr.png`: ficam em `referencias/`, fora do git pelo `.gitignore`, porque mostram código, cards e sessões internas.
+
+## Referências
+
+- Protótipo navegável (canvas, privado do autor): https://claude.ai/artifact/YRfMsdJZEX8Pr9a3ByeDR4
+- Fontes do protótipo: `docs/prototipo/Main.dc.html` (a IDE), `docs/prototipo/Logos.dc.html` (as seis ideias de logo), `docs/prototipo/canvas.json` (índice e notas de decisão). São arquivos do editor de canvas: abrem lá, não direto no navegador.
+- Imagens de referência (só locais, fora do git): `referencias/diff_intellij.png` (o diff do IntelliJ que serviu de modelo) e `referencias/herdr.png` (a tela do herdr que serviu de base para o console).

@@ -1,0 +1,4 @@
+referencias/
+build/
+*.user
+CMakeLists.txt.user
