@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/belka">
+        <file>icons/logo-classico.svg</file>
+        <file>icons/logo-orbita.svg</file>
+    </qresource>
+</RCC>

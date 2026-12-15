@@ -47,7 +47,7 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 Linux (Ubuntu 24.04 ou derivados):
 
 ```
-sudo apt install cmake ninja-build qt6-base-dev libgit2-dev libvterm-dev
+sudo apt install cmake ninja-build qt6-base-dev qt6-svg-dev libgit2-dev libvterm-dev
 cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build

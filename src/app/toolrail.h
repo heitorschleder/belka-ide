@@ -1,0 +1,30 @@
+#pragma once
+
+#include <QWidget>
+
+#include <memory>
+
+namespace belka::app {
+
+class ToolRail : public QWidget {
+    Q_OBJECT
+
+public:
+    enum class Tool { Console = 0, Git = 1, Channel = 2 };
+
+    explicit ToolRail(QWidget* parent = nullptr);
+    ~ToolRail() override;
+
+    void setCurrent(Tool tool);
+    Tool current() const;
+    void setBadge(Tool tool, int count, const QColor& color);
+
+signals:
+    void toolSelected(belka::app::ToolRail::Tool tool);
+
+private:
+    struct Private;
+    std::unique_ptr<Private> d;
+};
+
+}
