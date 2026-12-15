@@ -84,6 +84,7 @@ private:
     QString m_plainPath;
 
     static QPushButton* button(GitToolView& view, const char* name);
+    static int rowCount(const QTreeWidget* tree);
 
 private slots:
     void initTestCase();
@@ -100,11 +101,17 @@ private slots:
     void treeNavigationSkipsFolders();
     void flatModeShowsOneRowPerFile();
     void viewButtonsSwitchBetweenTreeAndFlat();
+    void rootCheckMarksAllFiles();
 };
 
 QPushButton* TstGitToolView::button(GitToolView& view, const char* name)
 {
     return view.findChild<QPushButton*>(QString::fromLatin1(name));
+}
+
+int TstGitToolView::rowCount(const QTreeWidget* tree)
+{
+    return tree->topLevelItemCount() == 0 ? 0 : tree->topLevelItem(0)->childCount();
 }
 
 void TstGitToolView::initTestCase()
@@ -297,8 +304,10 @@ void TstGitToolView::groupsChangesByFolderInTreeMode()
     auto* tree = view.findChild<QTreeWidget*>(QStringLiteral("gitTree"));
     QVERIFY(tree != nullptr);
     QTRY_COMPARE(tree->topLevelItemCount(), 1);
+    QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("Alterações"));
+    QCOMPARE(tree->topLevelItem(0)->childCount(), 1);
 
-    QTreeWidgetItem* a = tree->topLevelItem(0);
+    QTreeWidgetItem* a = tree->topLevelItem(0)->child(0);
     QCOMPARE(a->text(0), QStringLiteral("a"));
     QVERIFY(a->isExpanded());
     QCOMPARE(a->childCount(), 2);
@@ -343,7 +352,7 @@ void TstGitToolView::flatModeShowsOneRowPerFile()
     waitLoaded(view);
     auto* tree = view.findChild<QTreeWidget*>(QStringLiteral("gitTree"));
     QVERIFY(tree != nullptr);
-    QTRY_COMPARE(tree->topLevelItemCount(), 3);
+    QTRY_COMPARE(rowCount(tree), 3);
     QCOMPARE(view.fileCount(), 3);
     QVERIFY(button(view, "flatViewButton")->isChecked());
     setFileViewSetting(QStringLiteral("tree"));
@@ -362,10 +371,10 @@ void TstGitToolView::viewButtonsSwitchBetweenTreeAndFlat()
     auto* tree = view.findChild<QTreeWidget*>(QStringLiteral("gitTree"));
     QVERIFY(tree != nullptr);
     QTRY_COMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
-    QCOMPARE(tree->topLevelItemCount(), 1);
+    QCOMPARE(rowCount(tree), 1);
 
     button(view, "flatViewButton")->click();
-    QCOMPARE(tree->topLevelItemCount(), 3);
+    QCOMPARE(rowCount(tree), 3);
     QCOMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
     {
         QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
@@ -373,10 +382,39 @@ void TstGitToolView::viewButtonsSwitchBetweenTreeAndFlat()
     }
 
     button(view, "treeViewButton")->click();
-    QCOMPARE(tree->topLevelItemCount(), 1);
+    QCOMPARE(rowCount(tree), 1);
     QCOMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     QCOMPARE(settings.value(QStringLiteral("git/fileView")).toString(), QStringLiteral("tree"));
+}
+
+void TstGitToolView::rootCheckMarksAllFiles()
+{
+    QTemporaryDir repo;
+    QVERIFY(repo.isValid());
+    makeTreeRepo(repo.path());
+    setFileViewSetting(QStringLiteral("tree"));
+
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", repo.path(), "main"}});
+    waitLoaded(view);
+    auto* tree = view.findChild<QTreeWidget*>(QStringLiteral("gitTree"));
+    QVERIFY(tree != nullptr);
+    QTRY_COMPARE(view.fileCount(), 3);
+    QTreeWidgetItem* root = tree->topLevelItem(0);
+
+    root->setCheckState(0, Qt::Checked);
+    QCOMPARE(view.reviewedCount(), 3);
+    QCOMPARE(root->checkState(0), Qt::Checked);
+
+    root->setCheckState(0, Qt::Unchecked);
+    QCOMPARE(view.reviewedCount(), 0);
+    QCOMPARE(root->checkState(0), Qt::Unchecked);
+
+    button(view, "markReviewedButton")->click();
+    QCOMPARE(view.reviewedCount(), 1);
+    QCOMPARE(root->checkState(0), Qt::PartiallyChecked);
+    setFileViewSetting(QStringLiteral("tree"));
 }
 
 QTEST_MAIN(TstGitToolView)
