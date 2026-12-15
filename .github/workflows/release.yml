@@ -47,7 +47,7 @@ jobs:
           files: Belka_IDE-x86_64.AppImage
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     permissions:
       contents: write
     steps:
