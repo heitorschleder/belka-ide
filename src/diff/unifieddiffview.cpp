@@ -61,7 +61,7 @@ QTextEdit::ExtraSelection lineSelection(const QTextBlock& block, const QColor& c
     selection.format.setBackground(color);
     selection.format.setProperty(QTextFormat::FullWidthSelection, true);
     selection.cursor = QTextCursor(block);
-    selection.cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    selection.cursor.clearSelection();
     return selection;
 }
 
