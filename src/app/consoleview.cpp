@@ -74,11 +74,14 @@ QString consoleStyleSheet()
         QSplitter#sidebarSplit::handle { background: %4; }
         QListWidget { background: %2; border: none; outline: 0; }
         QLabel { color: #C8CCD4; }
-        QLabel#islandTitle { color: #DFE1E5; font-size: 13px; font-weight: bold; }
-        QLabel#sectionLabel { color: #C8CCD4; font-size: 12px; }
+        QLabel#islandTitle { color: #DFE1E5; font-size: %9px; font-weight: bold; }
+        QLabel#sectionLabel { color: #C8CCD4; font-size: %10px; }
         QLabel#sidebarAction { color: #7F8691; }
+        QWidget#headerSeparator { background: %4; }
         QToolButton#sidebarToggle { background: transparent; border: none; border-radius: 4px; }
         QToolButton#sidebarToggle:hover { background: %6; }
+        QToolButton#newSpaceButton { background: transparent; color: #9DA0A8; border: none; border-radius: 4px; padding: 2px 6px; }
+        QToolButton#newSpaceButton:hover { background: %6; color: #DFE1E5; }
         QWidget#tabStrip { background: %2; border-bottom: 1px solid %4; }
         QTabBar#consoleTabs { background: transparent; border: none; }
         QTabBar#consoleTabs::tab { background: transparent; color: #9DA0A8; padding: 0 12px; margin: 4px 2px;
@@ -91,7 +94,9 @@ QString consoleStyleSheet()
         QPushButton#reviewButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
     )")
         .arg(hex(theme::chrome), hex(theme::island), hex(theme::islandToolbar), hex(theme::separator),
-             hex(theme::selection), hex(theme::hover), hex(theme::statusBlocked), hex(theme::accent));
+             hex(theme::selection), hex(theme::hover), hex(theme::statusBlocked), hex(theme::accent))
+        .arg(theme::px(13))
+        .arg(theme::px(12));
 }
 
 QString statusName(herdr::AgentStatus status)
@@ -183,7 +188,7 @@ public:
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
     {
-        return {kSidebarWidth, kRowHeight};
+        return {kSidebarWidth, theme::px(kRowHeight)};
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
@@ -290,14 +295,23 @@ QToolButton* toggleButton(icons::Icon which, const QString& tooltip)
     return button;
 }
 
-QWidget* spaceActionBar()
+QToolButton* newSpaceButton()
+{
+    auto* button = new QToolButton;
+    button->setObjectName(QStringLiteral("newSpaceButton"));
+    button->setText(QStringLiteral("+ Novo space"));
+    button->setFont(theme::monoFont(10));
+    button->setCursor(Qt::PointingHandCursor);
+    return button;
+}
+
+QWidget* spaceActionBar(QToolButton* newSpace)
 {
     auto* bar = styledWidget(QStringLiteral("sidebarFooter"));
     auto* layout = new QHBoxLayout(bar);
     layout->setContentsMargins(12, 6, 12, 6);
-    layout->addWidget(actionLabel(QStringLiteral("novo")));
+    layout->addWidget(newSpace);
     layout->addStretch();
-    layout->addWidget(actionLabel(QStringLiteral("menu")));
     return bar;
 }
 
@@ -512,6 +526,7 @@ struct ConsoleView::Private {
     SectionHeader* spacesHeader = nullptr;
     SectionHeader* agentsHeader = nullptr;
     QWidget* spaceActionBar = nullptr;
+    QToolButton* newSpace = nullptr;
     QListWidget* spaceList = nullptr;
     QListWidget* agentList = nullptr;
     QTabBar* tabs = nullptr;
@@ -519,6 +534,7 @@ struct ConsoleView::Private {
     QStackedWidget* views = nullptr;
     QWidget* reviewBar = nullptr;
     QLabel* reviewLabel = nullptr;
+    QPushButton* reviewButton = nullptr;
     QHash<QString, QWidget*> agentViews;
     QHash<QString, QWidget*> shellViews;
 
@@ -618,6 +634,21 @@ struct ConsoleView::Private {
         rebuildAgents();
         rebuildTabs();
         showCurrent();
+    }
+
+    void applyFonts()
+    {
+        q->setFont(theme::uiFont());
+        q->setStyleSheet(consoleStyleSheet());
+        for (QLabel* label : q->findChildren<QLabel*>(QStringLiteral("sidebarAction")))
+            label->setFont(theme::monoFont(10));
+        tabs->setFont(theme::monoFont(10));
+        reviewLabel->setFont(theme::monoFont(10));
+        reviewButton->setFont(theme::monoFont(10));
+        newSpace->setFont(theme::monoFont(10));
+        refresh();
+        spaceList->viewport()->update();
+        agentList->viewport()->update();
     }
 
     void applySidebarState()
@@ -819,9 +850,16 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     islandTitle->setObjectName(QStringLiteral("islandTitle"));
     headerLayout->addWidget(islandTitle);
     headerLayout->addStretch();
-    auto* collapseButton = toggleButton(icons::Icon::SidebarCollapse, QStringLiteral("Esconder lista (Ctrl+Shift+B)"));
-    headerLayout->addWidget(collapseButton);
     sideLayout->addWidget(islandHeader);
+
+    auto* separatorHolder = new QWidget;
+    auto* separatorLayout = new QHBoxLayout(separatorHolder);
+    separatorLayout->setContentsMargins(6, 0, 6, 0);
+    separatorLayout->setSpacing(0);
+    auto* separator = styledWidget(QStringLiteral("headerSeparator"));
+    separator->setFixedHeight(1);
+    separatorLayout->addWidget(separator);
+    sideLayout->addWidget(separatorHolder);
 
     d->split = new QSplitter(Qt::Vertical);
     QSplitter* split = d->split;
@@ -837,7 +875,8 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     spacesLayout->addWidget(d->spacesHeader);
     d->spaceList = makeList(QStringLiteral("spaceList"));
     spacesLayout->addWidget(d->spaceList, 1);
-    d->spaceActionBar = spaceActionBar();
+    d->newSpace = newSpaceButton();
+    d->spaceActionBar = spaceActionBar(d->newSpace);
     spacesLayout->addWidget(d->spaceActionBar);
     split->addWidget(spacesPane);
 
@@ -900,12 +939,12 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->reviewLabel = new QLabel;
     d->reviewLabel->setObjectName(QStringLiteral("reviewLabel"));
     d->reviewLabel->setFont(theme::monoFont(10));
-    auto* reviewButton = new QPushButton(QStringLiteral("Revisar alterações"));
-    reviewButton->setObjectName(QStringLiteral("reviewButton"));
-    reviewButton->setFont(theme::monoFont(10));
+    d->reviewButton = new QPushButton(QStringLiteral("Revisar alterações"));
+    d->reviewButton->setObjectName(QStringLiteral("reviewButton"));
+    d->reviewButton->setFont(theme::monoFont(10));
     reviewLayout->addWidget(d->reviewLabel);
     reviewLayout->addStretch();
-    reviewLayout->addWidget(reviewButton);
+    reviewLayout->addWidget(d->reviewButton);
     d->reviewBar->setVisible(false);
     mainLayout->addWidget(d->reviewBar);
 
@@ -953,6 +992,9 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     auto* toggleShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+B")), this);
     toggleShortcut->setContext(Qt::WidgetWithChildrenShortcut);
 
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::fontSizeChanged, this,
+            [this] { d->applyFonts(); });
+    connect(d->newSpace, &QToolButton::clicked, this, &ConsoleView::newSpaceRequested);
     d->spacesHeader->setOnClick([p = d.get()] { p->toggleSection(true); });
     d->agentsHeader->setOnClick([p = d.get()] { p->toggleSection(false); });
     connect(d->spaceList, &QListWidget::itemClicked, this,
@@ -961,8 +1003,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
             [this](QListWidgetItem* item) { selectAgent(item->data(kIdRole).toString()); });
     connect(d->tabs, &QTabBar::tabBarClicked, this,
             [this](int index) { selectAgent(d->tabs->tabData(index).toString()); });
-    connect(reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
-    connect(collapseButton, &QToolButton::clicked, this, [this] { setSidebarCollapsed(true); });
+    connect(d->reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
     connect(expandButton, &QToolButton::clicked, this, [this] { setSidebarCollapsed(false); });
     connect(toggleShortcut, &QShortcut::activated, this, [this] { setSidebarCollapsed(!d->sidebarCollapsed); });
     connect(d->columns, &QSplitter::splitterMoved, this, [this] {

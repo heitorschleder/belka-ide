@@ -10,6 +10,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSettings>
+#include <QToolButton>
 #include <QSignalSpy>
 #include <QSplitter>
 #include <QTabBar>
@@ -106,6 +107,12 @@ private slots:
     void collapseKeepsSidebarWidth();
     void sidebarWidthIsRestored();
     void splitterSnapshot();
+    void headerHasNoCollapseButton();
+    void headerSeparatorIsThin();
+    void spaceBarHasNewSpaceOnly();
+    void newSpaceButtonRequestsSpace();
+    void fontSizeChangeKeepsConsoleUsable();
+    void consoleSnapshot28();
 };
 
 void TestConsoleView::initTestCase()
@@ -512,6 +519,96 @@ void TestConsoleView::sectionSnapshots()
     QTest::mouseClick(view.findChild<QWidget*>(QStringLiteral("agentsSection")), Qt::LeftButton);
     QTest::qWait(50);
     QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("17-agents-recolhido.png"))));
+}
+
+void TestConsoleView::headerHasNoCollapseButton()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    for (QToolButton* button : view.findChildren<QToolButton*>()) {
+        QVERIFY(button->toolTip() != QStringLiteral("Esconder lista (Ctrl+Shift+B)"));
+    }
+    QVERIFY(findLabel(&view, QStringLiteral("menu")) == nullptr);
+
+    view.setSidebarCollapsed(true);
+    QVERIFY(view.isSidebarCollapsed());
+    bool hasExpand = false;
+    for (QToolButton* button : view.findChildren<QToolButton*>()) {
+        if (button->toolTip() == QStringLiteral("Mostrar lista (Ctrl+Shift+B)"))
+            hasExpand = true;
+    }
+    QVERIFY(hasExpand);
+}
+
+void TestConsoleView::headerSeparatorIsThin()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    auto* separator = view.findChild<QWidget*>(QStringLiteral("headerSeparator"));
+    QVERIFY(separator);
+    QCOMPARE(separator->maximumHeight(), 1);
+}
+
+void TestConsoleView::spaceBarHasNewSpaceOnly()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    QVERIFY(findLabel(&view, QStringLiteral("novo")) == nullptr);
+    QVERIFY(findLabel(&view, QStringLiteral("menu")) == nullptr);
+    auto* button = view.findChild<QToolButton*>(QStringLiteral("newSpaceButton"));
+    QVERIFY(button);
+    QCOMPARE(button->text(), QStringLiteral("+ Novo space"));
+}
+
+void TestConsoleView::newSpaceButtonRequestsSpace()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    auto* button = view.findChild<QToolButton*>(QStringLiteral("newSpaceButton"));
+    QVERIFY(button);
+    QSignalSpy spy(&view, &ConsoleView::newSpaceRequested);
+    QTest::mouseClick(button, Qt::LeftButton);
+    QCOMPARE(spy.count(), 1);
+}
+
+void TestConsoleView::fontSizeChangeKeepsConsoleUsable()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.selectAgent(QStringLiteral("w1:p2"));
+
+    emit belka::theme::ThemeNotifier::instance()->fontSizeChanged();
+
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
+    auto* tabs = view.findChild<QTabBar*>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->tabText(0), QStringLiteral("alpha"));
+    QVERIFY(view.findChild<QToolButton*>(QStringLiteral("newSpaceButton"))->font().pointSize() > 0);
+}
+
+void TestConsoleView::consoleSnapshot28()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG do Console");
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("28-console.png"))));
 }
 
 QTEST_MAIN(TestConsoleView)
