@@ -615,6 +615,7 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    const bool wasScrolled = d->scrollOffset != 0;
     d->scrollOffset = 0;
     int mods = modifiersOf(modifiers);
     VTermKey special = VTERM_KEY_NONE;
@@ -684,7 +685,8 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event)
             vterm_keyboard_unichar(d->vt, static_cast<uint32_t>(codepoint), static_cast<VTermModifier>(mods));
         }
     }
-    update();
+    if (wasScrolled)
+        update();
     event->accept();
 }
 
