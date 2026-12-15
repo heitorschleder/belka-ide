@@ -284,16 +284,14 @@ void UnifiedDiffView::Private::applyHighlights()
             continue;
         }
         const int first = chunkFirstRow.at(c);
-        const int paired = qMin(chunk.leftCount, chunk.rightCount);
-        for (int i = 0; i < paired; ++i) {
-            const WordDiff words = wordDiff(document.leftLines.value(chunk.leftStart + i),
-                                            document.rightLines.value(chunk.rightStart + i));
-            for (const Range& range : words.oldRanges) {
-                selections.append(wordSelection(doc->findBlockByNumber(first + i), range));
-            }
-            for (const Range& range : words.newRanges) {
-                selections.append(wordSelection(doc->findBlockByNumber(first + chunk.leftCount + i), range));
-            }
+        const ChunkWordDiff words = chunkWordDiff(document.leftLines.mid(chunk.leftStart, chunk.leftCount),
+                                                  document.rightLines.mid(chunk.rightStart, chunk.rightCount));
+        for (const LineRange& range : words.oldRanges) {
+            selections.append(wordSelection(doc->findBlockByNumber(first + range.line), Range{range.start, range.length}));
+        }
+        for (const LineRange& range : words.newRanges) {
+            selections.append(wordSelection(doc->findBlockByNumber(first + chunk.leftCount + range.line),
+                                            Range{range.start, range.length}));
         }
     }
 
