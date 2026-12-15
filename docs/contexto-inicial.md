@@ -103,6 +103,8 @@ As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) est
 - **Socket:** `~/.config/herdr/herdr.sock`. API `protocol: 22`, `schema_version: 1`. Schema completo (JSON Schema, ~270 KB) com `herdr api schema --json` ou `--output <arquivo>`.
 - **Snapshot** (`result.snapshot`): `workspaces`, `tabs`, `panes`, `layouts`, `agents`, mais `focused_*_id`. Agente traz `agent`, `agent_status`, `pane_id`, `tab_id`, `workspace_id`, `cwd`, `foreground_cwd`, `terminal_title`, `agent_session` e `revision`. Workspace traz `label` e `number`, **sem branch**: a IDE lê a branch no git do `cwd` do agente.
 - **Estado ao vivo:** `events.subscribe` empurra eventos (`pane.agent_status_changed`, `pane.created`, `pane.closed`, `layout.updated` e outros). Plano: um snapshot na conexão, depois só eventos.
+- **Uma requisição por conexão:** o herdr responde e fecha o socket; só o `events.subscribe` mantém a conexão aberta. O cliente abre uma conexão por snapshot.
+- **Assinatura de status por pane:** `pane.agent_status_changed` exige `pane_id`; os eventos estruturais não. Os nomes chegam misturados (`pane.agent_status_changed`, `pane_agent_detected`, `pane_updated`).
 - **Ler e escrever sem attach:** `pane.read`, `pane.send_text`, `pane.send_keys`, `pane.wait_for_output`.
 - **Attach só aceita agente:** em pane de shell comum dá `agent_not_found`. O teste usou `herdr pane report-agent` para registrar um agente falso, que expira em segundos.
 - **Attach precisa de tamanho de terminal:** num pty sem tamanho falha com "zero-sized grid".
