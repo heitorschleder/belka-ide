@@ -29,6 +29,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -146,10 +147,21 @@ void MainWindow::showTool(Tool tool)
 
 void MainWindow::connectHerdr()
 {
-    connect(m_herdr, &herdr::HerdrClient::connectedChanged, this, [this](bool connected) {
+    const auto applyHerdrState = [this](bool connected) {
+        if (connected) {
+            m_console->setHerdrState(ConsoleView::HerdrState::Connected);
+            return;
+        }
+        const bool installed = !QStandardPaths::findExecutable(QStringLiteral("herdr")).isEmpty();
+        m_console->setHerdrState(installed ? ConsoleView::HerdrState::NotRunning
+                                           : ConsoleView::HerdrState::NotInstalled);
+    };
+    connect(m_herdr, &herdr::HerdrClient::connectedChanged, this, [this, applyHerdrState](bool connected) {
         m_connectionLabel->setText(connected ? QStringLiteral("herdr · socket conectado")
                                              : QStringLiteral("herdr · desconectado"));
+        applyHerdrState(connected);
     });
+    applyHerdrState(false);
     connect(m_herdr, &herdr::HerdrClient::snapshotChanged, this, &MainWindow::onSnapshotChanged);
     connect(m_herdr, &herdr::HerdrClient::agentStatusChanged, this,
             [this](const QString& paneId, herdr::AgentStatus status) {
