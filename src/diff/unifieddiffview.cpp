@@ -1,5 +1,6 @@
 #include "diff/unifieddiffview.h"
 
+#include "diff/codehighlighter.h"
 #include "diff/worddiff.h"
 
 #include <QColor>
@@ -227,6 +228,7 @@ struct UnifiedDiffView::Private {
     int currentChunk = -1;
     DiffEditor* editor = nullptr;
     UnifiedGutter* gutter = nullptr;
+    CodeHighlighter* highlighter = nullptr;
 
     void buildRows();
     void applyHighlights();
@@ -305,6 +307,8 @@ void UnifiedDiffView::Private::refresh()
         texts.append(row.text);
     }
     editor->setPlainText(texts.join(QLatin1Char('\n')));
+    delete highlighter;
+    highlighter = new CodeHighlighter(editor->document(), languageForFile(document.rightTitle));
     gutter->updateLayout(static_cast<int>(qMax(document.leftLines.size(), document.rightLines.size())));
     applyHighlights();
     editor->verticalScrollBar()->setValue(0);
