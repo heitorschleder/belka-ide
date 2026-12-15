@@ -9,7 +9,6 @@
 class QLabel;
 class QStackedWidget;
 class QTimer;
-class QToolButton;
 
 namespace belka::herdr {
 class HerdrClient;
@@ -25,6 +24,8 @@ namespace belka::app {
 
 class ConsoleView;
 class GitToolView;
+class ToolRail;
+class TopBar;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -37,13 +38,17 @@ public:
 
     void showTool(Tool tool);
 
+protected:
+    void changeEvent(QEvent* event) override;
+
 private:
-    QWidget* buildTopBar();
-    QWidget* buildToolRail();
     QWidget* buildPlaceholder(const QString& title, const QString& subtitle);
     void buildStatusBar();
     void connectHerdr();
     void connectReview();
+    void connectChrome();
+    void showSpaceMenu(const QPoint& globalPos);
+    void showAbout();
 
     void onSnapshotChanged();
     void onScanFinished(const QList<git::WorktreeInfo>& results);
@@ -67,12 +72,8 @@ private:
     ConsoleView* m_console = nullptr;
     GitToolView* m_git = nullptr;
     QStackedWidget* m_tools = nullptr;
-    QList<QToolButton*> m_toolButtons;
-    QLabel* m_spaceLabel = nullptr;
-    QLabel* m_branchLabel = nullptr;
-    QToolButton* m_workingCounter = nullptr;
-    QToolButton* m_blockedCounter = nullptr;
-    QToolButton* m_doneCounter = nullptr;
+    TopBar* m_topBar = nullptr;
+    ToolRail* m_rail = nullptr;
     QLabel* m_connectionLabel = nullptr;
     QLabel* m_agentsLabel = nullptr;
     QLabel* m_worktreeLabel = nullptr;

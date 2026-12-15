@@ -1,6 +1,10 @@
 #include "mainwindow.h"
 
 #include "consoleview.h"
+#include "frameless.h"
+#include "icons.h"
+#include "toolrail.h"
+#include "topbar.h"
 #include "gittoolview.h"
 #include "theme.h"
 
@@ -10,14 +14,14 @@
 #include "review/reviewsession.h"
 #include "review/sendreviewdialog.h"
 
-#include <QButtonGroup>
+#include <QDialog>
+#include <QEvent>
+#include <QMenu>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLineEdit>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <memory>
@@ -38,17 +42,8 @@ QString appStyleSheet()
 {
     return QStringLiteral(R"(
         QMainWindow, QWidget#central { background: %1; }
-        QWidget#topBar { background: %2; border-bottom: 1px solid #1A1B1E; }
-        QWidget#toolRail { background: %2; border-right: 1px solid #1A1B1E; }
         QLabel { color: %3; }
         QLabel[dim="true"] { color: %4; }
-        QLabel#appName { font-weight: 600; }
-        QToolButton#toolButton { color: %4; border: none; border-radius: 6px; padding: 6px 2px; }
-        QToolButton#toolButton:hover { background: #393B40; }
-        QToolButton#toolButton:checked { background: %5; color: white; }
-        QToolButton#counter { color: %3; border: none; border-radius: 4px; padding: 2px 6px; }
-        QToolButton#counter:hover { background: #393B40; }
-        QLineEdit#search { background: %1; color: %3; border: 1px solid #393B40; border-radius: 4px; padding: 3px 8px; }
         QStatusBar { background: %2; color: %4; border-top: 1px solid #1A1B1E; }
         QStatusBar QLabel { color: %4; padding: 0 8px; }
         QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
@@ -59,8 +54,7 @@ QString appStyleSheet()
         QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
         QAbstractScrollArea::corner { background: transparent; }
     )")
-        .arg(hex(theme::editorBackground), hex(theme::panelBackground), hex(theme::text), hex(theme::textDim),
-             hex(theme::accent));
+        .arg(hex(theme::editorBackground), hex(theme::panelBackground), hex(theme::text), hex(theme::textDim));
 }
 
 QLabel* makeLabel(const QString& text, bool dim = false)
@@ -71,26 +65,14 @@ QLabel* makeLabel(const QString& text, bool dim = false)
     return label;
 }
 
-QToolButton* makeCounter(const QString& tooltip)
-{
-    auto* button = new QToolButton;
-    button->setObjectName(QStringLiteral("counter"));
-    button->setToolTip(tooltip);
-    button->setCursor(Qt::PointingHandCursor);
-    return button;
-}
-
-void setCounter(QToolButton* button, const QColor& color, int count)
-{
-    button->setText(QStringLiteral("● %1").arg(count));
-    button->setStyleSheet(QStringLiteral("color: %1;").arg(hex(count > 0 ? color : theme::textDim)));
-}
-
 }
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 {
     setWindowTitle(QStringLiteral("Belka IDE"));
+    setWindowIcon(icons::appIcon());
+    setWindowFlag(Qt::FramelessWindowHint);
+    new FramelessResizer(this);
     resize(1400, 900);
     setFont(theme::uiFont());
     setStyleSheet(appStyleSheet());
@@ -105,12 +87,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     auto* outer = new QVBoxLayout(central);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
-    outer->addWidget(buildTopBar());
+    m_topBar = new TopBar;
+    outer->addWidget(m_topBar);
 
     auto* body = new QHBoxLayout;
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(0);
-    body->addWidget(buildToolRail());
+    m_rail = new ToolRail;
+    body->addWidget(m_rail);
 
     m_console = new ConsoleView;
     m_console->setAttachEnabled(qEnvironmentVariableIsEmpty("BELKA_NO_ATTACH"));
@@ -128,6 +112,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     connectHerdr();
     connectReview();
+    connectChrome();
     updateTopBar();
     showTool(Tool::Console);
 
@@ -144,8 +129,7 @@ void MainWindow::showTool(Tool tool)
 {
     const int index = static_cast<int>(tool);
     m_tools->setCurrentIndex(index);
-    if (index < m_toolButtons.size())
-        m_toolButtons[index]->setChecked(true);
+    m_rail->setCurrent(static_cast<ToolRail::Tool>(index));
 }
 
 void MainWindow::connectHerdr()
@@ -244,8 +228,7 @@ void MainWindow::updateGitTargets()
         targets.append({agent.paneId, agent.title, it->worktree, it->baseRef});
     }
     m_git->setTargets(targets);
-    m_toolButtons[static_cast<int>(Tool::Git)]->setText(
-        targets.isEmpty() ? QStringLiteral("Git") : QStringLiteral("Git (%1)").arg(targets.size()));
+    m_rail->setBadge(ToolRail::Tool::Git, static_cast<int>(targets.size()), theme::accent);
 }
 
 void MainWindow::updatePendingCount()
@@ -268,11 +251,8 @@ void MainWindow::updateTopBar()
         default: ++idle; break;
         }
     }
-    setCounter(m_workingCounter, theme::statusWorking, working);
-    setCounter(m_blockedCounter, theme::statusBlocked, blocked);
-    setCounter(m_doneCounter, theme::statusDone, done);
-    m_toolButtons[static_cast<int>(Tool::Console)]->setText(
-        blocked > 0 ? QStringLiteral("Console (%1)").arg(blocked) : QStringLiteral("Console"));
+    m_topBar->setCounts(working, blocked, done);
+    m_rail->setBadge(ToolRail::Tool::Console, blocked, theme::statusBlocked);
     m_agentsLabel->setText(QStringLiteral("%1 trabalhando · %2 bloqueados · %3 concluídos · %4 ociosos")
                                .arg(working).arg(blocked).arg(done).arg(idle));
 
@@ -281,11 +261,11 @@ void MainWindow::updateTopBar()
         if (workspace.id == m_console->currentWorkspaceId())
             spaceText = workspace.label;
     }
-    m_spaceLabel->setText(spaceText);
+    m_topBar->setSpaceName(spaceText);
 
     const auto it = m_worktrees.constFind(m_console->currentPaneId());
     const bool known = it != m_worktrees.constEnd() && it->error.isEmpty();
-    m_branchLabel->setText(known ? it->branch : QStringLiteral("—"));
+    m_topBar->setBranch(known ? it->branch : QString());
     m_worktreeLabel->setText(known ? it->worktree : QStringLiteral("nenhuma worktree"));
 }
 
@@ -333,76 +313,66 @@ QString MainWindow::agentName(const QString& paneId) const
     return agent ? agent->title : paneId;
 }
 
-QWidget* MainWindow::buildTopBar()
+void MainWindow::connectChrome()
 {
-    auto* bar = new QWidget;
-    bar->setObjectName(QStringLiteral("topBar"));
-    bar->setFixedHeight(38);
-    auto* layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(12, 0, 12, 0);
-    layout->setSpacing(16);
-
-    auto* name = makeLabel(QStringLiteral("Belka IDE"));
-    name->setObjectName(QStringLiteral("appName"));
-    layout->addWidget(name);
-
-    m_spaceLabel = makeLabel(QStringLiteral("sem space"), true);
-    m_spaceLabel->setToolTip(QStringLiteral("Space atual"));
-    layout->addWidget(m_spaceLabel);
-
-    m_branchLabel = makeLabel(QStringLiteral("—"), true);
-    m_branchLabel->setToolTip(QStringLiteral("Branch do agente atual"));
-    layout->addWidget(m_branchLabel);
-
-    layout->addStretch(1);
-    m_workingCounter = makeCounter(QStringLiteral("Agentes trabalhando"));
-    m_blockedCounter = makeCounter(QStringLiteral("Agentes bloqueados"));
-    m_doneCounter = makeCounter(QStringLiteral("Agentes concluídos"));
-    connect(m_workingCounter, &QToolButton::clicked, this, [this] { selectFirstAgentWith(herdr::AgentStatus::Working); });
-    connect(m_blockedCounter, &QToolButton::clicked, this, [this] { selectFirstAgentWith(herdr::AgentStatus::Blocked); });
-    connect(m_doneCounter, &QToolButton::clicked, this, [this] { selectFirstAgentWith(herdr::AgentStatus::Done); });
-    layout->addWidget(m_workingCounter);
-    layout->addWidget(m_blockedCounter);
-    layout->addWidget(m_doneCounter);
-
-    auto* search = new QLineEdit;
-    search->setObjectName(QStringLiteral("search"));
-    search->setPlaceholderText(QStringLiteral("Buscar"));
-    search->setFixedWidth(220);
-    search->setFocusPolicy(Qt::ClickFocus);
-    layout->addWidget(search);
-    return bar;
+    connect(m_rail, &ToolRail::toolSelected, this, [this](ToolRail::Tool tool) { showTool(static_cast<Tool>(tool)); });
+    connect(m_topBar, &TopBar::aboutRequested, this, &MainWindow::showAbout);
+    connect(m_topBar, &TopBar::spaceMenuRequested, this, &MainWindow::showSpaceMenu);
+    connect(m_topBar, &TopBar::counterClicked, this, [this](int status) {
+        static const herdr::AgentStatus statuses[] = {herdr::AgentStatus::Working, herdr::AgentStatus::Blocked,
+                                                       herdr::AgentStatus::Done};
+        if (status >= 0 && status < 3)
+            selectFirstAgentWith(statuses[status]);
+    });
+    connect(m_topBar, &TopBar::minimizeRequested, this, &QWidget::showMinimized);
+    connect(m_topBar, &TopBar::maximizeToggled, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
+    connect(m_topBar, &TopBar::closeRequested, this, &QWidget::close);
 }
 
-QWidget* MainWindow::buildToolRail()
+void MainWindow::changeEvent(QEvent* event)
 {
-    auto* rail = new QWidget;
-    rail->setObjectName(QStringLiteral("toolRail"));
-    rail->setFixedWidth(72);
-    auto* layout = new QVBoxLayout(rail);
-    layout->setContentsMargins(6, 8, 6, 8);
-    layout->setSpacing(6);
+    if (event->type() == QEvent::WindowStateChange && m_topBar)
+        m_topBar->setMaximized(isMaximized());
+    QMainWindow::changeEvent(event);
+}
 
-    auto* group = new QButtonGroup(rail);
-    const QList<QPair<QString, Tool>> tools = {
-        {QStringLiteral("Console"), Tool::Console},
-        {QStringLiteral("Git"), Tool::Git},
-        {QStringLiteral("Canal"), Tool::Channel},
-    };
-    for (const auto& [label, tool] : tools) {
-        auto* button = new QToolButton;
-        button->setObjectName(QStringLiteral("toolButton"));
-        button->setText(label);
-        button->setCheckable(true);
-        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        group->addButton(button);
-        connect(button, &QToolButton::clicked, this, [this, tool] { showTool(tool); });
-        m_toolButtons.append(button);
-        layout->addWidget(button);
+void MainWindow::showSpaceMenu(const QPoint& globalPos)
+{
+    QMenu menu(this);
+    const QString current = m_console->currentWorkspaceId();
+    for (const herdr::Workspace& workspace : m_herdr->snapshot().workspaces) {
+        QAction* action = menu.addAction(workspace.label);
+        action->setCheckable(true);
+        action->setChecked(workspace.id == current);
+        const QString id = workspace.id;
+        connect(action, &QAction::triggered, this, [this, id] {
+            showTool(Tool::Console);
+            m_console->selectWorkspace(id);
+        });
     }
-    layout->addStretch(1);
-    return rail;
+    if (menu.isEmpty())
+        menu.addAction(QStringLiteral("Nenhum space"))->setEnabled(false);
+    menu.exec(globalPos);
+}
+
+void MainWindow::showAbout()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Sobre a Belka IDE"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(32, 28, 32, 24);
+    layout->setSpacing(10);
+    auto* logo = new QLabel;
+    logo->setPixmap(icons::logoOrbita(168));
+    logo->setAlignment(Qt::AlignCenter);
+    layout->addWidget(logo);
+    auto* name = new QLabel(QStringLiteral("<b style='font-size:16px'>Belka IDE</b>"));
+    name->setAlignment(Qt::AlignCenter);
+    layout->addWidget(name);
+    auto* text = makeLabel(QStringLiteral("Agentes de código no herdr e revisão do diff de cada um.\nLicença MIT."), true);
+    text->setAlignment(Qt::AlignCenter);
+    layout->addWidget(text);
+    dialog.exec();
 }
 
 QWidget* MainWindow::buildPlaceholder(const QString& title, const QString& subtitle)
