@@ -94,7 +94,7 @@ private slots:
     void collapsedSidebarHidesSpaceList();
     void sidebarSplitsSpacesFromAgents();
     void sidebarStateIsRestored();
-    void ctrlBTogglesSidebar();
+    void shortcutTogglesSidebar();
     void sidebarSnapshots();
 };
 
@@ -295,7 +295,7 @@ void TestConsoleView::sidebarStateIsRestored()
     QVERIFY(!settings.value(QStringLiteral("console/sidebarCollapsed")).toBool());
 }
 
-void TestConsoleView::ctrlBTogglesSidebar()
+void TestConsoleView::shortcutTogglesSidebar()
 {
     ConsoleView view;
     view.setAttachEnabled(false);
@@ -304,10 +304,10 @@ void TestConsoleView::ctrlBTogglesSidebar()
     view.show();
     QVERIFY(QTest::qWaitForWindowActive(&view));
 
-    QTest::keyClick(&view, Qt::Key_B, Qt::ControlModifier);
+    QTest::keyClick(&view, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
     QVERIFY(view.isSidebarCollapsed());
 
-    QTest::keyClick(&view, Qt::Key_B, Qt::ControlModifier);
+    QTest::keyClick(&view, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
     QVERIFY(!view.isSidebarCollapsed());
 }
 

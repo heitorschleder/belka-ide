@@ -593,7 +593,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     header->setFixedHeight(kSidebarHeaderHeight);
     auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(12, 0, 6, 0);
-    auto* collapseButton = toggleButton(icons::Icon::SidebarCollapse, QStringLiteral("Esconder lista (Ctrl+B)"));
+    auto* collapseButton = toggleButton(icons::Icon::SidebarCollapse, QStringLiteral("Esconder lista (Ctrl+Shift+B)"));
     headerLayout->addWidget(sectionLabel(QStringLiteral("spaces")));
     headerLayout->addStretch();
     headerLayout->addWidget(collapseButton);
@@ -631,7 +631,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     auto* stripLayout = new QVBoxLayout(d->collapsedStrip);
     stripLayout->setContentsMargins(2, 3, 1, 0);
     stripLayout->setSpacing(0);
-    auto* expandButton = toggleButton(icons::Icon::SidebarExpand, QStringLiteral("Mostrar lista (Ctrl+B)"));
+    auto* expandButton = toggleButton(icons::Icon::SidebarExpand, QStringLiteral("Mostrar lista (Ctrl+Shift+B)"));
     stripLayout->addWidget(expandButton);
     stripLayout->addStretch();
 
@@ -681,7 +681,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->sidebarCollapsed = sidebarSettings().value(kSidebarCollapsedKey, false).toBool();
     d->applySidebarState();
 
-    auto* toggleShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+B")), this);
+    auto* toggleShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+B")), this);
     toggleShortcut->setContext(Qt::WidgetWithChildrenShortcut);
 
     connect(d->spaceList, &QListWidget::itemClicked, this,
