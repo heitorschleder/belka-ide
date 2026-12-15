@@ -112,6 +112,9 @@ private slots:
     void spaceBarHasNewSpaceOnly();
     void newSpaceButtonRequestsSpace();
     void fontSizeChangeKeepsConsoleUsable();
+    void herdrNotInstalledShowsEmptyState();
+    void herdrNotRunningHasNoLink();
+    void emptyStateSnapshots();
     void consoleSnapshot28();
 };
 
@@ -593,6 +596,64 @@ void TestConsoleView::fontSizeChangeKeepsConsoleUsable()
     QVERIFY(tabs);
     QCOMPARE(tabs->tabText(0), QStringLiteral("alpha"));
     QVERIFY(view.findChild<QToolButton*>(QStringLiteral("newSpaceButton"))->font().pointSize() > 0);
+}
+
+void TestConsoleView::herdrNotInstalledShowsEmptyState()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setHerdrState(ConsoleView::HerdrState::NotInstalled);
+
+    QLabel* title = findLabel(&view, QStringLiteral("O herdr não está instalado"));
+    QVERIFY(title);
+    QVERIFY(title->isVisibleTo(&view));
+    auto* button = view.findChild<QPushButton*>(QStringLiteral("herdrLinkButton"));
+    QVERIFY(button);
+    QVERIFY(button->isVisibleTo(&view));
+    QCOMPARE(button->text(), QStringLiteral("Abrir herdr.dev"));
+
+    view.setHerdrState(ConsoleView::HerdrState::Connected);
+    QVERIFY(!title->isVisibleTo(&view));
+    QVERIFY(!button->isVisibleTo(&view));
+}
+
+void TestConsoleView::herdrNotRunningHasNoLink()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setHerdrState(ConsoleView::HerdrState::NotRunning);
+
+    QLabel* title = findLabel(&view, QStringLiteral("O herdr não está rodando"));
+    QVERIFY(title);
+    QVERIFY(title->isVisibleTo(&view));
+    auto* button = view.findChild<QPushButton*>(QStringLiteral("herdrLinkButton"));
+    QVERIFY(button);
+    QVERIFY(!button->isVisibleTo(&view));
+}
+
+void TestConsoleView::emptyStateSnapshots()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar os PNGs do estado sem herdr");
+
+    const struct {
+        ConsoleView::HerdrState state;
+        QString file;
+    } cases[] = {
+        {ConsoleView::HerdrState::NotInstalled, QStringLiteral("34-sem-herdr.png")},
+        {ConsoleView::HerdrState::NotRunning, QStringLiteral("34-herdr-parado.png")},
+    };
+    for (const auto& c : cases) {
+        ConsoleView view;
+        view.setAttachEnabled(false);
+        view.setHerdrState(c.state);
+        view.resize(1200, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QTest::qWait(50);
+        QVERIFY(view.grab().save(QDir(dir).filePath(c.file)));
+    }
 }
 
 void TestConsoleView::consoleSnapshot28()

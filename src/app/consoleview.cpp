@@ -7,6 +7,7 @@
 #include "theme.h"
 
 #include <QAbstractItemView>
+#include <QDesktopServices>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -26,6 +27,7 @@
 #include <QTabBar>
 #include <QToolButton>
 #include <QTransform>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -92,11 +94,18 @@ QString consoleStyleSheet()
         QWidget#reviewBar { background: %3; border-top: 1px solid %4; }
         QLabel#reviewLabel { color: #9DA0A8; }
         QPushButton#reviewButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
+        QLabel#emptyTitle { color: #DFE1E5; font-size: %11px; font-weight: bold; }
+        QLabel#emptyText { color: #9DA0A8; font-size: %12px; }
+        QPushButton#herdrLinkButton { background: transparent; color: #C8CCD4; border: 1px solid #4A5466;
+                                      border-radius: 4px; padding: 4px 12px; }
+        QPushButton#herdrLinkButton:hover { background: %6; }
     )")
         .arg(hex(theme::chrome), hex(theme::island), hex(theme::islandToolbar), hex(theme::separator),
              hex(theme::selection), hex(theme::hover), hex(theme::statusBlocked), hex(theme::accent))
         .arg(theme::px(13))
-        .arg(theme::px(12));
+        .arg(theme::px(12))
+        .arg(theme::px(16))
+        .arg(theme::px(13));
 }
 
 QString statusName(herdr::AgentStatus status)
@@ -536,6 +545,12 @@ struct ConsoleView::Private {
     QWidget* reviewBar = nullptr;
     QLabel* reviewLabel = nullptr;
     QPushButton* reviewButton = nullptr;
+    QWidget* tabStrip = nullptr;
+    QWidget* emptyState = nullptr;
+    QLabel* emptyTitle = nullptr;
+    QLabel* emptyText = nullptr;
+    QPushButton* herdrLink = nullptr;
+    ConsoleView::HerdrState herdrState = ConsoleView::HerdrState::Connected;
     QHash<QString, QWidget*> agentViews;
     QHash<QString, QWidget*> shellViews;
 
@@ -763,11 +778,12 @@ struct ConsoleView::Private {
         if (view)
             views->setCurrentWidget(view);
 
+        const bool live = herdrState == ConsoleView::HerdrState::Connected;
         const herdr::Agent* current = agent(paneId);
-        blockedBanner->setVisible(current && current->status == herdr::AgentStatus::Blocked);
+        blockedBanner->setVisible(live && current && current->status == herdr::AgentStatus::Blocked);
 
         const int changes = changeCounts.value(paneId);
-        const bool showReview = current && changes > 0;
+        const bool showReview = live && current && changes > 0;
         reviewBar->setVisible(showReview);
         if (showReview)
             reviewLabel->setText(filesText(changes) + QStringLiteral(" em ") + current->cwd);
@@ -919,13 +935,13 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tabs->setUsesScrollButtons(true);
     d->tabs->setDrawBase(false);
     d->tabs->setFixedHeight(kTabStripHeight - 1);
-    auto* tabStrip = styledWidget(QStringLiteral("tabStrip"));
-    tabStrip->setFixedHeight(kTabStripHeight);
-    auto* tabStripLayout = new QHBoxLayout(tabStrip);
+    d->tabStrip = styledWidget(QStringLiteral("tabStrip"));
+    d->tabStrip->setFixedHeight(kTabStripHeight);
+    auto* tabStripLayout = new QHBoxLayout(d->tabStrip);
     tabStripLayout->setContentsMargins(0, 0, 0, 0);
     tabStripLayout->setSpacing(0);
     tabStripLayout->addWidget(d->tabs);
-    mainLayout->addWidget(tabStrip);
+    mainLayout->addWidget(d->tabStrip);
 
     d->blockedBanner = new QLabel(QStringLiteral("Agente aguardando permissão. Responda no próprio terminal."));
     d->blockedBanner->setObjectName(QStringLiteral("blockedBanner"));
@@ -950,6 +966,33 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     reviewLayout->addWidget(d->reviewButton);
     d->reviewBar->setVisible(false);
     mainLayout->addWidget(d->reviewBar);
+
+    d->emptyState = new QWidget;
+    auto* emptyLayout = new QVBoxLayout(d->emptyState);
+    emptyLayout->setContentsMargins(24, 24, 24, 24);
+    emptyLayout->setSpacing(10);
+    auto* logo = new QLabel;
+    logo->setPixmap(icons::logoClassico(64));
+    logo->setAlignment(Qt::AlignCenter);
+    d->emptyTitle = new QLabel;
+    d->emptyTitle->setObjectName(QStringLiteral("emptyTitle"));
+    d->emptyTitle->setAlignment(Qt::AlignCenter);
+    d->emptyText = new QLabel;
+    d->emptyText->setObjectName(QStringLiteral("emptyText"));
+    d->emptyText->setAlignment(Qt::AlignCenter);
+    d->emptyText->setWordWrap(true);
+    d->emptyText->setMaximumWidth(460);
+    d->herdrLink = new QPushButton(QStringLiteral("Abrir herdr.dev"));
+    d->herdrLink->setObjectName(QStringLiteral("herdrLinkButton"));
+    d->herdrLink->setCursor(Qt::PointingHandCursor);
+    emptyLayout->addStretch(1);
+    emptyLayout->addWidget(logo, 0, Qt::AlignHCenter);
+    emptyLayout->addWidget(d->emptyTitle);
+    emptyLayout->addWidget(d->emptyText);
+    emptyLayout->addWidget(d->herdrLink, 0, Qt::AlignHCenter);
+    emptyLayout->addStretch(1);
+    d->emptyState->setVisible(false);
+    mainLayout->addWidget(d->emptyState, 1);
 
     d->leftPane = new QWidget;
     auto* leftLayout = new QHBoxLayout(d->leftPane);
@@ -1007,6 +1050,8 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(d->tabs, &QTabBar::tabBarClicked, this,
             [this](int index) { selectAgent(d->tabs->tabData(index).toString()); });
     connect(d->reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
+    connect(d->herdrLink, &QPushButton::clicked, this,
+            [] { QDesktopServices::openUrl(QUrl(QStringLiteral("https://herdr.dev"))); });
     connect(expandButton, &QToolButton::clicked, this, [this] { setSidebarCollapsed(false); });
     connect(toggleShortcut, &QShortcut::activated, this, [this] { setSidebarCollapsed(!d->sidebarCollapsed); });
     connect(d->columns, &QSplitter::splitterMoved, this, [this] {
@@ -1099,6 +1144,26 @@ bool ConsoleView::isSidebarCollapsed() const
     return d->sidebarCollapsed;
 }
 
-void ConsoleView::setHerdrState(HerdrState) {}
+void ConsoleView::setHerdrState(HerdrState state)
+{
+    d->herdrState = state;
+    const bool connected = state == HerdrState::Connected;
+    d->tabStrip->setVisible(connected);
+    d->views->setVisible(connected);
+    d->emptyState->setVisible(!connected);
+    d->herdrLink->setVisible(state == HerdrState::NotInstalled);
+
+    if (state == HerdrState::NotInstalled) {
+        d->emptyTitle->setText(QStringLiteral("O herdr não está instalado"));
+        d->emptyText->setText(QStringLiteral(
+            "A Belka mostra os agentes do herdr. Instale o herdr (veja herdr.dev), abra uma sessão com o "
+            "comando herdr e volte aqui: a Belka conecta sozinha."));
+    } else if (state == HerdrState::NotRunning) {
+        d->emptyTitle->setText(QStringLiteral("O herdr não está rodando"));
+        d->emptyText->setText(QStringLiteral(
+            "Abra uma sessão do herdr num terminal (comando herdr). A Belka conecta sozinha assim que o herdr subir."));
+    }
+    d->showCurrent();
+}
 
 }
