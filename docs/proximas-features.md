@@ -1,6 +1,6 @@
-# Próximas features: V2 (servidor próprio), V3 (Docker) e V4 (banco de dados)
+# Próximas features: V2 (servidor próprio), V3 (quadro de tarefas), V4 (Docker) e V5 (banco de dados)
 
-Pedidas em 15/12/2026. Ordem decidida no mesmo dia: o foco agora é fechar a V1. Depois, na ordem: servidor próprio no lugar do herdr (V2), Docker (V3) e banco de dados (V4). Ainda não têm brief nem data: este documento guarda a ideia e um primeiro desenho do layout, para planejar as telas no protótipo (`docs/prototipo/`) antes de escrever código.
+Pedidas em 15/12/2026. Ordem decidida no mesmo dia: o foco agora é fechar a V1. Depois, na ordem: servidor próprio no lugar do herdr (V2), quadro de tarefas do manager (V3), Docker (V4) e banco de dados (V5). Ainda não têm brief nem data: este documento guarda a ideia e um primeiro desenho do layout, para planejar as telas no protótipo (`docs/prototipo/`) antes de escrever código.
 
 As duas entram como ferramentas novas na barra de ícones à esquerda, depois de Console, Git e Canal, e seguem o mesmo padrão visual: lateral com lista, área principal, barra de status.
 
@@ -22,7 +22,13 @@ Pedido em 15/12/2026: antes do Docker e do banco, a Belka deixa de depender do h
 
 **Dúvidas:** detectar estado de outros agentes além do Claude Code (Codex, etc.); importar sessões que já existem no herdr; Windows (sem `forkpty`, ConPTY).
 
-## V3: Docker local
+## V3: quadro de tarefas do manager
+
+Pedido em 15/12/2026, para desenhar quando chegar a vez: um kanban ou agenda onde o agente manager registra as tarefas pendentes. A pessoa não precisa pedir a lista: as tarefas ficam no quadro e o manager vai tirando conforme trabalha.
+
+**Ideias iniciais (a confirmar no desenho):** colunas pendente / em andamento / feito; cada cartão com o agente responsável, o brief e a entrega; o manager escreve por uma API do servidor da V2 (ou por arquivo que a Belka observa); a pessoa também pode criar e mover cartões.
+
+## V4: Docker local
 
 **Objetivo:** ver e controlar os containers da máquina sem sair da Belka, principalmente os que os agentes sobem para rodar testes (bancos, filas, serviços de apoio).
 
@@ -44,7 +50,7 @@ Pedido em 15/12/2026: antes do Docker e do banco, a Belka deixa de depender do h
 
 **Dúvidas:** podman entra junto (API compatível)? Docker remoto (contexto, SSH) fica fora da primeira versão?
 
-## V4: Banco de dados (estilo DBeaver)
+## V5: Banco de dados (estilo DBeaver)
 
 **Objetivo:** consultar e explorar bancos locais e de desenvolvimento, em especial os que os agentes usam nos testes, com a mesma janela.
 

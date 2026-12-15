@@ -133,7 +133,7 @@ As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) est
 
 A partir do passo 3, a ordem e a divisão entre workers estão em `docs/plano-v1.md`.
 
-Depois da V1, decidido em 15/12/2026: a V2 troca o herdr por um servidor próprio, a V3 traz a ferramenta Docker local e a V4 a de banco de dados (estilo DBeaver). Ideia e layout proposto em `docs/proximas-features.md`.
+Depois da V1, decidido em 15/12/2026: a V2 troca o herdr por um servidor próprio, a V3 traz o quadro de tarefas do manager, a V4 a ferramenta Docker local e a V5 a de banco de dados (estilo DBeaver). Ideia e layout proposto em `docs/proximas-features.md`.
 
 ## Repositório
 
