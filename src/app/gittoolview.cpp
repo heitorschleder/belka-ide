@@ -27,6 +27,7 @@
 #include <QResizeEvent>
 #include <QSet>
 #include <QSettings>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSplitter>
@@ -58,7 +59,6 @@ constexpr int kFolderRole = Qt::UserRole + 4;
 constexpr int kCountRole = Qt::UserRole + 5;
 constexpr int kDirRole = Qt::UserRole + 6;
 constexpr int kRootRole = Qt::UserRole + 7;
-constexpr int kRowHeight = 24;
 constexpr int kChevronSize = 12;
 constexpr int kFolderSize = 14;
 constexpr int kFileSize = 14;
@@ -126,10 +126,25 @@ QString gitToolStyleSheet()
         QTreeWidget#gitTree QScrollBar::handle:vertical { background: #45484D; border-radius: 4px; min-height: 24px; }
         QTreeWidget#gitTree QScrollBar::add-line:vertical, QTreeWidget#gitTree QScrollBar::sub-line:vertical { height: 0px; border: none; background: transparent; }
         QTreeWidget#gitTree QScrollBar::add-page:vertical, QTreeWidget#gitTree QScrollBar::sub-page:vertical { background: transparent; }
+        QToolButton#backToConsoleButton { background: transparent; color: %6; border: none; border-radius: 4px; padding: 2px 8px; }
+        QToolButton#backToConsoleButton:hover { background: %11; }
     )")
         .arg(hex(theme::chrome), hex(theme::island), QString::number(theme::islandRadius), hex(theme::islandToolbar),
              hex(theme::separator), hex(theme::text), hex(theme::textDim), hex(kTitleColor), hex(theme::selection),
              hex(theme::accent), hex(theme::hover));
+}
+
+int rowHeight()
+{
+    return theme::px(24);
+}
+
+QFont panelTitleFont()
+{
+    QFont font = theme::uiFont();
+    font.setBold(true);
+    font.setPixelSize(theme::px(13));
+    return font;
 }
 
 QLabel* makeLabel(const QString& text, bool dim = false)
@@ -396,7 +411,7 @@ QTreeWidgetItem* addRootItem(QTreeWidgetItem* parent, int count)
     item->setData(kNameColumn, kRootRole, true);
     item->setData(kNameColumn, kCountRole, count);
     item->setCheckState(kNameColumn, Qt::Unchecked);
-    item->setSizeHint(kNameColumn, QSize(0, kRowHeight));
+    item->setSizeHint(kNameColumn, QSize(0, rowHeight()));
     return item;
 }
 
@@ -413,7 +428,7 @@ QTreeWidgetItem* addFileItem(QTreeWidgetItem* parent, const git::FileChange& cha
     item->setData(kNameColumn, kDirRole, showDir ? directoryOf(change.path) : QString());
     item->setToolTip(kNameColumn, change.path);
     item->setCheckState(kNameColumn, reviewed.contains(change.path) ? Qt::Checked : Qt::Unchecked);
-    item->setSizeHint(kNameColumn, QSize(0, kRowHeight));
+    item->setSizeHint(kNameColumn, QSize(0, rowHeight()));
     return item;
 }
 
@@ -433,7 +448,7 @@ void addDirectory(QTreeWidgetItem* parent, const DirNode& dir, const QSet<QStrin
     item->setData(kNameColumn, kFolderRole, true);
     item->setData(kNameColumn, kPathRole, node->key);
     item->setData(kNameColumn, kCountRole, countFiles(*node));
-    item->setSizeHint(kNameColumn, QSize(0, kRowHeight));
+    item->setSizeHint(kNameColumn, QSize(0, rowHeight()));
     addChildren(item, *node, reviewed);
     item->setExpanded(true);
 }
@@ -444,6 +459,15 @@ void addChildren(QTreeWidgetItem* parent, const DirNode& dir, const QSet<QString
         addDirectory(parent, folder, reviewed);
     for (const git::FileChange* change : dir.files)
         addFileItem(parent, *change, reviewed, false);
+}
+
+void resizeRows(QTreeWidgetItem* parent)
+{
+    for (int i = 0; i < parent->childCount(); ++i) {
+        QTreeWidgetItem* child = parent->child(i);
+        child->setSizeHint(kNameColumn, QSize(0, rowHeight()));
+        resizeRows(child);
+    }
 }
 
 class ElidedLabel : public QLabel {
@@ -515,7 +539,7 @@ public:
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
     {
-        return QSize(0, kRowHeight);
+        return QSize(0, rowHeight());
     }
 
 private:
@@ -1220,10 +1244,7 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     titleRow->setSpacing(8);
     auto* title = makeLabel(QStringLiteral("Alterações"));
     title->setObjectName(QStringLiteral("gitPanelTitle"));
-    QFont titleFont = theme::uiFont();
-    titleFont.setBold(true);
-    titleFont.setPixelSize(13);
-    title->setFont(titleFont);
+    title->setFont(panelTitleFont());
     titleRow->addWidget(title);
     titleRow->addStretch(1);
     d->agentCountLabel = makeLabel(QString(), true);
@@ -1331,8 +1352,17 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tabLabel = makeLabel(QString());
     d->tabLabel->setObjectName(QStringLiteral("gitTab"));
     d->tabLabel->setFixedHeight(26);
+    auto* backButton = new QToolButton(diffArea);
+    backButton->setObjectName(QStringLiteral("backToConsoleButton"));
+    backButton->setText(QStringLiteral("Terminal"));
+    backButton->setIcon(stateIcon(icons::Icon::ArrowLeft, 14));
+    backButton->setIconSize(QSize(14, 14));
+    backButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    backButton->setToolTip(QStringLiteral("Voltar ao terminal do agente (Esc)"));
     auto* tabRow = new QHBoxLayout;
     tabRow->setContentsMargins(8, 8, 8, 6);
+    tabRow->addWidget(backButton);
+    tabRow->addSpacing(6);
     tabRow->addWidget(d->tabLabel);
     tabRow->addStretch(1);
     areaLayout->addLayout(tabRow);
@@ -1415,6 +1445,26 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(splitter, &QSplitter::splitterMoved, this, [sideIsland] {
         panelSettings().setValue(QLatin1String(kPanelWidthKey), sideIsland->width());
     });
+
+    const auto requestBack = [this] {
+        if (!d->currentPane.isEmpty())
+            emit backToConsoleRequested(d->currentPane);
+    };
+    connect(backButton, &QToolButton::clicked, this, requestBack);
+    auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    escape->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(escape, &QShortcut::activated, this, requestBack);
+
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::fontSizeChanged, this,
+            [this, title] {
+                setFont(theme::uiFont());
+                title->setFont(panelTitleFont());
+                d->tree->setFont(theme::uiFont());
+                d->sideView->setFont(theme::monoFont(10));
+                d->unifiedView->setFont(theme::monoFont(10));
+                resizeRows(d->tree->invisibleRootItem());
+                setStyleSheet(gitToolStyleSheet());
+            });
 
     auto requestComment = [this](int line) {
         const QStringList& lines = d->sideView->document().rightLines;
