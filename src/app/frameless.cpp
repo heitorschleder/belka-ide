@@ -3,6 +3,8 @@
 #include <QApplication>
 #include <QEvent>
 #include <QMouseEvent>
+#include <QAbstractButton>
+#include <QLineEdit>
 #include <QWidget>
 #include <QWindow>
 
@@ -41,6 +43,9 @@ bool FramelessResizer::eventFilter(QObject* watched, QEvent* event)
 {
     auto* widget = qobject_cast<QWidget*>(watched);
     if (!widget || widget->window() != m_window) {
+        return false;
+    }
+    if (qobject_cast<QAbstractButton*>(widget) || qobject_cast<QLineEdit*>(widget)) {
         return false;
     }
 

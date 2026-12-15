@@ -76,7 +76,6 @@ QToolButton* makeButton(QWidget* parent, const QIcon& icon = {}, const QString& 
     auto* button = new QToolButton(parent);
     button->setIcon(icon);
     button->setToolTip(tooltip);
-    button->setCursor(Qt::PointingHandCursor);
     return button;
 }
 

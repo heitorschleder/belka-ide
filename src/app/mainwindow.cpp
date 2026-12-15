@@ -368,6 +368,7 @@ void MainWindow::showAbout()
 {
     QDialog dialog(this);
     dialog.setWindowTitle(QStringLiteral("Sobre a Belka IDE"));
+    dialog.setStyleSheet(QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; } QLabel[dim=\"true\"] { color: #9DA0A8; }"));
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(32, 28, 32, 24);
     layout->setSpacing(10);
