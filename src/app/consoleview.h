@@ -31,6 +31,7 @@ public:
     bool isSidebarCollapsed() const;
 
 signals:
+    void newSpaceRequested();
     void currentWorkspaceChanged(const QString& workspaceId);
     void currentAgentChanged(const QString& paneId);
     void reviewRequested(const QString& paneId);

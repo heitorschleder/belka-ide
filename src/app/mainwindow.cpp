@@ -3,6 +3,7 @@
 #include "consoleview.h"
 #include "frameless.h"
 #include "icons.h"
+#include "settingsdialog.h"
 #include "toolrail.h"
 #include "topbar.h"
 #include "gittoolview.h"
@@ -16,6 +17,13 @@
 
 #include <QApplication>
 #include <QDialog>
+#include <QDir>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QLineEdit>
+#include <QProcess>
+#include <QPushButton>
 #include <QEvent>
 #include <QMenu>
 #include <QHBoxLayout>
@@ -336,6 +344,55 @@ void MainWindow::connectChrome()
     connect(m_topBar, &TopBar::minimizeRequested, this, &QWidget::showMinimized);
     connect(m_topBar, &TopBar::maximizeToggled, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
     connect(m_topBar, &TopBar::closeRequested, this, &QWidget::close);
+    connect(m_rail, &ToolRail::settingsRequested, this, [this] { SettingsDialog(this).exec(); });
+    connect(m_git, &GitToolView::backToConsoleRequested, this, [this](const QString& paneId) {
+        showTool(Tool::Console);
+        if (!paneId.isEmpty())
+            m_console->selectAgent(paneId);
+    });
+    connect(m_console, &ConsoleView::newSpaceRequested, this, &MainWindow::createSpace);
+}
+
+void MainWindow::createSpace()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Novo space"));
+    dialog.setStyleSheet(QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; }"));
+    auto* form = new QFormLayout(&dialog);
+    auto* label = new QLineEdit;
+    label->setPlaceholderText(QStringLiteral("Nome do space"));
+    auto* folder = new QLineEdit(QDir::homePath());
+    auto* browse = new QPushButton(QStringLiteral("Escolher…"));
+    connect(browse, &QPushButton::clicked, &dialog, [&dialog, folder] {
+        const QString dir = QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Pasta do space"), folder->text());
+        if (!dir.isEmpty())
+            folder->setText(dir);
+    });
+    auto* folderRow = new QHBoxLayout;
+    folderRow->addWidget(folder, 1);
+    folderRow->addWidget(browse);
+    form->addRow(QStringLiteral("Nome"), label);
+    form->addRow(QStringLiteral("Pasta"), folderRow);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Criar"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted || label->text().trimmed().isEmpty())
+        return;
+
+    auto* process = new QProcess(this);
+    connect(process, &QProcess::finished, this, [this, process](int exitCode) {
+        const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        statusBar()->showMessage(exitCode == 0 ? QStringLiteral("Space criado")
+                                               : QStringLiteral("Falha ao criar o space: %1").arg(error),
+                                 kStatusMessageMs);
+        process->deleteLater();
+    });
+    process->start(QStringLiteral("herdr"), {QStringLiteral("workspace"), QStringLiteral("create"), QStringLiteral("--label"),
+                                             label->text().trimmed(), QStringLiteral("--cwd"), folder->text(),
+                                             QStringLiteral("--no-focus")});
 }
 
 void MainWindow::changeEvent(QEvent* event)

@@ -49,6 +49,7 @@ private:
     void connectChrome();
     void showSpaceMenu(const QPoint& globalPos);
     void showAbout();
+    void createSpace();
 
     void onSnapshotChanged();
     void onScanFinished(const QList<git::WorktreeInfo>& results);

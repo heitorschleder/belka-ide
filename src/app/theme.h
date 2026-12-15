@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QObject>
 
 namespace belka::theme {
 
@@ -28,7 +29,27 @@ inline const QColor hover{0x2E, 0x30, 0x34};
 constexpr int islandGap = 6;
 constexpr int islandRadius = 8;
 
+enum class FontSize { Small = 0, Medium = 1, Large = 2 };
+
+FontSize fontSize();
+void setFontSize(FontSize size);
+qreal fontScale();
+int px(int basePixels);
+
 QFont monoFont(int pointSize = 10);
 QFont uiFont(int pointSize = 10);
+
+class ThemeNotifier : public QObject {
+    Q_OBJECT
+
+public:
+    static ThemeNotifier* instance();
+
+signals:
+    void fontSizeChanged();
+
+private:
+    ThemeNotifier() = default;
+};
 
 }

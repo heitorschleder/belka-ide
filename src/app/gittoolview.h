@@ -32,6 +32,7 @@ public:
     void setPendingCommentCount(int count);
 
 signals:
+    void backToConsoleRequested(const QString& paneId);
     void commentRequested(const QString& file, int line, const QString& lineText, const QPoint& globalPos);
     void currentTargetChanged(const QString& paneId);
     void sendReviewRequested(const QString& paneId);

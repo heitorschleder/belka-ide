@@ -21,6 +21,7 @@ public:
 
 signals:
     void toolSelected(belka::app::ToolRail::Tool tool);
+    void settingsRequested();
 
 private:
     struct Private;

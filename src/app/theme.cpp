@@ -23,4 +23,15 @@ QFont uiFont(int pointSize)
     return font;
 }
 
+FontSize fontSize() { return FontSize::Small; }
+void setFontSize(FontSize) {}
+qreal fontScale() { return 1.0; }
+int px(int basePixels) { return basePixels; }
+
+ThemeNotifier* ThemeNotifier::instance()
+{
+    static ThemeNotifier notifier;
+    return &notifier;
+}
+
 }
