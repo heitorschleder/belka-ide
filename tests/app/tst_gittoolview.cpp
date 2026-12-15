@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QProcess>
+#include <QSignalSpy>
 #include <QPushButton>
 #include <QSettings>
 #include <QSplitter>
@@ -102,6 +103,8 @@ private slots:
     void flatModeShowsOneRowPerFile();
     void viewButtonsSwitchBetweenTreeAndFlat();
     void rootCheckMarksAllFiles();
+    void backButtonReturnsToConsole();
+    void escapeReturnsToConsole();
 };
 
 QPushButton* TstGitToolView::button(GitToolView& view, const char* name)
@@ -415,6 +418,47 @@ void TstGitToolView::rootCheckMarksAllFiles()
     QCOMPARE(view.reviewedCount(), 1);
     QCOMPARE(root->checkState(0), Qt::PartiallyChecked);
     setFileViewSetting(QStringLiteral("tree"));
+}
+
+void TstGitToolView::backButtonReturnsToConsole()
+{
+    QTemporaryDir repo;
+    QVERIFY(repo.isValid());
+    makeTreeRepo(repo.path());
+    setFileViewSetting(QStringLiteral("tree"));
+
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", repo.path(), "main"}});
+    waitLoaded(view);
+    QTRY_COMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
+
+    auto* back = view.findChild<QToolButton*>(QStringLiteral("backToConsoleButton"));
+    QVERIFY(back != nullptr);
+    QCOMPARE(back->toolTip(), QStringLiteral("Voltar ao terminal do agente (Esc)"));
+    QSignalSpy spy(&view, &GitToolView::backToConsoleRequested);
+    back->click();
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.first().first().toString(), QStringLiteral("w1:p1"));
+}
+
+void TstGitToolView::escapeReturnsToConsole()
+{
+    QTemporaryDir repo;
+    QVERIFY(repo.isValid());
+    makeTreeRepo(repo.path());
+    setFileViewSetting(QStringLiteral("tree"));
+
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", repo.path(), "main"}});
+    waitLoaded(view);
+    QTRY_COMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QSignalSpy spy(&view, &GitToolView::backToConsoleRequested);
+    QTest::keyClick(&view, Qt::Key_Escape);
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.first().first().toString(), QStringLiteral("w1:p1"));
 }
 
 QTEST_MAIN(TstGitToolView)
