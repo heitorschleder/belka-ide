@@ -429,6 +429,7 @@ QWidget* framed(QWidget* content)
 QWidget* makeTerminal(const QString& program, const QStringList& arguments, const QString& cwd)
 {
     auto* terminal = new terminal::TerminalWidget;
+    terminal->setFont(theme::monoFont(10));
     terminal->start(program, arguments, cwd);
     return framed(terminal);
 }
@@ -646,6 +647,8 @@ struct ConsoleView::Private {
         reviewLabel->setFont(theme::monoFont(10));
         reviewButton->setFont(theme::monoFont(10));
         newSpace->setFont(theme::monoFont(10));
+        for (terminal::TerminalWidget* term : q->findChildren<terminal::TerminalWidget*>())
+            term->setFont(theme::monoFont(10));
         refresh();
         spaceList->viewport()->update();
         agentList->viewport()->update();
