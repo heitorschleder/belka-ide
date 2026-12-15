@@ -33,7 +33,7 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 
 - Qt 6 Widgets, C++20 e CMake.
 - libgit2 para ler as alterações.
-- KSyntaxHighlighting para as cores do código.
+- realce de sintaxe próprio para as cores do código.
 - CLI `gh` para falar com o GitHub.
 - libvterm para o terminal, com desenho próprio.
 
