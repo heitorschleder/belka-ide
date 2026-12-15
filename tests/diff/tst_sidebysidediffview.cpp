@@ -1,6 +1,6 @@
 #include "diff/sidebysidediffview.h"
 
-#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -144,10 +144,10 @@ void tst_SideBySideDiffView::addedFileShowsOnlyRightSide()
     SideBySideDiffView view;
     view.setDocument(addedDocument());
 
-    QVERIFY(view.findChild<QPlainTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
+    QVERIFY(view.findChild<QTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
     QVERIFY(view.findChild<QWidget*>(QStringLiteral("leftGutter"))->isHidden());
     QVERIFY(view.findChild<QWidget*>(QStringLiteral("connectorStrip"))->isHidden());
-    QVERIFY(!view.findChild<QPlainTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
+    QVERIFY(!view.findChild<QTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
     QVERIFY(!view.findChild<QWidget*>(QStringLiteral("rightGutter"))->isHidden());
 }
 
@@ -156,10 +156,10 @@ void tst_SideBySideDiffView::removedFileShowsOnlyLeftSide()
     SideBySideDiffView view;
     view.setDocument(removedDocument());
 
-    QVERIFY(!view.findChild<QPlainTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
+    QVERIFY(!view.findChild<QTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
     QVERIFY(!view.findChild<QWidget*>(QStringLiteral("leftGutter"))->isHidden());
     QVERIFY(view.findChild<QWidget*>(QStringLiteral("connectorStrip"))->isHidden());
-    QVERIFY(view.findChild<QPlainTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
+    QVERIFY(view.findChild<QTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
     QVERIFY(view.findChild<QWidget*>(QStringLiteral("rightGutter"))->isHidden());
 }
 
@@ -169,8 +169,8 @@ void tst_SideBySideDiffView::bothSidesReturnForNextDocument()
     view.setDocument(addedDocument());
     view.setDocument(sampleDocument());
 
-    QVERIFY(!view.findChild<QPlainTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
-    QVERIFY(!view.findChild<QPlainTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
+    QVERIFY(!view.findChild<QTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
+    QVERIFY(!view.findChild<QTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
     QVERIFY(!view.findChild<QWidget*>(QStringLiteral("connectorStrip"))->isHidden());
 }
 
