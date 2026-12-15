@@ -3,10 +3,15 @@
 
 #include <QFile>
 #include <QIODevice>
+#include <QLabel>
+#include <QMenu>
 #include <QProcess>
 #include <QPushButton>
+#include <QSettings>
+#include <QSplitter>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 #include <QTreeWidget>
 
 using belka::app::GitToolView;
@@ -54,6 +59,7 @@ class TstGitToolView : public QObject {
 private:
     QTemporaryDir m_repo;
     QTemporaryDir m_plain;
+    QTemporaryDir m_settingsDir;
     QString m_path;
     QString m_plainPath;
 
@@ -67,6 +73,9 @@ private slots:
     void reviewedStateSurvivesTargetSwitch();
     void unknownBaseShowsEmptyList();
     void lastTargetWinsWhenSwitchingQuickly();
+    void agentSelectorListsEveryTarget();
+    void agentSelectorSwitchesTarget();
+    void panelWidthComesFromSettings();
 };
 
 QPushButton* TstGitToolView::button(GitToolView& view, const char* name)
@@ -78,6 +87,9 @@ void TstGitToolView::initTestCase()
 {
     QVERIFY(m_repo.isValid());
     QVERIFY(m_plain.isValid());
+    QVERIFY(m_settingsDir.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
     m_path = m_repo.path();
     m_plainPath = m_plain.path();
 
@@ -195,6 +207,57 @@ void TstGitToolView::lastTargetWinsWhenSwitchingQuickly()
     QTest::qWait(300);
     QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
     QCOMPARE(view.fileCount(), 0);
+}
+
+void TstGitToolView::agentSelectorListsEveryTarget()
+{
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"},
+                     ReviewTarget{"w1:p2", "beta", m_plainPath, "main"}});
+    auto* selector = view.findChild<QToolButton*>(QStringLiteral("agentSelector"));
+    QVERIFY(selector != nullptr);
+    QVERIFY(selector->menu() != nullptr);
+    QCOMPARE(selector->menu()->actions().size(), 2);
+    QVERIFY(selector->menu()->actions().at(0)->isChecked());
+    QVERIFY(!selector->menu()->actions().at(1)->isChecked());
+
+    bool countShown = false;
+    for (const QLabel* label : view.findChildren<QLabel*>())
+        countShown = countShown || label->text() == QStringLiteral("2 agentes");
+    QVERIFY(countShown);
+}
+
+void TstGitToolView::agentSelectorSwitchesTarget()
+{
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"},
+                     ReviewTarget{"w1:p2", "beta", m_plainPath, "main"}});
+    waitLoaded(view);
+    auto* selector = view.findChild<QToolButton*>(QStringLiteral("agentSelector"));
+    QVERIFY(selector != nullptr);
+
+    selector->menu()->actions().at(1)->trigger();
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
+    QTRY_VERIFY(view.fileCount() == 0);
+    QVERIFY(selector->menu()->actions().at(1)->isChecked());
+    QVERIFY(!selector->menu()->actions().at(0)->isChecked());
+}
+
+void TstGitToolView::panelWidthComesFromSettings()
+{
+    {
+        QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+        settings.setValue(QStringLiteral("git/panelWidth"), 400);
+    }
+    GitToolView view;
+    view.resize(1200, 500);
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"}});
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    const auto* splitter = view.findChild<QSplitter*>();
+    QVERIFY(splitter != nullptr);
+    QCOMPARE(splitter->sizes().first(), 400);
 }
 
 QTEST_MAIN(TstGitToolView)
