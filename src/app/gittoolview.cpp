@@ -7,22 +7,30 @@
 #include "icons.h"
 #include "theme.h"
 
+#include <QAction>
+#include <QActionGroup>
 #include <QButtonGroup>
 #include <QCursor>
+#include <QEnterEvent>
 #include <QFontMetrics>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
 #include <QLabel>
-#include <QLayout>
-#include <QLayoutItem>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSet>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSizePolicy>
+#include <QSplitter>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -38,15 +46,29 @@ constexpr int kSideView = 0;
 constexpr int kUnifiedView = 1;
 constexpr int kMessageView = 2;
 constexpr int kNameColumn = 0;
-constexpr int kStatsColumn = 1;
 constexpr int kPathRole = Qt::UserRole;
+constexpr int kKindRole = Qt::UserRole + 1;
+constexpr int kAddedRole = Qt::UserRole + 2;
+constexpr int kRemovedRole = Qt::UserRole + 3;
 constexpr int kRowHeight = 26;
+constexpr int kPanelMinWidth = 220;
+constexpr int kPanelMaxWidth = 600;
+constexpr int kPanelDefaultWidth = 300;
+constexpr int kSplitterHandleWidth = 5;
+constexpr char kPanelWidthKey[] = "git/panelWidth";
+
+QSettings panelSettings()
+{
+    return QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+}
 
 const QColor kAddedColor{0x73, 0xBD, 0x79};
 const QColor kRemovedColor{0xE0, 0x6C, 0x75};
 const QColor kIconColor{0xC9, 0xCB, 0xD1};
 const QColor kIconDisabledColor{0x5A, 0x5D, 0x63};
 const QColor kBranchIconColor{0x9D, 0xA0, 0xA8};
+const QColor kSplitterLine{0x1A, 0x1B, 0x1E};
+const QColor kCheckBorder{0x5A, 0x5D, 0x63};
 
 QString hex(const QColor& color)
 {
@@ -59,11 +81,14 @@ QString gitToolStyleSheet()
         QWidget#gitTool, QWidget#gitDiffArea { background: %1; }
         QWidget#gitSidebar { background: %2; }
         QWidget#gitSeparator { background: #2C3038; }
+        QWidget#gitBarSeparator { background: #393B40; }
         QLabel { color: %3; }
         QLabel[dim="true"] { color: %4; }
         QLabel#gitTab { background: %1; color: %3; border-bottom: 2px solid %6; padding: 0 12px; }
-        QPushButton#targetButton { background: transparent; color: %3; border: 1px solid #43454A; border-radius: 10px; padding: 2px 10px; }
-        QPushButton#targetButton:checked { background: %6; border-color: %6; color: white; }
+        QToolButton#agentSelector { background: transparent; border: 1px solid #43454A; border-radius: 4px; }
+        QToolButton#agentSelector:hover { background: #393B40; }
+        QToolButton#agentSelector:disabled { border-color: #393B40; }
+        QToolButton#agentSelector::menu-indicator { image: none; width: 0px; }
         QPushButton#footerButton { background: %6; color: white; border: none; border-radius: 4px; padding: 5px 12px; }
         QPushButton#footerButton:disabled { background: #393B40; color: %4; }
         QPushButton#approveButton { background: transparent; color: #73BD79; border: 1px solid #73BD79; border-radius: 4px; padding: 5px 12px; }
@@ -77,12 +102,9 @@ QString gitToolStyleSheet()
         QWidget#gitDiffArea QPushButton[segment="right"] { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; border-color: #43454A; padding: 2px 10px; }
         QWidget#gitDiffArea QPushButton[segment]:checked { background: #43454A; color: %3; }
         QTreeWidget#gitTree { background: %2; color: %3; border: none; }
-        QTreeWidget#gitTree::item:selected { background: %7; }
-        QTreeWidget#gitTree::indicator { width: 14px; height: 14px; border: 1px solid #5A5D63; border-radius: 3px; background: transparent; }
-        QTreeWidget#gitTree::indicator:checked { background: %6; border-color: %6; }
     )")
         .arg(hex(theme::editorBackground), hex(theme::panelBackground), hex(theme::text), hex(theme::textDim),
-             hex(theme::tabActive), hex(theme::accent), hex(theme::sidebarSelection));
+             hex(theme::tabActive), hex(theme::accent));
 }
 
 QLabel* makeLabel(const QString& text, bool dim = false)
@@ -129,17 +151,19 @@ QWidget* makeSeparator(QWidget* parent)
     return line;
 }
 
-QString statsText(const git::FileChange& change)
+QWidget* makeVerticalSeparator(QWidget* parent)
 {
-    return QStringLiteral("<span style='color:%1'>+%2</span> <span style='color:%3'>−%4</span>")
-        .arg(hex(kAddedColor), QString::number(change.additions), hex(kRemovedColor),
-             QString::number(change.deletions));
+    auto* line = new QWidget(parent);
+    line->setObjectName(QStringLiteral("gitBarSeparator"));
+    line->setAttribute(Qt::WA_StyledBackground);
+    line->setFixedSize(1, 16);
+    return line;
 }
 
-
 constexpr int kMaxSideLines = 5000;
-constexpr int kTargetPillWidth = 140;
-constexpr int kLeftTextMargin = 8;
+constexpr int kCheckSize = 14;
+constexpr int kRowPadding = 8;
+constexpr int kSideGap = 6;
 
 struct TargetResult {
     bool opened = false;
@@ -231,72 +255,145 @@ private:
     QString fullText;
 };
 
-class FlowLayout : public QLayout {
+class FileRowDelegate : public QStyledItemDelegate {
 public:
-    explicit FlowLayout(QWidget* parent) : QLayout(parent)
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
-        setContentsMargins(0, 0, 0, 0);
+        const QRect row = option.rect;
+        painter->save();
+        if (option.state & QStyle::State_Selected)
+            painter->fillRect(row, theme::sidebarSelection);
+
+        paintCheckBox(painter, checkRect(row), static_cast<Qt::CheckState>(index.data(Qt::CheckStateRole).toInt()));
+
+        const auto kind = static_cast<git::ChangeKind>(index.data(kKindRole).toInt());
+        const QString path = index.data(kPathRole).toString();
+        const int slash = path.lastIndexOf(QLatin1Char('/'));
+        const QString name = slash < 0 ? path : path.mid(slash + 1);
+        const QString dir = slash < 0 ? QString() : path.left(slash);
+
+        QFont nameFont = option.font;
+        QFont dirFont = option.font;
+        if (dirFont.pointSizeF() > 0)
+            dirFont.setPointSizeF(dirFont.pointSizeF() * 0.9);
+        QColor nameColor = theme::text;
+        if (kind == git::ChangeKind::Added || kind == git::ChangeKind::Untracked) {
+            nameColor = kAddedColor;
+        } else if (kind == git::ChangeKind::Deleted) {
+            nameFont.setStrikeOut(true);
+            nameColor = theme::textDim;
+        }
+
+        const QFontMetrics statsMetrics(option.font);
+        const QString added = QStringLiteral("+%1").arg(index.data(kAddedRole).toInt());
+        const QString removed = QStringLiteral("−%1").arg(index.data(kRemovedRole).toInt());
+        const int addedWidth = statsMetrics.horizontalAdvance(added);
+        const int removedWidth = statsMetrics.horizontalAdvance(removed);
+        const int statsLeft = row.right() - kRowPadding - (addedWidth + kSideGap + removedWidth);
+        const int textLeft = checkRect(row).right() + kRowPadding;
+        const int available = qMax(0, statsLeft - kRowPadding - textLeft);
+
+        const QFontMetrics nameMetrics(nameFont);
+        const int nameWidth = qMin(nameMetrics.horizontalAdvance(name), available);
+        painter->setFont(nameFont);
+        painter->setPen(nameColor);
+        painter->drawText(QRect(textLeft, row.top(), nameWidth, row.height()), Qt::AlignVCenter | Qt::AlignLeft,
+                          nameMetrics.elidedText(name, Qt::ElideRight, nameWidth));
+
+        const int dirAvailable = available - nameWidth - kRowPadding;
+        if (!dir.isEmpty() && dirAvailable > kRowPadding * 4) {
+            const int dirLeft = textLeft + nameWidth + kRowPadding;
+            painter->setFont(dirFont);
+            painter->setPen(theme::textDim);
+            painter->drawText(QRect(dirLeft, row.top(), dirAvailable, row.height()), Qt::AlignVCenter | Qt::AlignLeft,
+                              QFontMetrics(dirFont).elidedText(dir, Qt::ElideMiddle, dirAvailable));
+        }
+
+        painter->setFont(option.font);
+        painter->setPen(kAddedColor);
+        painter->drawText(QRect(statsLeft, row.top(), addedWidth, row.height()), Qt::AlignVCenter | Qt::AlignLeft, added);
+        painter->setPen(kRemovedColor);
+        painter->drawText(QRect(statsLeft + addedWidth + kSideGap, row.top(), removedWidth, row.height()),
+                          Qt::AlignVCenter | Qt::AlignLeft, removed);
+        painter->restore();
     }
 
-    ~FlowLayout() override
+    bool editorEvent(QEvent* event, QAbstractItemModel* model, const QStyleOptionViewItem& option,
+                     const QModelIndex& index) override
     {
-        while (QLayoutItem* item = takeAt(0))
-            delete item;
+        if (event->type() != QEvent::MouseButtonRelease)
+            return QStyledItemDelegate::editorEvent(event, model, option, index);
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (!checkRect(option.rect).contains(mouse->position().toPoint()))
+            return false;
+        const bool checked = index.data(Qt::CheckStateRole).toInt() == Qt::Checked;
+        return model->setData(index, static_cast<int>(checked ? Qt::Unchecked : Qt::Checked), Qt::CheckStateRole);
     }
 
-    void addItem(QLayoutItem* item) override { items.append(item); }
-    int count() const override { return items.size(); }
-    QLayoutItem* itemAt(int index) const override { return items.value(index); }
-
-    QLayoutItem* takeAt(int index) override
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
     {
-        return index >= 0 && index < items.size() ? items.takeAt(index) : nullptr;
-    }
-
-    Qt::Orientations expandingDirections() const override { return {}; }
-    bool hasHeightForWidth() const override { return true; }
-    int heightForWidth(int width) const override { return layoutHeight(QRect(0, 0, width, 0), true); }
-
-    void setGeometry(const QRect& rect) override
-    {
-        QLayout::setGeometry(rect);
-        layoutHeight(rect, false);
-    }
-
-    QSize sizeHint() const override { return minimumSize(); }
-
-    QSize minimumSize() const override
-    {
-        QSize size;
-        for (const QLayoutItem* item : items)
-            size = size.expandedTo(item->minimumSize());
-        const QMargins m = contentsMargins();
-        return size + QSize(m.left() + m.right(), m.top() + m.bottom());
+        return QSize(0, kRowHeight);
     }
 
 private:
-    int layoutHeight(const QRect& rect, bool testOnly) const
+    static QRect checkRect(const QRect& row)
     {
-        const int gap = spacing() < 0 ? 6 : spacing();
-        int x = rect.x();
-        int y = rect.y();
-        int lineHeight = 0;
-        for (QLayoutItem* item : items) {
-            const QSize hint = item->sizeHint();
-            if (x + hint.width() > rect.right() && lineHeight > 0) {
-                x = rect.x();
-                y += lineHeight + gap;
-                lineHeight = 0;
-            }
-            if (!testOnly)
-                item->setGeometry(QRect(QPoint(x, y), hint));
-            x += hint.width() + gap;
-            lineHeight = qMax(lineHeight, hint.height());
-        }
-        return y + lineHeight - rect.y();
+        return QRect(row.left() + kRowPadding, row.top() + (row.height() - kCheckSize) / 2, kCheckSize, kCheckSize);
     }
 
-    QList<QLayoutItem*> items;
+    static void paintCheckBox(QPainter* painter, const QRect& box, Qt::CheckState state)
+    {
+        painter->setRenderHint(QPainter::Antialiasing);
+        if (state == Qt::Checked) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(theme::accent);
+            painter->drawRoundedRect(box, 3, 3);
+            const QPixmap mark = icons::icon(icons::Icon::Check, Qt::white, 10).pixmap(10);
+            painter->drawPixmap(box.center() - QPoint(mark.width() / 2, mark.height() / 2), mark);
+            return;
+        }
+        painter->setPen(QPen(kCheckBorder, 1));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRoundedRect(QRectF(box).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+    }
+};
+
+class SplitterHandle : public QSplitterHandle {
+public:
+    SplitterHandle(Qt::Orientation orientation, QSplitter* parent) : QSplitterHandle(orientation, parent) {}
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        const int x = width() / 2;
+        painter.fillRect(QRect(x, 0, 1, height()), hovered ? theme::accent : kSplitterLine);
+    }
+
+    void enterEvent(QEnterEvent*) override
+    {
+        hovered = true;
+        update();
+    }
+
+    void leaveEvent(QEvent*) override
+    {
+        hovered = false;
+        update();
+    }
+
+private:
+    bool hovered = false;
+};
+
+class Splitter : public QSplitter {
+public:
+    using QSplitter::QSplitter;
+
+protected:
+    QSplitterHandle* createHandle() override { return new SplitterHandle(orientation(), this); }
 };
 
 }
@@ -306,7 +403,6 @@ struct GitToolView::Private {
 
     GitToolView* q;
     QList<ReviewTarget> targets;
-    QList<QPushButton*> targetButtons;
     QHash<QString, QSet<QString>> reviewed;
     QString currentPane;
     QString currentFile;
@@ -317,8 +413,11 @@ struct GitToolView::Private {
     int targetGeneration = 0;
     int fileGeneration = 0;
 
-    FlowLayout* targetLayout = nullptr;
-    QButtonGroup* targetGroup = nullptr;
+    QToolButton* agentSelector = nullptr;
+    ElidedLabel* agentName = nullptr;
+    QLabel* agentCountLabel = nullptr;
+    QMenu* agentMenu = nullptr;
+    QActionGroup* agentGroup = nullptr;
     ElidedLabel* branchLabel = nullptr;
     QLabel* worktreeLabel = nullptr;
     QTreeWidget* tree = nullptr;
@@ -352,27 +451,32 @@ struct GitToolView::Private {
         return findTarget(currentPane);
     }
 
-    void rebuildTargetButtons()
+    void rebuildAgentMenu()
     {
-        while (QLayoutItem* item = targetLayout->takeAt(0)) {
-            delete item->widget();
-            delete item;
-        }
-        targetButtons.clear();
+        agentMenu->clear();
         for (const auto& target : targets) {
-            auto* button = makeButton(QString(), QStringLiteral("targetButton"), true);
-            button->setText(button->fontMetrics().elidedText(target.name, Qt::ElideMiddle, kTargetPillWidth));
-            button->setToolTip(target.name);
-            button->setProperty("paneId", target.paneId);
-            targetGroup->addButton(button);
-            button->setChecked(target.paneId == currentPane);
-            targetLayout->addWidget(button);
-            targetButtons.append(button);
-            QObject::connect(button, &QPushButton::clicked, q, [this, paneId = target.paneId] {
+            QAction* action = agentMenu->addAction(target.name);
+            action->setCheckable(true);
+            action->setData(target.paneId);
+            agentGroup->addAction(action);
+            QObject::connect(action, &QAction::triggered, q, [this, paneId = target.paneId] {
                 if (paneId != currentPane)
                     openTarget(paneId, false);
             });
         }
+        updateAgentSelector();
+    }
+
+    void updateAgentSelector()
+    {
+        const ReviewTarget* target = currentTarget();
+        agentName->setFullText(target ? target->name : QString());
+        agentSelector->setToolTip(target ? target->name : QString());
+        agentSelector->setEnabled(!targets.isEmpty());
+        agentCountLabel->setText(targets.size() == 1 ? QStringLiteral("1 agente")
+                                                     : QStringLiteral("%1 agentes").arg(targets.size()));
+        for (QAction* action : agentGroup->actions())
+            action->setChecked(action->data().toString() == currentPane);
     }
 
     void updateBranch()
@@ -406,8 +510,7 @@ struct GitToolView::Private {
         const QString previousFile = keepFile ? currentFile : QString();
         const bool changed = paneId != currentPane;
         currentPane = paneId;
-        for (QPushButton* button : targetButtons)
-            button->setChecked(button->property("paneId").toString() == paneId);
+        updateAgentSelector();
 
         const int generation = ++targetGeneration;
         branch = QStringLiteral("…");
@@ -473,18 +576,12 @@ struct GitToolView::Private {
             item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
             item->setText(kNameColumn, change.path);
             item->setData(kNameColumn, kPathRole, change.path);
+            item->setData(kNameColumn, kKindRole, static_cast<int>(change.kind));
+            item->setData(kNameColumn, kAddedRole, change.additions);
+            item->setData(kNameColumn, kRemovedRole, change.deletions);
+            item->setToolTip(kNameColumn, change.path);
             item->setCheckState(kNameColumn, files.contains(change.path) ? Qt::Checked : Qt::Unchecked);
             item->setSizeHint(kNameColumn, QSize(0, kRowHeight));
-            item->setSizeHint(kStatsColumn, QSize(0, kRowHeight));
-            if (change.kind == git::ChangeKind::Added || change.kind == git::ChangeKind::Untracked)
-                item->setForeground(kNameColumn, kAddedColor);
-            if (change.kind == git::ChangeKind::Deleted) {
-                QFont font = item->font(kNameColumn);
-                font.setStrikeOut(true);
-                item->setFont(kNameColumn, font);
-                item->setForeground(kNameColumn, theme::textDim);
-            }
-            tree->setItemWidget(item, kStatsColumn, makeLabel(statsText(change)));
         }
     }
 
@@ -705,7 +802,8 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     auto* sidebar = new QWidget(this);
     sidebar->setObjectName(QStringLiteral("gitSidebar"));
     sidebar->setAttribute(Qt::WA_StyledBackground);
-    sidebar->setFixedWidth(320);
+    sidebar->setMinimumWidth(kPanelMinWidth);
+    sidebar->setMaximumWidth(kPanelMaxWidth);
     auto* sideLayout = new QVBoxLayout(sidebar);
     sideLayout->setContentsMargins(0, 0, 0, 0);
     sideLayout->setSpacing(0);
@@ -715,18 +813,38 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     headerLayout->setContentsMargins(12, 10, 12, 10);
     headerLayout->setSpacing(8);
 
+    auto* titleRow = new QHBoxLayout;
+    titleRow->setSpacing(8);
     auto* title = makeLabel(QStringLiteral("Alterações"));
     QFont titleFont = theme::uiFont();
     titleFont.setBold(true);
     title->setFont(titleFont);
-    headerLayout->addWidget(title);
+    titleRow->addWidget(title);
+    titleRow->addStretch(1);
+    d->agentCountLabel = makeLabel(QString(), true);
+    titleRow->addWidget(d->agentCountLabel);
+    headerLayout->addLayout(titleRow);
 
-    auto* targetBar = new QWidget(header);
-    d->targetLayout = new FlowLayout(targetBar);
-    d->targetLayout->setSpacing(6);
-    headerLayout->addWidget(targetBar);
-    d->targetGroup = new QButtonGroup(this);
-    d->targetGroup->setExclusive(true);
+    d->agentMenu = new QMenu(header);
+    d->agentGroup = new QActionGroup(d->agentMenu);
+    d->agentGroup->setExclusive(true);
+    d->agentSelector = new QToolButton(header);
+    d->agentSelector->setObjectName(QStringLiteral("agentSelector"));
+    d->agentSelector->setPopupMode(QToolButton::InstantPopup);
+    d->agentSelector->setMenu(d->agentMenu);
+    d->agentSelector->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    d->agentSelector->setFixedHeight(28);
+    auto* selectorLayout = new QHBoxLayout(d->agentSelector);
+    selectorLayout->setContentsMargins(8, 4, 8, 4);
+    selectorLayout->setSpacing(6);
+    d->agentName = new ElidedLabel(d->agentSelector);
+    d->agentName->setAttribute(Qt::WA_TransparentForMouseEvents);
+    selectorLayout->addWidget(d->agentName, 1);
+    auto* chevron = makeLabel(QString());
+    chevron->setAttribute(Qt::WA_TransparentForMouseEvents);
+    chevron->setPixmap(icons::icon(icons::Icon::ChevronDown, kIconColor, 14).pixmap(14));
+    selectorLayout->addWidget(chevron);
+    headerLayout->addWidget(d->agentSelector);
 
     d->branchLabel = new ElidedLabel(header);
     d->worktreeLabel = makeLabel(QString(), true);
@@ -744,13 +862,13 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
 
     d->tree = new QTreeWidget(sidebar);
     d->tree->setObjectName(QStringLiteral("gitTree"));
-    d->tree->setColumnCount(2);
+    d->tree->setColumnCount(1);
     d->tree->setHeaderHidden(true);
     d->tree->setRootIsDecorated(false);
     d->tree->setSelectionMode(QAbstractItemView::SingleSelection);
-    d->tree->header()->setStretchLastSection(false);
+    d->tree->setItemDelegate(new FileRowDelegate(d->tree));
+    d->tree->header()->setStretchLastSection(true);
     d->tree->header()->setSectionResizeMode(kNameColumn, QHeaderView::Stretch);
-    d->tree->header()->setSectionResizeMode(kStatsColumn, QHeaderView::ResizeToContents);
     sideLayout->addWidget(d->tree, 1);
     sideLayout->addWidget(makeSeparator(sidebar));
 
@@ -770,7 +888,6 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     footer->addWidget(approveButton);
     footerLayout->addLayout(footer);
     sideLayout->addWidget(footerArea);
-    layout->addWidget(sidebar);
 
     auto* diffArea = new QWidget(this);
     diffArea->setObjectName(QStringLiteral("gitDiffArea"));
@@ -810,8 +927,14 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     bar->addWidget(d->nextChunkButton);
     bar->addWidget(d->prevFileButton);
     bar->addWidget(d->nextFileButton);
+    bar->addSpacing(12);
+    bar->addWidget(makeVerticalSeparator(diffArea));
+    bar->addSpacing(12);
     bar->addWidget(d->fileCountLabel);
+    bar->addSpacing(12);
     bar->addWidget(d->chunkLabel);
+    bar->addSpacing(12);
+    bar->addWidget(makeVerticalSeparator(diffArea));
     bar->addSpacing(12);
     bar->addWidget(d->sideButton);
     bar->addWidget(unifiedButton);
@@ -834,7 +957,20 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->stack->addWidget(d->unifiedView);
     d->stack->addWidget(d->messageLabel);
     areaLayout->addWidget(d->stack, 1);
-    layout->addWidget(diffArea, 1);
+
+    auto* splitter = new Splitter(Qt::Horizontal, this);
+    splitter->setHandleWidth(kSplitterHandleWidth);
+    splitter->setChildrenCollapsible(false);
+    splitter->addWidget(sidebar);
+    splitter->addWidget(diffArea);
+    splitter->setStretchFactor(0, 0);
+    splitter->setStretchFactor(1, 1);
+    const int panelWidth = panelSettings().value(QLatin1String(kPanelWidthKey), kPanelDefaultWidth).toInt();
+    splitter->setSizes({qBound(kPanelMinWidth, panelWidth, kPanelMaxWidth), 1});
+    layout->addWidget(splitter);
+    connect(splitter, &QSplitter::splitterMoved, this, [sidebar] {
+        panelSettings().setValue(QLatin1String(kPanelWidthKey), sidebar->width());
+    });
 
     auto requestComment = [this](int line) {
         const QStringList& lines = d->sideView->document().rightLines;
@@ -892,7 +1028,7 @@ void GitToolView::setTargets(const QList<ReviewTarget>& targets)
     const ReviewTarget* previous = d->currentTarget();
     const ReviewTarget before = previous ? *previous : ReviewTarget{};
     d->targets = targets;
-    d->rebuildTargetButtons();
+    d->rebuildAgentMenu();
     if (const ReviewTarget* next = d->currentTarget()) {
         if (next->worktree != before.worktree || next->baseRef != before.baseRef)
             d->openTarget(d->currentPane, true);

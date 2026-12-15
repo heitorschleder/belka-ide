@@ -37,6 +37,7 @@ constexpr int kConnectorWidth = 48;
 constexpr int kNumberPadding = 16;
 constexpr int kCommentBandWidth = 18;
 constexpr int kLeftTextMargin = 8;
+constexpr int kTextLeftMargin = 8;
 
 QColor chunkColor(ChunkKind kind)
 {
@@ -303,6 +304,8 @@ struct SideBySideDiffView::Private {
     ConnectorStrip* strip = nullptr;
     CodeHighlighter* leftHighlighter = nullptr;
     CodeHighlighter* rightHighlighter = nullptr;
+    bool leftShown = true;
+    bool rightShown = true;
 
     int mapRightToLeft(int rightValue) const;
     void applyHighlights();
@@ -342,9 +345,19 @@ void SideBySideDiffView::Private::applyHighlights()
 
 void SideBySideDiffView::Private::refresh()
 {
+    leftShown = !document.leftLines.isEmpty() || document.rightLines.isEmpty();
+    rightShown = !document.rightLines.isEmpty() || document.leftLines.isEmpty();
+
     const int rows = qMax(document.leftLines.size(), document.rightLines.size());
     leftEditor->setPlainText(paddedText(document.leftLines, rows));
     rightEditor->setPlainText(paddedText(document.rightLines, rows));
+    for (DiffEditor* editor : {leftEditor, rightEditor}) {
+        QTextCursor cursor(editor->document());
+        cursor.select(QTextCursor::Document);
+        QTextBlockFormat format;
+        format.setLeftMargin(kTextLeftMargin);
+        cursor.mergeBlockFormat(format);
+    }
     const Language language = languageForFile(document.rightTitle);
     delete leftHighlighter;
     delete rightHighlighter;
@@ -355,6 +368,15 @@ void SideBySideDiffView::Private::refresh()
     applyHighlights();
     strip->document = &document;
     strip->currentChunk = currentChunk;
+
+    leftEditor->setVisible(leftShown);
+    leftGutter->setVisible(leftShown);
+    strip->setVisible(leftShown && rightShown);
+    rightEditor->setVisible(rightShown);
+    rightGutter->setVisible(rightShown);
+    leftEditor->setWheelRedirect(rightShown ? rightEditor : nullptr);
+    leftEditor->setVerticalScrollBarPolicy(rightShown ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+
     leftEditor->verticalScrollBar()->setValue(0);
     rightEditor->verticalScrollBar()->setValue(0);
     strip->update();
@@ -393,12 +415,17 @@ SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std
 {
     d->leftEditor = new DiffEditor(this);
     d->rightEditor = new DiffEditor(this);
+    d->leftEditor->setObjectName(QStringLiteral("leftEditor"));
+    d->rightEditor->setObjectName(QStringLiteral("rightEditor"));
     d->leftEditor->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     d->leftEditor->setTextRightMargin(kLeftTextMargin);
     d->leftEditor->setWheelRedirect(d->rightEditor);
     d->leftGutter = new LineGutter(d->leftEditor, false, this);
     d->rightGutter = new LineGutter(d->rightEditor, true, this);
     d->strip = new ConnectorStrip(d->leftEditor, d->rightEditor, this);
+    d->leftGutter->setObjectName(QStringLiteral("leftGutter"));
+    d->rightGutter->setObjectName(QStringLiteral("rightGutter"));
+    d->strip->setObjectName(QStringLiteral("connectorStrip"));
 
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -447,9 +474,11 @@ void SideBySideDiffView::goToChunk(int index)
     }
     d->currentChunk = index;
     d->strip->currentChunk = index;
-    const int rightStart = d->document.chunks.at(index).rightStart;
-    const int visibleLines = qMax(1, d->rightEditor->viewport()->height() / d->rightEditor->lineHeight());
-    d->rightEditor->verticalScrollBar()->setValue(qMax(0, rightStart - visibleLines / 3));
+    const Chunk& chunk = d->document.chunks.at(index);
+    DiffEditor* scroller = d->rightShown ? d->rightEditor : d->leftEditor;
+    const int line = d->rightShown ? chunk.rightStart : chunk.leftStart;
+    const int visibleLines = qMax(1, scroller->viewport()->height() / scroller->lineHeight());
+    scroller->verticalScrollBar()->setValue(qMax(0, line - visibleLines / 3));
     d->strip->update();
     emit currentChunkChanged(index, chunkCount());
 }
