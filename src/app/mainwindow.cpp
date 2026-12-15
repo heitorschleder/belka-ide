@@ -14,6 +14,7 @@
 #include "review/reviewsession.h"
 #include "review/sendreviewdialog.h"
 
+#include <QApplication>
 #include <QDialog>
 #include <QEvent>
 #include <QMenu>
@@ -76,6 +77,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     resize(1400, 900);
     setFont(theme::uiFont());
     setStyleSheet(appStyleSheet());
+    qApp->setStyleSheet(QStringLiteral("QToolTip { background: #2B2D30; color: %1; border: 1px solid #43454A; padding: 4px 8px; }")
+                            .arg(hex(theme::text)));
 
     m_herdr = new herdr::HerdrClient(this);
     m_scanner = new git::WorktreeScanner(this);
@@ -219,6 +222,7 @@ void MainWindow::updateGitTargets()
 {
     const QString workspaceId = m_console->currentWorkspaceId();
     QList<ReviewTarget> targets;
+    QHash<QString, int> filesByWorktree;
     for (const herdr::Agent& agent : m_herdr->snapshot().agents) {
         if (agent.workspaceId != workspaceId)
             continue;
@@ -226,9 +230,13 @@ void MainWindow::updateGitTargets()
         if (it == m_worktrees.constEnd() || !it->error.isEmpty() || it->changedFiles == 0)
             continue;
         targets.append({agent.paneId, agent.title, it->worktree, it->baseRef});
+        filesByWorktree.insert(it->worktree, it->changedFiles);
     }
     m_git->setTargets(targets);
-    m_rail->setBadge(ToolRail::Tool::Git, static_cast<int>(targets.size()), theme::accent);
+    int changedFiles = 0;
+    for (const int count : std::as_const(filesByWorktree))
+        changedFiles += count;
+    m_rail->setBadge(ToolRail::Tool::Git, changedFiles, theme::accent);
 }
 
 void MainWindow::updatePendingCount()

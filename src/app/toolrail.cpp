@@ -78,7 +78,7 @@ protected:
         font.setBold(true);
         painter.setFont(font);
 
-        const QString text = QString::number(count_);
+        const QString text = count_ > 99 ? QStringLiteral("99+") : QString::number(count_);
         const int width = std::max(kBadgeHeight, QFontMetrics(font).horizontalAdvance(text) + kBadgePadding);
         const QRect rect(this->width() - kBadgeInset - width, kBadgeInset, width, kBadgeHeight);
 
