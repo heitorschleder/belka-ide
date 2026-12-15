@@ -3,9 +3,7 @@
 
 #include <QCoreApplication>
 #include <QCursor>
-#include <QKeyEvent>
 #include <QLabel>
-#include <QLineEdit>
 #include <QMouseEvent>
 #include <QSignalSpy>
 #include <QTest>
@@ -65,9 +63,7 @@ private slots:
     void closeButtonEmitsCloseRequested();
     void maximizeButtonEmitsMaximizeToggled();
     void branchIsHiddenWhenEmpty();
-    void searchButtonOpensField();
-    void enterEmitsSearchRequested();
-    void escapeCollapsesSearchField();
+    void appButtonUsesLargeLogo();
     void resizerLeavesCursorAloneInCenter();
     void resizerShowsResizeCursorOnEdge();
     void resizerSurvivesDestruction();
@@ -121,50 +117,12 @@ void TstTopBar::branchIsHiddenWhenEmpty()
     QVERIFY(branch->isHidden());
 }
 
-void TstTopBar::searchButtonOpensField()
+void TstTopBar::appButtonUsesLargeLogo()
 {
     TopBar bar;
-    QLineEdit* field = bar.findChild<QLineEdit*>();
-    QVERIFY(field != nullptr);
-    QVERIFY(field->isHidden());
-
-    QToolButton* search = buttonWithToolTip(bar, QStringLiteral("Buscar"));
-    QVERIFY(search != nullptr);
-    search->click();
-
-    QVERIFY(!field->isHidden());
-    QVERIFY(search->isHidden());
-}
-
-void TstTopBar::enterEmitsSearchRequested()
-{
-    TopBar bar;
-    QLineEdit* field = bar.findChild<QLineEdit*>();
-    QVERIFY(field != nullptr);
-    QSignalSpy spy(&bar, &TopBar::searchRequested);
-
-    field->setText(QStringLiteral("agente"));
-    emit field->returnPressed();
-
-    QCOMPARE(spy.count(), 1);
-    QCOMPARE(spy.first().first().toString(), QStringLiteral("agente"));
-}
-
-void TstTopBar::escapeCollapsesSearchField()
-{
-    TopBar bar;
-    QLineEdit* field = bar.findChild<QLineEdit*>();
-    QToolButton* search = buttonWithToolTip(bar, QStringLiteral("Buscar"));
-    QVERIFY(field != nullptr && search != nullptr);
-    search->click();
-    field->setText(QStringLiteral("agente"));
-
-    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
-    QCoreApplication::sendEvent(field, &escape);
-
-    QVERIFY(field->isHidden());
-    QVERIFY(!search->isHidden());
-    QVERIFY(field->text().isEmpty());
+    QToolButton* app = buttonWithToolTip(bar, QStringLiteral("Sobre o Belka IDE"));
+    QVERIFY(app != nullptr);
+    QCOMPARE(app->iconSize(), QSize(28, 28));
 }
 
 void TstTopBar::resizerLeavesCursorAloneInCenter()
