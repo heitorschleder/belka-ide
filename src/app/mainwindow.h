@@ -57,7 +57,7 @@ private:
     void updateTopBar();
     void updateGitTargets();
     void updatePendingCount();
-    void selectFirstAgentWith(herdr::AgentStatus status);
+    void showCounterMenu(herdr::AgentStatus status);
     void sendReview(const QString& paneId);
     QString agentName(const QString& paneId) const;
 
