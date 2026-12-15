@@ -99,6 +99,10 @@ private slots:
     void sectionHeadersCollapseLists();
     void sectionStateIsRestored();
     void sectionSnapshots();
+    void columnsSplitSidebarFromMain();
+    void collapseKeepsSidebarWidth();
+    void sidebarWidthIsRestored();
+    void splitterSnapshot();
 };
 
 void TestConsoleView::initTestCase()
@@ -114,6 +118,7 @@ void TestConsoleView::init()
     settings.remove(QStringLiteral("console/sidebarCollapsed"));
     settings.remove(QStringLiteral("console/spacesCollapsed"));
     settings.remove(QStringLiteral("console/agentsCollapsed"));
+    settings.remove(QStringLiteral("console/sidebarWidth"));
 }
 
 void TestConsoleView::initialSelection()
@@ -274,7 +279,7 @@ void TestConsoleView::sidebarSplitsSpacesFromAgents()
     view.setAttachEnabled(false);
     view.setSnapshot(makeSnapshot());
 
-    auto* split = view.findChild<QSplitter*>();
+    auto* split = view.findChild<QSplitter*>(QStringLiteral("sidebarSplit"));
     QVERIFY(split);
     QCOMPARE(split->orientation(), Qt::Vertical);
     QCOMPARE(split->count(), 2);
@@ -387,6 +392,86 @@ void TestConsoleView::sectionStateIsRestored()
     QTest::mouseClick(view.findChild<QWidget*>(QStringLiteral("agentsSection")), Qt::LeftButton);
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     QVERIFY(!settings.value(QStringLiteral("console/agentsCollapsed")).toBool());
+}
+
+void TestConsoleView::columnsSplitSidebarFromMain()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    auto* columns = view.findChild<QSplitter*>(QStringLiteral("consoleColumns"));
+    QVERIFY(columns);
+    QCOMPARE(columns->orientation(), Qt::Horizontal);
+    QCOMPARE(columns->count(), 2);
+    QCOMPARE(columns->sizes().first(), 290);
+}
+
+void TestConsoleView::collapseKeepsSidebarWidth()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    auto* columns = view.findChild<QSplitter*>(QStringLiteral("consoleColumns"));
+    QVERIFY(columns);
+    columns->setSizes({360, columns->width() - 360 - columns->handleWidth()});
+    emit columns->splitterMoved(360, 1);
+
+    view.setSidebarCollapsed(true);
+    QTest::qWait(20);
+    QVERIFY(qAbs(columns->sizes().first() - 28) <= 2);
+    QCOMPARE(columns->handleWidth(), 0);
+    QVERIFY(columns->handle(1)->testAttribute(Qt::WA_TransparentForMouseEvents));
+
+    view.setSidebarCollapsed(false);
+    QTest::qWait(20);
+    QVERIFY(qAbs(columns->sizes().first() - 360) <= 2);
+    QCOMPARE(columns->handleWidth(), 5);
+    QVERIFY(!columns->handle(1)->testAttribute(Qt::WA_TransparentForMouseEvents));
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    QCOMPARE(settings.value(QStringLiteral("console/sidebarWidth")).toInt(), 360);
+}
+
+void TestConsoleView::sidebarWidthIsRestored()
+{
+    {
+        QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+        settings.setValue(QStringLiteral("console/sidebarWidth"), 340);
+    }
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    auto* columns = view.findChild<QSplitter*>(QStringLiteral("consoleColumns"));
+    QVERIFY(columns);
+    QVERIFY(qAbs(columns->sizes().first() - 340) <= 2);
+}
+
+void TestConsoleView::splitterSnapshot()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG da divisão");
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("21-console-splitter.png"))));
 }
 
 void TestConsoleView::sectionSnapshots()
