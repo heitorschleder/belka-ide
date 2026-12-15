@@ -131,7 +131,7 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>()
     setFixedHeight(kBarHeight);
     setFont(theme::uiFont(10));
     setStyleSheet(QStringLiteral(
-        "QWidget#TopBar { background: #2B2D30; border-bottom: 1px solid #1A1B1E; }"
+        "QWidget#TopBar { background: #26282C; border: none; }"
         "QToolButton { background: transparent; border: none; border-radius: 4px; padding: 2px 6px;"
         " color: #C8CCD4; }"
         "QToolButton:hover { background: #393B40; }"

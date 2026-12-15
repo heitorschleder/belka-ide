@@ -42,10 +42,10 @@ QString hex(const QColor& color)
 QString appStyleSheet()
 {
     return QStringLiteral(R"(
-        QMainWindow, QWidget#central { background: %1; }
+        QMainWindow, QWidget#central { background: #26282C; }
         QLabel { color: %3; }
         QLabel[dim="true"] { color: %4; }
-        QStatusBar { background: %2; color: %4; border-top: 1px solid #1A1B1E; }
+        QStatusBar { background: #26282C; color: %4; border: none; }
         QStatusBar QLabel { color: %4; padding: 0 8px; }
         QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
         QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
@@ -107,6 +107,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_tools->addWidget(m_git);
     m_tools->addWidget(buildPlaceholder(QStringLiteral("Canal"), QStringLiteral("Mensagens entre os agentes")));
     body->addWidget(m_tools, 1);
+    body->setContentsMargins(0, 0, theme::islandGap, 0);
     outer->addLayout(body, 1);
 
     setCentralWidget(central);

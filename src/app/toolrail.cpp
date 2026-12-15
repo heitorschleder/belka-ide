@@ -107,7 +107,7 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Privat
     setFixedWidth(kRailWidth);
     setObjectName(QStringLiteral("toolRail"));
     setAttribute(Qt::WA_StyledBackground);
-    setStyleSheet(QStringLiteral("#toolRail { background: #2B2D30; border-right: 1px solid #1A1B1E; }"));
+    setStyleSheet(QStringLiteral("#toolRail { background: #26282C; border: none; }"));
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
