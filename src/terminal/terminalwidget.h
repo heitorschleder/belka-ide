@@ -6,6 +6,9 @@
 
 #include <memory>
 
+class QMouseEvent;
+class QWheelEvent;
+
 namespace belka::terminal {
 
 class TerminalWidget : public QWidget {
@@ -20,6 +23,9 @@ public:
 
     QSize gridSize() const;
     QString screenText() const;
+    QString selectedText() const;
+    int scrollbackLines() const;
+    int scrollOffset() const;
     void feed(const QByteArray& bytes);
 
 signals:
@@ -30,6 +36,11 @@ protected:
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
     bool focusNextPrevChild(bool next) override;
 
 private:
