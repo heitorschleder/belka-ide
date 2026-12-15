@@ -35,7 +35,7 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 - libgit2 para ler as alterações.
 - KSyntaxHighlighting para as cores do código.
 - CLI `gh` para falar com o GitHub.
-- A biblioteca de terminal ainda está em escolha.
+- libvterm para o terminal, com desenho próprio.
 
 ## Requisitos
 
@@ -56,4 +56,4 @@ A Belka IDE é um projeto independente, sem ligação oficial com o herdr.
 
 ## Licença
 
-A definir. A escolha depende da biblioteca de terminal.
+MIT. Veja [LICENSE](LICENSE).

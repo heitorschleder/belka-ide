@@ -2,7 +2,7 @@
 
 Registro do que foi decidido na sessão de ideação de 15/12/2026, antes de existir código. Serve para quem continua o trabalho (pessoa ou agente) começar daqui sem precisar da conversa original.
 
-**Status:** design da V1 aprovado. Nome e logos escolhidos. Nenhuma linha de código escrita. Spike do herdr feito (o attach convive com a TUI). Repositório público criado e vazio: https://github.com/thiemmerich/belka-ide
+**Status:** design da V1 aprovado. Nome e logos escolhidos. Spike do herdr feito (o attach convive com a TUI). Terminal e licença escolhidos (libvterm, MIT). Plano de implementação aprovado em `docs/plano-v1.md`; código ainda não começou. Repositório público: https://github.com/thiemmerich/belka-ide
 
 ## O que é
 
@@ -24,6 +24,8 @@ O problema que resolve: acompanhar vários agentes no herdr é bom, mas revisar 
 5. **A revisão é por worktree do agente**, não pelo checkout principal. Alterações = `git diff <base>...HEAD` mais o que está sujo na worktree.
 6. **Comentário de revisão fica pendente até ser enviado.** No envio, a pessoa escolhe o destino: prompt para o agente (`herdr agent prompt <pane>`) ou comentários inline no PR (`gh api`, um por linha). Enviando para o agente, a IDE volta ao terminal dele.
 7. **Logos:** o logo 1 (Clássico) é o ícone do app; o logo 5 (Órbita) é o logo de vitrine (janela Sobre, README, tela de abertura). Detalhes em *Identidade visual*.
+8. **Terminal: libvterm com desenho próprio; licença MIT.** Decidido em 15/12/2026. O QTermWidget saiu porque a licença dele pode forçar GPL.
+9. **Até a V1 funcionar, o merge na `main` é local, sem PR.** O coordenador revisa e faz o merge. Depois da V1, o trabalho passa a entrar por PR. Modo de trabalho completo em `docs/plano-v1.md`.
 
 ## Layout da V1 (aprovado)
 
@@ -82,10 +84,10 @@ As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) est
 |---|---|---|
 | Interface | Qt 6 Widgets, C++20, CMake | QSS + `paintEvent` próprios para o visual |
 | Estado dos agentes | Socket do herdr (`herdr api snapshot`) | Formato em `herdr api schema` |
-| Terminal | QTermWidget, ou libvterm com desenho próprio | **Conferir a licença:** se for GPL, a IDE inteira vira GPL |
+| Terminal | libvterm com desenho próprio (decisão 8) | MIT; o pty vem de `forkpty` |
 | Diff (cálculo) | libgit2 (`git_patch`) para os trechos; diff por palavra próprio | |
 | Diff (tela) | Dois `QPlainTextEdit` + widget central com os conectores (`QPainterPath`) e rolagem sincronizada por trecho | É o coração do projeto: vale escrever à mão |
-| Cores do código | KSyntaxHighlighting (KDE Frameworks) | Já traz temas |
+| Cores do código | KSyntaxHighlighting (KDE Frameworks) | Já traz temas. A versão 6 não está no apt do Ubuntu 24.04: decidir na fase 3 (ver `plano-v1.md`) |
 | GitHub | CLI `gh` via `QProcess` | Comentários inline: `pulls/<n>/comments` |
 
 ## herdr: o que foi verificado (versão 0.9.5)
@@ -112,12 +114,12 @@ As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) est
 1. ~~Attach junto com a TUI do herdr.~~ Resolvida no spike de 15/12/2026: a TUI não disputa o attach (ver *Spike de 15/12/2026*). Fica a pergunta menor: a IDE usa `--takeover` quando o terminal já tem outro cliente, ou avisa e deixa a pessoa decidir?
 2. **De onde o Canal lê.** As mensagens entre agentes hoje passam pelo `SendMessage` do Claude Code, que o herdr não expõe. Opções: arquivos de entrega (com a linha `FIM`) nas worktrees, ou um log que os agentes escrevem.
 3. **Fila de revisão.** Agente que termina com diff entra sozinho na fila, ou só quando a pessoa clica em Revisar?
-4. **Licença.** MIT se o terminal escolhido permitir; GPL-3.0 se a biblioteca de terminal for GPL.
+4. ~~Licença.~~ Resolvida em 15/12/2026: MIT (decisão 8).
 
 ## Próximos passos
 
 1. ~~**Spike do herdr**~~: feito em 15/12/2026.
-2. **Escolher o terminal e a licença** (dúvida 4) e criar o `LICENSE`.
+2. ~~**Escolher o terminal e a licença**~~: feito em 15/12/2026.
 3. **Esqueleto:** `CMakeLists.txt` com Qt 6, janela principal com a barra superior, a barra de ícones e as três áreas vazias; CI no GitHub Actions compilando no Linux.
 4. **Cliente do herdr:** lê o snapshot e alimenta as listas de spaces e agentes, com estados ao vivo.
 5. **Console:** abas por agente e terminal anexado.
@@ -125,9 +127,11 @@ As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) est
 7. **Git:** lista de alterações por worktree via libgit2.
 8. **Revisão:** comentários pendentes e envio para o agente ou para o PR.
 
+A partir do passo 3, a ordem e a divisão entre workers estão em `docs/plano-v1.md`.
+
 ## Repositório
 
-- Público, vazio em 15/12/2026, sem descrição, licença nem tópicos.
+- Público. Licença MIT desde 15/12/2026; ainda sem descrição nem tópicos.
 - Sugestões: descrição "IDE leve em Qt/C++ para acompanhar agentes de código no herdr e revisar o diff de cada um"; tópicos `qt6`, `cpp`, `ide`, `ai-agents`, `code-review`, `herdr`; desligar a wiki (a documentação fica em `docs/`); proteger a `main` (PR + build verde) depois do primeiro push; aviso no README de que o projeto é independente e não tem ligação oficial com o herdr.
 - Estrutura sugerida: `src/` (`app/`, `herdr/`, `terminal/`, `diff/`, `git/`), `tests/`, `docs/` (com `decisoes/` e `prototipo/`), `assets/`, `.github/workflows/`.
 
