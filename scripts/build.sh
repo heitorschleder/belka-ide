@@ -2,6 +2,10 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+macos=0
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    macos=1
+fi
 
 build_type="Release"
 for arg in "$@"; do
@@ -19,11 +23,21 @@ for arg in "$@"; do
     esac
 done
 
+if [[ $macos -eq 1 ]] && command -v brew >/dev/null 2>&1; then
+    export CMAKE_PREFIX_PATH="$(brew --prefix qt)${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+    export PKG_CONFIG_PATH="$(brew --prefix qt)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+
+modules=(Qt6Core Qt6Gui Qt6Widgets Qt6Network Qt6Concurrent Qt6Svg Qt6Test libgit2 vterm)
+if [[ $macos -eq 0 ]]; then
+    modules+=(gl)
+fi
+
 missing=()
 for tool in cmake ninja pkg-config g++; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
 done
-for module in Qt6Core Qt6Gui Qt6Widgets Qt6Network Qt6Concurrent Qt6Svg Qt6Test libgit2 vterm gl; do
+for module in "${modules[@]}"; do
     pkg-config --exists "$module" 2>/dev/null || missing+=("$module")
 done
 
