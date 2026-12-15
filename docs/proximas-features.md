@@ -1,10 +1,28 @@
-# Próximas features: V2 (Docker) e V3 (banco de dados)
+# Próximas features: V2 (servidor próprio), V3 (Docker) e V4 (banco de dados)
 
-Pedidas em 15/12/2026. Ordem decidida no mesmo dia: o foco agora é fechar a V1; o Docker é a V2 e o banco de dados é a V3. Ainda não têm brief nem data: este documento guarda a ideia e um primeiro desenho do layout, para planejar as telas no protótipo (`docs/prototipo/`) antes de escrever código.
+Pedidas em 15/12/2026. Ordem decidida no mesmo dia: o foco agora é fechar a V1. Depois, na ordem: servidor próprio no lugar do herdr (V2), Docker (V3) e banco de dados (V4). Ainda não têm brief nem data: este documento guarda a ideia e um primeiro desenho do layout, para planejar as telas no protótipo (`docs/prototipo/`) antes de escrever código.
 
 As duas entram como ferramentas novas na barra de ícones à esquerda, depois de Console, Git e Canal, e seguem o mesmo padrão visual: lateral com lista, área principal, barra de status.
 
-## V2: Docker local
+## V2: servidor próprio no lugar do herdr
+
+Pedido em 15/12/2026: antes do Docker e do banco, a Belka deixa de depender do herdr e passa a ter o próprio servidor, para não depender de ferramenta externa.
+
+**O que o servidor precisa fazer (o que hoje vem do herdr):**
+- Manter os terminais vivos fora da janela: fechar a Belka não mata nenhum agente (decisão 3 continua valendo, com o servidor no papel do herdr).
+- Organizar spaces e agentes (um pane por agente), com nome, pasta e branch.
+- Reconhecer o agente no terminal e o estado dele (trabalhando, bloqueado, concluído, ocioso), hoje feito pelo herdr lendo a tela.
+- Socket local com snapshot e eventos ao vivo, no lugar de `herdr api snapshot` e `events.subscribe`; anexar ao terminal no lugar de `herdr agent attach`; enviar prompt (recusando agente bloqueado, decisão 4).
+
+**Primeiro desenho:**
+- Processo `belka-server` separado, iniciado pela própria Belka se não estiver rodando, e que continua vivo quando a janela fecha.
+- Os ptys moram no servidor (`forkpty` + libvterm no servidor para ler a tela e detectar o estado); a janela vira cliente, como hoje é do herdr.
+- Protocolo próprio sobre socket Unix (JSON por linha, como o do herdr, para reaproveitar o cliente atual com poucas mudanças).
+- Migração: o `HerdrClient` vira uma interface com duas implementações (herdr e servidor próprio) durante a transição, e o herdr sai quando o servidor cobrir tudo.
+
+**Dúvidas:** detectar estado de outros agentes além do Claude Code (Codex, etc.); importar sessões que já existem no herdr; Windows (sem `forkpty`, ConPTY).
+
+## V3: Docker local
 
 **Objetivo:** ver e controlar os containers da máquina sem sair da Belka, principalmente os que os agentes sobem para rodar testes (bancos, filas, serviços de apoio).
 
@@ -26,7 +44,7 @@ As duas entram como ferramentas novas na barra de ícones à esquerda, depois de
 
 **Dúvidas:** podman entra junto (API compatível)? Docker remoto (contexto, SSH) fica fora da primeira versão?
 
-## V3: Banco de dados (estilo DBeaver)
+## V4: Banco de dados (estilo DBeaver)
 
 **Objetivo:** consultar e explorar bancos locais e de desenvolvimento, em especial os que os agentes usam nos testes, com a mesma janela.
 
