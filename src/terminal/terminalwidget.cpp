@@ -3,6 +3,7 @@
 #include "terminal/pty.h"
 
 #include <QClipboard>
+#include <QEvent>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -331,6 +332,38 @@ struct TerminalWidget::Private {
     QPoint focus;
     bool selecting = false;
     bool hasSelection = false;
+
+    void setCellFont(const QFont& newFont)
+    {
+        font = newFont;
+        for (int bold = 0; bold < 2; ++bold) {
+            for (int italic = 0; italic < 2; ++italic) {
+                variants[bold][italic] = font;
+                variants[bold][italic].setBold(bold != 0);
+                variants[bold][italic].setItalic(italic != 0);
+            }
+        }
+        const QFontMetrics metrics(font);
+        cellW = metrics.horizontalAdvance(QLatin1Char('M'));
+        cellH = metrics.height();
+    }
+
+    bool fitGrid(int widthPx, int heightPx)
+    {
+        const int gridCols = std::max(1, widthPx / cellW);
+        const int gridRows = std::max(1, heightPx / cellH);
+        scrollOffset = std::min(scrollOffset, static_cast<int>(scrollback.size()));
+        if (gridCols == cols && gridRows == rows) {
+            return false;
+        }
+        cols = gridCols;
+        rows = gridRows;
+        vterm_set_size(vt, rows, cols);
+        if (pty) {
+            pty->resize(QSize(cols, rows));
+        }
+        return true;
+    }
 };
 
 TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
@@ -343,17 +376,7 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
         font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
         font.setPointSize(10);
     }
-    d->font = font;
-    for (int bold = 0; bold < 2; ++bold) {
-        for (int italic = 0; italic < 2; ++italic) {
-            d->variants[bold][italic] = d->font;
-            d->variants[bold][italic].setBold(bold != 0);
-            d->variants[bold][italic].setItalic(italic != 0);
-        }
-    }
-    const QFontMetrics metrics(font);
-    d->cellW = metrics.horizontalAdvance(QLatin1Char('M'));
-    d->cellH = metrics.height();
+    d->setCellFont(font);
 
     static const VTermScreenCallbacks callbacks {
         .damage = [](VTermRect rect, void* user) -> int {
@@ -579,19 +602,19 @@ void TerminalWidget::paintEvent(QPaintEvent* event)
 void TerminalWidget::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    const int cols = std::max(1, width() / d->cellW);
-    const int rows = std::max(1, height() / d->cellH);
-    d->scrollOffset = std::min(d->scrollOffset, static_cast<int>(d->scrollback.size()));
-    if (cols == d->cols && rows == d->rows) {
-        return;
+    if (d->fitGrid(width(), height())) {
+        update();
     }
-    d->cols = cols;
-    d->rows = rows;
-    vterm_set_size(d->vt, rows, cols);
-    if (d->pty) {
-        d->pty->resize(QSize(cols, rows));
+}
+
+void TerminalWidget::changeEvent(QEvent* event)
+{
+    if (event->type() == QEvent::FontChange) {
+        d->setCellFont(font());
+        d->fitGrid(width(), height());
+        update();
     }
-    update();
+    QWidget::changeEvent(event);
 }
 
 void TerminalWidget::keyPressEvent(QKeyEvent* event)

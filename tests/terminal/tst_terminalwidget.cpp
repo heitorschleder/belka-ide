@@ -45,6 +45,7 @@ private slots:
     void doubleClickSelectsWord();
     void hiddenCursorKeepsScreen();
     void partialUpdateRepaintsOnlyChangedCells();
+    void biggerFontShrinksGrid();
 };
 
 void TstTerminalWidget::defaultGridSize()
@@ -154,6 +155,20 @@ void TstTerminalWidget::partialUpdateRepaintsOnlyChangedCells()
     QVERIFY(area.height() < widget.height() / 4);
     QVERIFY(area.top() > 0);
     QCOMPARE(area.left(), 0);
+}
+
+void TstTerminalWidget::biggerFontShrinksGrid()
+{
+    TerminalWidget widget;
+    widget.resize(600, 300);
+    widget.show();
+    widget.feed("abc");
+    const int before = widget.gridSize().width();
+
+    widget.setFont(QFont(QStringLiteral("monospace"), 20));
+
+    QVERIFY(widget.gridSize().width() < before);
+    QCOMPARE(widget.screenText(), QStringLiteral("abc"));
 }
 
 QTEST_MAIN(TstTerminalWidget)
