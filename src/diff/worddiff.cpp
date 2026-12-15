@@ -123,4 +123,9 @@ WordDiff wordDiff(const QString& oldLine, const QString& newLine)
     return WordDiff{unmatchedRanges(oldTokens, matches.oldMatched), unmatchedRanges(newTokens, matches.newMatched)};
 }
 
+ChunkWordDiff chunkWordDiff(const QStringList&, const QStringList&)
+{
+    return {};
+}
+
 }

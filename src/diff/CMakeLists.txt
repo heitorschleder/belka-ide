@@ -1,6 +1,7 @@
 add_library(belka_diff STATIC
     diffdocument.h
     worddiff.h worddiff.cpp
+    codehighlighter.h codehighlighter.cpp
     sidebysidediffview.h sidebysidediffview.cpp
     unifieddiffview.h unifieddiffview.cpp
 )
