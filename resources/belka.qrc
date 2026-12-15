@@ -19,5 +19,6 @@
         <file>icons/window-maximize.svg</file>
         <file>icons/window-restore.svg</file>
         <file>icons/window-close.svg</file>
+        <file>icons/settings.svg</file>
     </qresource>
 </RCC>

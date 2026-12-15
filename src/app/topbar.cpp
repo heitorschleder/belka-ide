@@ -175,6 +175,12 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>()
     QFont spaceFont = d->spaceButton->font();
     spaceFont.setBold(true);
     d->spaceButton->setFont(spaceFont);
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::fontSizeChanged, this, [this] {
+        setFont(theme::uiFont(10));
+        QFont boldSpaceFont = theme::uiFont(10);
+        boldSpaceFont.setBold(true);
+        d->spaceButton->setFont(boldSpaceFont);
+    });
     connect(d->spaceButton, &QToolButton::clicked, this, [this] {
         emit spaceMenuRequested(d->spaceButton->mapToGlobal(QPoint(0, d->spaceButton->height())));
     });

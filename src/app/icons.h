@@ -24,6 +24,7 @@ enum class Icon {
     WindowMaximize,
     WindowRestore,
     WindowClose,
+    Settings,
 };
 
 QIcon icon(Icon which, const QColor& color, int size = 18);

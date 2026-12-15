@@ -1,6 +1,7 @@
 #include "toolrail.h"
 
 #include "icons.h"
+#include "theme.h"
 
 #include <QButtonGroup>
 #include <QFontMetrics>
@@ -74,7 +75,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         QFont font = painter.font();
-        font.setPixelSize(10);
+        font.setPixelSize(theme::px(10));
         font.setBold(true);
         painter.setFont(font);
 
@@ -99,6 +100,7 @@ private:
 struct ToolRail::Private {
     Tool current = Tool::Console;
     std::array<ToolButton*, 3> buttons{};
+    QToolButton* settingsButton = nullptr;
     QButtonGroup group;
 };
 
@@ -139,7 +141,23 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Privat
     d->group.setExclusive(true);
     layout->addStretch(1);
 
+    d->settingsButton = new QToolButton(this);
+    d->settingsButton->setToolTip(QStringLiteral("Configurações"));
+    d->settingsButton->setFixedSize(kButtonSize, kButtonSize);
+    d->settingsButton->setIconSize(QSize(kIconSize, kIconSize));
+    d->settingsButton->setIcon(icons::icon(icons::Icon::Settings, kIconIdle, kIconSize));
+    d->settingsButton->setStyleSheet(QStringLiteral(
+        "QToolButton { border: none; border-radius: 6px; background: transparent; }"
+        "QToolButton:hover { background: #393B40; }"));
+    layout->addWidget(d->settingsButton);
+    connect(d->settingsButton, &QToolButton::clicked, this, &ToolRail::settingsRequested);
+
     setCurrent(Tool::Console);
+
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::fontSizeChanged, this, [this] {
+        for (ToolButton* button : d->buttons)
+            button->update();
+    });
 }
 
 ToolRail::~ToolRail() = default;
