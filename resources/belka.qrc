@@ -2,5 +2,22 @@
     <qresource prefix="/belka">
         <file>icons/logo-classico.svg</file>
         <file>icons/logo-orbita.svg</file>
+        <file>icons/terminal.svg</file>
+        <file>icons/git-compare.svg</file>
+        <file>icons/message.svg</file>
+        <file>icons/chevron-down.svg</file>
+        <file>icons/branch.svg</file>
+        <file>icons/search.svg</file>
+        <file>icons/arrow-up.svg</file>
+        <file>icons/arrow-down.svg</file>
+        <file>icons/arrow-left.svg</file>
+        <file>icons/arrow-right.svg</file>
+        <file>icons/check.svg</file>
+        <file>icons/sidebar-collapse.svg</file>
+        <file>icons/sidebar-expand.svg</file>
+        <file>icons/window-minimize.svg</file>
+        <file>icons/window-maximize.svg</file>
+        <file>icons/window-restore.svg</file>
+        <file>icons/window-close.svg</file>
     </qresource>
 </RCC>
