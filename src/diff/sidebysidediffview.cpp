@@ -1,5 +1,6 @@
 #include "diff/sidebysidediffview.h"
 
+#include "diff/codehighlighter.h"
 #include "diff/worddiff.h"
 
 #include <QAbstractScrollArea>
@@ -297,6 +298,8 @@ struct SideBySideDiffView::Private {
     LineGutter* leftGutter = nullptr;
     LineGutter* rightGutter = nullptr;
     ConnectorStrip* strip = nullptr;
+    CodeHighlighter* leftHighlighter = nullptr;
+    CodeHighlighter* rightHighlighter = nullptr;
 
     int mapRightToLeft(int rightValue) const;
     void applyHighlights();
@@ -342,6 +345,11 @@ void SideBySideDiffView::Private::refresh()
     const int rows = qMax(document.leftLines.size(), document.rightLines.size());
     leftEditor->setPlainText(paddedText(document.leftLines, rows));
     rightEditor->setPlainText(paddedText(document.rightLines, rows));
+    const Language language = languageForFile(document.rightTitle);
+    delete leftHighlighter;
+    delete rightHighlighter;
+    leftHighlighter = new CodeHighlighter(leftEditor->document(), language);
+    rightHighlighter = new CodeHighlighter(rightEditor->document(), language);
     leftGutter->setLineCount(document.leftLines.size());
     rightGutter->setLineCount(document.rightLines.size());
     applyHighlights();
