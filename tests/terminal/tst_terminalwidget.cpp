@@ -16,6 +16,18 @@ void feedNumberedLines(TerminalWidget& widget, int count)
     }
 }
 
+class RecordingTerminal : public TerminalWidget {
+public:
+    QList<QRect> paints;
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        paints.append(event->rect());
+        TerminalWidget::paintEvent(event);
+    }
+};
+
 }
 
 class TstTerminalWidget : public QObject {
@@ -25,12 +37,14 @@ private slots:
     void defaultGridSize();
     void plainTextLandsOnScreen();
     void colorSequenceKeepsText();
+    void twoColorsOnSameLineKeepText();
     void oscTitleIsEmitted();
     void startRunsProgramIntoScreen();
     void scrollbackKeepsHistory();
     void wheelScrollsHistory();
     void doubleClickSelectsWord();
     void hiddenCursorKeepsScreen();
+    void partialUpdateRepaintsOnlyChangedCells();
 };
 
 void TstTerminalWidget::defaultGridSize()
@@ -51,6 +65,13 @@ void TstTerminalWidget::colorSequenceKeepsText()
     TerminalWidget widget;
     widget.feed("\x1b[31mred\x1b[0m");
     QCOMPARE(widget.screenText(), QStringLiteral("red"));
+}
+
+void TstTerminalWidget::twoColorsOnSameLineKeepText()
+{
+    TerminalWidget widget;
+    widget.feed("\x1b[31mred\x1b[0m and \x1b[32mgreen\x1b[0m");
+    QCOMPARE(widget.screenText(), QStringLiteral("red and green"));
 }
 
 void TstTerminalWidget::oscTitleIsEmitted()
@@ -112,6 +133,27 @@ void TstTerminalWidget::hiddenCursorKeepsScreen()
     const QString before = widget.screenText();
     widget.feed("\x1b[?25l");
     QCOMPARE(widget.screenText(), before);
+}
+
+void TstTerminalWidget::partialUpdateRepaintsOnlyChangedCells()
+{
+    RecordingTerminal widget;
+    widget.resize(800, 480);
+    widget.show();
+    widget.feed("abc\r\n");
+    QTRY_VERIFY(!widget.paints.isEmpty());
+    widget.paints.clear();
+
+    widget.feed("x");
+    QTRY_VERIFY(!widget.paints.isEmpty());
+    QRect area;
+    for (const QRect& rect : widget.paints) {
+        area |= rect;
+    }
+    QVERIFY(area.width() < widget.width() / 4);
+    QVERIFY(area.height() < widget.height() / 4);
+    QVERIFY(area.top() > 0);
+    QCOMPARE(area.left(), 0);
 }
 
 QTEST_MAIN(TstTerminalWidget)
