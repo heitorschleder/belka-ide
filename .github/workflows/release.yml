@@ -45,3 +45,33 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Belka_IDE-x86_64.AppImage
+
+  macos:
+    runs-on: macos-14
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: scripts/install-deps.sh --yes
+      - name: Install librsvg
+        run: brew install librsvg
+      - name: Generate app icon
+        run: packaging/macos/make-icns.sh assets/logo-classico.svg packaging/macos/belka-ide.icns
+      - name: Build (release)
+        run: scripts/build.sh --release
+      - name: Build DMG
+        run: |
+          "$(brew --prefix qt)/bin/macdeployqt" build/src/app/belka-ide.app -dmg
+          dmg="$(find build -name '*.dmg' -print -quit)"
+          mv "$dmg" Belka_IDE-macos-arm64.dmg
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Belka_IDE-macos-arm64.dmg
+          path: Belka_IDE-macos-arm64.dmg
+      - name: Publish to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Belka_IDE-macos-arm64.dmg
