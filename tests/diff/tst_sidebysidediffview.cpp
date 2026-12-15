@@ -1,5 +1,6 @@
 #include "diff/sidebysidediffview.h"
 
+#include <QFont>
 #include <QTextEdit>
 #include <QSignalSpy>
 #include <QTest>
@@ -21,6 +22,7 @@ private slots:
     void addedFileShowsOnlyRightSide();
     void removedFileShowsOnlyLeftSide();
     void bothSidesReturnForNextDocument();
+    void fontChangeWidensNumberGutter();
 
 private:
     static DiffDocument sampleDocument();
@@ -172,6 +174,22 @@ void tst_SideBySideDiffView::bothSidesReturnForNextDocument()
     QVERIFY(!view.findChild<QTextEdit*>(QStringLiteral("leftEditor"))->isHidden());
     QVERIFY(!view.findChild<QTextEdit*>(QStringLiteral("rightEditor"))->isHidden());
     QVERIFY(!view.findChild<QWidget*>(QStringLiteral("connectorStrip"))->isHidden());
+}
+
+void tst_SideBySideDiffView::fontChangeWidensNumberGutter()
+{
+    SideBySideDiffView view;
+    view.setDocument(sampleDocument());
+    QWidget* gutter = view.findChild<QWidget*>(QStringLiteral("leftGutter"));
+    QTextEdit* editor = view.findChild<QTextEdit*>(QStringLiteral("leftEditor"));
+    const int before = gutter->width();
+
+    QFont bigger = view.font();
+    bigger.setPointSize(24);
+    view.setFont(bigger);
+
+    QVERIFY(gutter->width() > before);
+    QCOMPARE(editor->font().pointSize(), 24);
 }
 
 QTEST_MAIN(tst_SideBySideDiffView)
