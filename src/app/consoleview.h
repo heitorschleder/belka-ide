@@ -27,10 +27,14 @@ public:
     void selectWorkspace(const QString& workspaceId);
     void selectAgent(const QString& paneId);
 
+    void setSidebarCollapsed(bool collapsed);
+    bool isSidebarCollapsed() const;
+
 signals:
     void currentWorkspaceChanged(const QString& workspaceId);
     void currentAgentChanged(const QString& paneId);
     void reviewRequested(const QString& paneId);
+    void sidebarCollapsedChanged(bool collapsed);
 
 private:
     struct Private;
