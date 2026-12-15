@@ -16,6 +16,7 @@
 #include "review/sendreviewdialog.h"
 
 #include <QApplication>
+#include <QCursor>
 #include <QDialog>
 #include <QDir>
 #include <QDialogButtonBox>
@@ -28,12 +29,15 @@
 #include <QMenu>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
+#include <QPixmap>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <memory>
 
 namespace belka::app {
@@ -42,10 +46,42 @@ namespace {
 
 constexpr int kScanIntervalMs = 15000;
 constexpr int kStatusMessageMs = 8000;
+constexpr int kBulletSize = 10;
 
 QString hex(const QColor& color)
 {
     return color.name(QColor::HexRgb);
+}
+
+QString workspaceLabel(const herdr::Snapshot& snapshot, const QString& workspaceId)
+{
+    for (const herdr::Workspace& workspace : snapshot.workspaces) {
+        if (workspace.id == workspaceId)
+            return workspace.label;
+    }
+    return workspaceId;
+}
+
+QColor counterColor(herdr::AgentStatus status)
+{
+    switch (status) {
+    case herdr::AgentStatus::Working: return theme::statusWorking;
+    case herdr::AgentStatus::Blocked: return theme::statusBlocked;
+    case herdr::AgentStatus::Done: return theme::statusDone;
+    default: return theme::statusIdle;
+    }
+}
+
+QIcon bulletIcon(const QColor& color)
+{
+    QPixmap pixmap(kBulletSize, kBulletSize);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawEllipse(0, 0, kBulletSize, kBulletSize);
+    return QIcon(pixmap);
 }
 
 QString appStyleSheet()
@@ -298,15 +334,47 @@ void MainWindow::updateTopBar()
     m_worktreeLabel->setText(known ? it->worktree : QStringLiteral("nenhuma worktree"));
 }
 
-void MainWindow::selectFirstAgentWith(herdr::AgentStatus status)
+void MainWindow::showCounterMenu(herdr::AgentStatus status)
 {
-    for (const herdr::Agent& agent : m_herdr->snapshot().agents) {
-        if (agent.status == status) {
-            showTool(Tool::Console);
-            m_console->selectAgent(agent.paneId);
-            return;
-        }
+    struct Entry {
+        QString workspaceId;
+        QString space;
+        QString paneId;
+        QString title;
+    };
+    const herdr::Snapshot& snapshot = m_herdr->snapshot();
+    QList<Entry> entries;
+    for (const herdr::Agent& agent : snapshot.agents) {
+        if (agent.status == status)
+            entries.append({agent.workspaceId, workspaceLabel(snapshot, agent.workspaceId), agent.paneId, agent.title});
     }
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        if (a.space != b.space)
+            return a.space < b.space;
+        return a.title < b.title;
+    });
+
+    QMenu menu(this);
+    menu.setStyleSheet(QStringLiteral(
+        "QMenu { background: #2B2D30; color: #DFE1E5; border: 1px solid #43454A; padding: 4px; }"
+        "QMenu::item { padding: 4px 16px 4px 8px; border-radius: 4px; }"
+        "QMenu::item:selected { background: #2A4371; }"
+        "QMenu::item:disabled { color: #7F8691; background: transparent; }"));
+    if (entries.isEmpty()) {
+        menu.addAction(QStringLiteral("Nenhum agente"))->setEnabled(false);
+    }
+    const QIcon bullet = bulletIcon(counterColor(status));
+    for (const Entry& entry : entries) {
+        QAction* action = menu.addAction(bullet, entry.space + QStringLiteral(" · ") + entry.title);
+        const QString workspaceId = entry.workspaceId;
+        const QString paneId = entry.paneId;
+        connect(action, &QAction::triggered, this, [this, workspaceId, paneId] {
+            showTool(Tool::Console);
+            m_console->selectWorkspace(workspaceId);
+            m_console->selectAgent(paneId);
+        });
+    }
+    menu.exec(QCursor::pos());
 }
 
 void MainWindow::sendReview(const QString& paneId)
@@ -351,7 +419,7 @@ void MainWindow::connectChrome()
         static const herdr::AgentStatus statuses[] = {herdr::AgentStatus::Working, herdr::AgentStatus::Blocked,
                                                        herdr::AgentStatus::Done};
         if (status >= 0 && status < 3)
-            selectFirstAgentWith(statuses[status]);
+            showCounterMenu(statuses[status]);
     });
     connect(m_topBar, &TopBar::minimizeRequested, this, &QWidget::showMinimized);
     connect(m_topBar, &TopBar::maximizeToggled, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
