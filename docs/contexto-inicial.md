@@ -87,7 +87,7 @@ As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) est
 | Terminal | libvterm com desenho próprio (decisão 8) | MIT; o pty vem de `forkpty` |
 | Diff (cálculo) | libgit2 (`git_patch`) para os trechos; diff por palavra próprio | |
 | Diff (tela) | Dois `QPlainTextEdit` + widget central com os conectores (`QPainterPath`) e rolagem sincronizada por trecho | É o coração do projeto: vale escrever à mão |
-| Cores do código | KSyntaxHighlighting (KDE Frameworks) | Já traz temas. A versão 6 não está no apt do Ubuntu 24.04: decidir na fase 3 (ver `plano-v1.md`) |
+| Cores do código | Realce próprio por regras (`src/diff/codehighlighter`) | Decidido em 15/12/2026: o KSyntaxHighlighting 6 não está no apt do Ubuntu 24.04. Pode voltar a ser opção depois da V1 |
 | GitHub | CLI `gh` via `QProcess` | Comentários inline: `pulls/<n>/comments` |
 
 ## herdr: o que foi verificado (versão 0.9.5)
