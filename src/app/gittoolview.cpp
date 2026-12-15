@@ -31,6 +31,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
+#include <QSvgRenderer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -38,6 +39,7 @@
 #include <QtConcurrent>
 
 #include <algorithm>
+#include <vector>
 
 namespace belka::app {
 
@@ -51,7 +53,16 @@ constexpr int kPathRole = Qt::UserRole;
 constexpr int kKindRole = Qt::UserRole + 1;
 constexpr int kAddedRole = Qt::UserRole + 2;
 constexpr int kRemovedRole = Qt::UserRole + 3;
+constexpr int kFolderRole = Qt::UserRole + 4;
+constexpr int kCountRole = Qt::UserRole + 5;
+constexpr int kDirRole = Qt::UserRole + 6;
 constexpr int kRowHeight = 26;
+constexpr int kChevronSize = 12;
+constexpr int kFolderSize = 14;
+constexpr char kFileViewKey[] = "git/fileView";
+constexpr char kFolderSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>)";
+constexpr char kTreeSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h6M8 12h8M8 19h8M6 5v14M6 12h2M6 19h2"/></svg>)";
+constexpr char kListSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>)";
 constexpr int kPanelMinWidth = 220;
 constexpr int kPanelMaxWidth = 600;
 constexpr int kPanelDefaultWidth = 300;
@@ -103,6 +114,9 @@ QString gitToolStyleSheet()
         QWidget#gitDiffArea QPushButton[segment="right"] { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; border-color: #43454A; padding: 2px 10px; }
         QWidget#gitDiffArea QPushButton[segment]:checked { background: #43454A; color: %3; }
         QTreeWidget#gitTree { background: %2; color: %3; border: none; }
+        QPushButton[viewButton="true"] { background: transparent; border: none; border-radius: 4px; padding: 0; }
+        QPushButton[viewButton="true"]:hover { background: #393B40; }
+        QPushButton[viewButton="true"]:checked { background: #43454A; }
     )")
         .arg(hex(theme::editorBackground), hex(theme::panelBackground), hex(theme::text), hex(theme::textDim),
              hex(theme::tabActive), hex(theme::accent));
@@ -159,6 +173,36 @@ QWidget* makeVerticalSeparator(QWidget* parent)
     line->setAttribute(Qt::WA_StyledBackground);
     line->setFixedSize(1, 16);
     return line;
+}
+
+QPixmap svgPixmap(const char* markup, const QColor& color, int size)
+{
+    static QHash<QString, QPixmap> cache;
+    const QString key = QString::fromLatin1(markup) + hex(color) + QString::number(size);
+    if (cache.contains(key))
+        return cache.value(key);
+    QByteArray svg(markup);
+    svg.replace("currentColor", hex(color).toLatin1());
+    QSvgRenderer renderer(svg);
+    QPixmap pixmap(size * 2, size * 2);
+    pixmap.fill(Qt::transparent);
+    pixmap.setDevicePixelRatio(2);
+    QPainter painter(&pixmap);
+    renderer.render(&painter, QRectF(0, 0, size, size));
+    painter.end();
+    cache.insert(key, pixmap);
+    return pixmap;
+}
+
+QPushButton* makeViewButton(const QString& name, const char* svg, const QString& tooltip)
+{
+    auto* button = makeButton(QString(), name, true);
+    button->setProperty("viewButton", true);
+    button->setIcon(QIcon(svgPixmap(svg, kIconColor, 16)));
+    button->setIconSize(QSize(16, 16));
+    button->setFixedSize(24, 24);
+    button->setToolTip(tooltip);
+    return button;
 }
 
 constexpr int kMaxSideLines = 5000;
@@ -226,6 +270,139 @@ FileResult loadFileDiff(const QString& worktree, const QString& baseRef, const Q
     return result;
 }
 
+QString directoryOf(const QString& path)
+{
+    const int slash = path.lastIndexOf(QLatin1Char('/'));
+    return slash < 0 ? QString() : path.left(slash);
+}
+
+QString fileNameOf(const QString& path)
+{
+    const int slash = path.lastIndexOf(QLatin1Char('/'));
+    return slash < 0 ? path : path.mid(slash + 1);
+}
+
+bool isFolder(const QTreeWidgetItem* item)
+{
+    return item->data(kNameColumn, kFolderRole).toBool();
+}
+
+int indexIn(const QList<QTreeWidgetItem*>& items, const QString& path)
+{
+    for (int i = 0; i < items.size(); ++i)
+        if (items.at(i)->data(kNameColumn, kPathRole).toString() == path)
+            return i;
+    return -1;
+}
+
+void collectFiles(const QTreeWidgetItem* parent, QList<QTreeWidgetItem*>& out)
+{
+    for (int i = 0; i < parent->childCount(); ++i) {
+        QTreeWidgetItem* child = parent->child(i);
+        if (isFolder(child))
+            collectFiles(child, out);
+        else if (!child->data(kNameColumn, kPathRole).toString().isEmpty())
+            out.append(child);
+    }
+}
+
+struct DirNode {
+    QString name;
+    QString key;
+    std::vector<DirNode> folders;
+    std::vector<const git::FileChange*> files;
+};
+
+DirNode& childDir(DirNode& parent, const QString& name)
+{
+    for (DirNode& folder : parent.folders)
+        if (folder.name == name)
+            return folder;
+    const QString key = parent.key.isEmpty() ? name : parent.key + QLatin1Char('/') + name;
+    parent.folders.push_back(DirNode{name, key, {}, {}});
+    return parent.folders.back();
+}
+
+void sortDirs(DirNode& dir)
+{
+    std::sort(dir.folders.begin(), dir.folders.end(), [](const DirNode& a, const DirNode& b) {
+        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+    });
+    std::sort(dir.files.begin(), dir.files.end(), [](const git::FileChange* a, const git::FileChange* b) {
+        return fileNameOf(a->path).compare(fileNameOf(b->path), Qt::CaseInsensitive) < 0;
+    });
+    for (DirNode& folder : dir.folders)
+        sortDirs(folder);
+}
+
+DirNode buildDirTree(const QList<git::FileChange>& changes)
+{
+    DirNode root;
+    for (const auto& change : changes) {
+        DirNode* node = &root;
+        const QStringList parts = change.path.split(QLatin1Char('/'));
+        for (qsizetype i = 0; i + 1 < parts.size(); ++i)
+            node = &childDir(*node, parts.at(i));
+        node->files.push_back(&change);
+    }
+    sortDirs(root);
+    return root;
+}
+
+int countFiles(const DirNode& dir)
+{
+    int count = static_cast<int>(dir.files.size());
+    for (const DirNode& folder : dir.folders)
+        count += countFiles(folder);
+    return count;
+}
+
+QTreeWidgetItem* addFileItem(QTreeWidgetItem* parent, const git::FileChange& change, const QSet<QString>& reviewed,
+                             bool showDir)
+{
+    auto* item = new QTreeWidgetItem(parent);
+    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+    item->setText(kNameColumn, change.path);
+    item->setData(kNameColumn, kPathRole, change.path);
+    item->setData(kNameColumn, kKindRole, static_cast<int>(change.kind));
+    item->setData(kNameColumn, kAddedRole, change.additions);
+    item->setData(kNameColumn, kRemovedRole, change.deletions);
+    item->setData(kNameColumn, kDirRole, showDir ? directoryOf(change.path) : QString());
+    item->setToolTip(kNameColumn, change.path);
+    item->setCheckState(kNameColumn, reviewed.contains(change.path) ? Qt::Checked : Qt::Unchecked);
+    item->setSizeHint(kNameColumn, QSize(0, kRowHeight));
+    return item;
+}
+
+void addChildren(QTreeWidgetItem* parent, const DirNode& dir, const QSet<QString>& reviewed);
+
+void addDirectory(QTreeWidgetItem* parent, const DirNode& dir, const QSet<QString>& reviewed)
+{
+    const DirNode* node = &dir;
+    QString name = dir.name;
+    while (node->files.empty() && node->folders.size() == 1) {
+        node = &node->folders.front();
+        name += QLatin1Char('/') + node->name;
+    }
+    auto* item = new QTreeWidgetItem(parent);
+    item->setFlags(Qt::ItemIsEnabled);
+    item->setText(kNameColumn, name);
+    item->setData(kNameColumn, kFolderRole, true);
+    item->setData(kNameColumn, kPathRole, node->key);
+    item->setData(kNameColumn, kCountRole, countFiles(*node));
+    item->setSizeHint(kNameColumn, QSize(0, kRowHeight));
+    addChildren(item, *node, reviewed);
+    item->setExpanded(true);
+}
+
+void addChildren(QTreeWidgetItem* parent, const DirNode& dir, const QSet<QString>& reviewed)
+{
+    for (const DirNode& folder : dir.folders)
+        addDirectory(parent, folder, reviewed);
+    for (const git::FileChange* change : dir.files)
+        addFileItem(parent, *change, reviewed, false);
+}
+
 class ElidedLabel : public QLabel {
 public:
     explicit ElidedLabel(QWidget* parent) : QLabel(parent)
@@ -265,7 +442,12 @@ public:
         const QRect row = option.rect;
         painter->save();
         if (option.state & QStyle::State_Selected)
-            painter->fillRect(row, theme::sidebarSelection);
+            painter->fillRect(QRect(0, row.top(), row.right() + 1, row.height()), theme::sidebarSelection);
+        if (index.data(kFolderRole).toBool()) {
+            paintFolder(painter, option, index);
+            painter->restore();
+            return;
+        }
 
         paintCheckBox(painter, checkRect(row), static_cast<Qt::CheckState>(index.data(Qt::CheckStateRole).toInt()));
 
@@ -273,7 +455,7 @@ public:
         const QString path = index.data(kPathRole).toString();
         const int slash = path.lastIndexOf(QLatin1Char('/'));
         const QString name = slash < 0 ? path : path.mid(slash + 1);
-        const QString dir = slash < 0 ? QString() : path.left(slash);
+        const QString dir = index.data(kDirRole).toString();
 
         QFont nameFont = option.font;
         QFont dirFont = option.font;
@@ -297,11 +479,12 @@ public:
         const int available = qMax(0, statsLeft - kRowPadding - textLeft);
 
         const QFontMetrics nameMetrics(nameFont);
-        const int nameWidth = qMin(nameMetrics.horizontalAdvance(name), available);
+        const QString shownName = nameMetrics.elidedText(name, Qt::ElideRight, available);
+        const int nameWidth = nameMetrics.horizontalAdvance(shownName);
         painter->setFont(nameFont);
         painter->setPen(nameColor);
-        painter->drawText(QRect(textLeft, row.top(), nameWidth, row.height()), Qt::AlignVCenter | Qt::AlignLeft,
-                          nameMetrics.elidedText(name, Qt::ElideRight, nameWidth));
+        painter->drawText(QRect(textLeft, row.top(), available, row.height()), Qt::AlignVCenter | Qt::AlignLeft,
+                          shownName);
 
         const int dirAvailable = available - nameWidth - kRowPadding;
         if (!dir.isEmpty() && dirAvailable > kRowPadding * 4) {
@@ -319,6 +502,37 @@ public:
         painter->drawText(QRect(statsLeft + addedWidth + kSideGap, row.top(), removedWidth, row.height()),
                           Qt::AlignVCenter | Qt::AlignLeft, removed);
         painter->restore();
+    }
+
+    void paintFolder(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
+    {
+        const QRect row = option.rect;
+        const int centerY = row.top() + row.height() / 2;
+        const int chevronLeft = row.left() + kRowPadding;
+        const QPixmap chevron = icons::icon(icons::Icon::ChevronDown, kIconColor, kChevronSize).pixmap(kChevronSize);
+        painter->save();
+        painter->translate(chevronLeft + kChevronSize / 2.0, centerY);
+        if (!(option.state & QStyle::State_Open))
+            painter->rotate(-90);
+        painter->drawPixmap(QPointF(-kChevronSize / 2.0, -kChevronSize / 2.0), chevron);
+        painter->restore();
+
+        const int iconLeft = chevronLeft + kChevronSize + kSideGap;
+        painter->drawPixmap(iconLeft, centerY - kFolderSize / 2, svgPixmap(kFolderSvg, kBranchIconColor, kFolderSize));
+
+        painter->setFont(option.font);
+        const QString count = QString::number(index.data(kCountRole).toInt());
+        const int countWidth = QFontMetrics(option.font).horizontalAdvance(count);
+        const int countLeft = row.right() - kRowPadding - countWidth;
+        painter->setPen(theme::textDim);
+        painter->drawText(QRect(countLeft, row.top(), countWidth, row.height()), Qt::AlignVCenter | Qt::AlignLeft, count);
+
+        const int nameLeft = iconLeft + kFolderSize + kSideGap;
+        const int nameWidth = qMax(0, countLeft - kSideGap * 2 - nameLeft);
+        painter->setPen(theme::text);
+        painter->drawText(QRect(nameLeft, row.top(), nameWidth, row.height()), Qt::AlignVCenter | Qt::AlignLeft,
+                          QFontMetrics(option.font).elidedText(index.data(Qt::DisplayRole).toString(),
+                                                               Qt::ElideMiddle, nameWidth));
     }
 
     bool editorEvent(QEvent* event, QAbstractItemModel* model, const QStyleOptionViewItem& option,
@@ -413,6 +627,8 @@ struct GitToolView::Private {
     bool loading = false;
     int targetGeneration = 0;
     int fileGeneration = 0;
+    QList<git::FileChange> changes;
+    bool treeMode = true;
 
     QToolButton* agentSelector = nullptr;
     ElidedLabel* agentName = nullptr;
@@ -433,6 +649,8 @@ struct GitToolView::Private {
     QPushButton* nextChunkButton = nullptr;
     QPushButton* prevFileButton = nullptr;
     QPushButton* nextFileButton = nullptr;
+    QPushButton* treeButton = nullptr;
+    QPushButton* flatButton = nullptr;
     QPushButton* sideButton = nullptr;
     QPushButton* markButton = nullptr;
     QStackedWidget* stack = nullptr;
@@ -542,14 +760,15 @@ struct GitToolView::Private {
         branch = result.opened ? result.branch : QStringLiteral("—");
         shortBase = result.shortBase;
         updateBranch();
-        populateTree(result.changes);
+        changes = result.changes;
+        populateTree();
         currentFile.clear();
         if (!result.opened || !result.error.isEmpty())
             showMessage(result.error.isEmpty() ? QStringLiteral("Repositório indisponível") : result.error);
-        else if (result.changes.isEmpty())
+        else if (changes.isEmpty())
             showMessage(QStringLiteral("Nenhuma alteração"));
         else
-            selectRow(std::max(0, rowOf(previousFile)));
+            selectPathOrFirst(previousFile);
         updateControls();
     }
 
@@ -561,51 +780,50 @@ struct GitToolView::Private {
         branch.clear();
         ++targetGeneration;
         loading = false;
-        populateTree({});
+        changes.clear();
+        populateTree();
         updateBranch();
         showMessage(QStringLiteral("Nenhuma alteração"));
         updateControls();
     }
 
-    void populateTree(const QList<git::FileChange>& changes)
+    void populateTree()
     {
         const QSignalBlocker blocker(tree);
         tree->clear();
         const QSet<QString> files = reviewed.value(currentPane);
-        for (const auto& change : changes) {
-            auto* item = new QTreeWidgetItem(tree);
-            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
-            item->setText(kNameColumn, change.path);
-            item->setData(kNameColumn, kPathRole, change.path);
-            item->setData(kNameColumn, kKindRole, static_cast<int>(change.kind));
-            item->setData(kNameColumn, kAddedRole, change.additions);
-            item->setData(kNameColumn, kRemovedRole, change.deletions);
-            item->setToolTip(kNameColumn, change.path);
-            item->setCheckState(kNameColumn, files.contains(change.path) ? Qt::Checked : Qt::Unchecked);
-            item->setSizeHint(kNameColumn, QSize(0, kRowHeight));
-        }
+        QTreeWidgetItem* root = tree->invisibleRootItem();
+        if (treeMode)
+            addChildren(root, buildDirTree(changes), files);
+        else
+            for (const auto& change : changes)
+                addFileItem(root, change, files, true);
     }
 
-    int rowOf(const QString& path) const
+    QList<QTreeWidgetItem*> fileItems() const
     {
-        if (path.isEmpty())
-            return -1;
-        for (int row = 0; row < tree->topLevelItemCount(); ++row)
-            if (tree->topLevelItem(row)->data(kNameColumn, kPathRole).toString() == path)
-                return row;
-        return -1;
+        QList<QTreeWidgetItem*> items;
+        collectFiles(tree->invisibleRootItem(), items);
+        return items;
     }
 
-    int currentRow() const
+    QTreeWidgetItem* fileItem(const QString& path) const
     {
-        return tree->indexOfTopLevelItem(tree->currentItem());
+        for (QTreeWidgetItem* item : fileItems())
+            if (item->data(kNameColumn, kPathRole).toString() == path)
+                return item;
+        return nullptr;
     }
 
-    void selectRow(int row)
+    void revealItem(QTreeWidgetItem* item)
     {
-        QTreeWidgetItem* item = tree->topLevelItem(row);
-        if (!item)
-            return;
+        for (QTreeWidgetItem* parent = item->parent(); parent; parent = parent->parent())
+            parent->setExpanded(true);
+    }
+
+    void selectItem(QTreeWidgetItem* item)
+    {
+        revealItem(item);
         {
             const QSignalBlocker blocker(tree);
             tree->setCurrentItem(item);
@@ -614,28 +832,56 @@ struct GitToolView::Private {
         loadFile(item->data(kNameColumn, kPathRole).toString());
     }
 
+    void selectPathOrFirst(const QString& path)
+    {
+        const QList<QTreeWidgetItem*> items = fileItems();
+        if (!items.isEmpty())
+            selectItem(items.at(std::max(0, indexIn(items, path))));
+    }
+
     void stepFile(int step)
     {
-        const int row = currentRow();
+        const QList<QTreeWidgetItem*> items = fileItems();
+        const int row = indexIn(items, currentFile);
         const int target = row + step;
-        if (row >= 0 && target >= 0 && target < tree->topLevelItemCount())
-            selectRow(target);
+        if (row >= 0 && target >= 0 && target < items.size())
+            selectItem(items.at(target));
     }
 
     void advanceToUnreviewed()
     {
+        const QList<QTreeWidgetItem*> items = fileItems();
         const QSet<QString> files = reviewed.value(currentPane);
-        for (int row = currentRow() + 1; row < tree->topLevelItemCount(); ++row) {
-            if (!files.contains(tree->topLevelItem(row)->data(kNameColumn, kPathRole).toString())) {
-                selectRow(row);
+        for (int row = indexIn(items, currentFile) + 1; row < items.size(); ++row) {
+            if (!files.contains(items.at(row)->data(kNameColumn, kPathRole).toString())) {
+                selectItem(items.at(row));
                 return;
             }
         }
     }
 
+    void setTreeMode(bool useTree)
+    {
+        treeMode = useTree;
+        panelSettings().setValue(QLatin1String(kFileViewKey), QLatin1String(useTree ? "tree" : "flat"));
+        treeButton->setChecked(useTree);
+        flatButton->setChecked(!useTree);
+        if (loading)
+            return;
+        const QString keep = currentFile;
+        populateTree();
+        if (QTreeWidgetItem* item = fileItem(keep)) {
+            revealItem(item);
+            const QSignalBlocker blocker(tree);
+            tree->setCurrentItem(item);
+            tree->scrollToItem(item);
+        }
+        updateControls();
+    }
+
     void toggleReviewed()
     {
-        QTreeWidgetItem* item = tree->currentItem();
+        QTreeWidgetItem* item = fileItem(currentFile);
         if (!item)
             return;
         const bool marked = item->checkState(kNameColumn) != Qt::Checked;
@@ -757,8 +1003,9 @@ struct GitToolView::Private {
     void updateControls()
     {
         const ReviewTarget* target = currentTarget();
-        const int count = loading ? 0 : tree->topLevelItemCount();
-        const int row = loading ? -1 : currentRow();
+        const QList<QTreeWidgetItem*> items = fileItems();
+        const int count = loading ? 0 : items.size();
+        const int row = loading ? -1 : indexIn(items, currentFile);
 
         if (!target)
             tabLabel->setText(QStringLiteral("Revisão"));
@@ -795,6 +1042,7 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     setObjectName(QStringLiteral("gitTool"));
     setAttribute(Qt::WA_StyledBackground);
     setStyleSheet(gitToolStyleSheet());
+    d->treeMode = panelSettings().value(QLatin1String(kFileViewKey), QStringLiteral("tree")).toString() != QLatin1String("flat");
 
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -822,6 +1070,15 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     title->setFont(titleFont);
     titleRow->addWidget(title);
     titleRow->addStretch(1);
+    d->treeButton = makeViewButton(QStringLiteral("treeViewButton"), kTreeSvg, QStringLiteral("Árvore de pastas"));
+    d->flatButton = makeViewButton(QStringLiteral("flatViewButton"), kListSvg, QStringLiteral("Lista de arquivos"));
+    auto* viewGroup = new QButtonGroup(header);
+    viewGroup->addButton(d->treeButton);
+    viewGroup->addButton(d->flatButton);
+    d->treeButton->setChecked(d->treeMode);
+    d->flatButton->setChecked(!d->treeMode);
+    titleRow->addWidget(d->treeButton);
+    titleRow->addWidget(d->flatButton);
     d->agentCountLabel = makeLabel(QString(), true);
     titleRow->addWidget(d->agentCountLabel);
     headerLayout->addLayout(titleRow);
@@ -866,6 +1123,8 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tree->setColumnCount(1);
     d->tree->setHeaderHidden(true);
     d->tree->setRootIsDecorated(false);
+    d->tree->setExpandsOnDoubleClick(false);
+    d->tree->setContextMenuPolicy(Qt::CustomContextMenu);
     d->tree->setSelectionMode(QAbstractItemView::SingleSelection);
     d->tree->setItemDelegate(new FileRowDelegate(d->tree));
     d->tree->header()->setStretchLastSection(true);
@@ -982,10 +1241,27 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(d->sideView, &diff::SideBySideDiffView::currentChunkChanged, this, [this] { d->updateControls(); });
     connect(d->unifiedView, &diff::UnifiedDiffView::currentChunkChanged, this, [this] { d->updateControls(); });
     connect(d->tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current) {
-        const QString path = current ? current->data(kNameColumn, kPathRole).toString() : QString();
+        if (!current || isFolder(current))
+            return;
+        const QString path = current->data(kNameColumn, kPathRole).toString();
         if (!path.isEmpty())
             d->loadFile(path);
     });
+    connect(d->tree, &QTreeWidget::itemClicked, this, [](QTreeWidgetItem* item, int) {
+        if (isFolder(item))
+            item->setExpanded(!item->isExpanded());
+    });
+    connect(d->tree, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        if (const QTreeWidgetItem* item = d->tree->itemAt(pos); !item || !isFolder(item))
+            return;
+        QMenu menu(d->tree);
+        QTreeWidget* tree = d->tree;
+        menu.addAction(QStringLiteral("Expandir tudo"), [tree] { tree->expandAll(); });
+        menu.addAction(QStringLiteral("Recolher tudo"), [tree] { tree->collapseAll(); });
+        menu.exec(d->tree->viewport()->mapToGlobal(pos));
+    });
+    connect(d->treeButton, &QPushButton::clicked, this, [this] { d->setTreeMode(true); });
+    connect(d->flatButton, &QPushButton::clicked, this, [this] { d->setTreeMode(false); });
     connect(d->tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
         if (column != kNameColumn)
             return;
@@ -1057,7 +1333,7 @@ QString GitToolView::currentFile() const
 
 int GitToolView::fileCount() const
 {
-    return d->loading ? 0 : d->tree->topLevelItemCount();
+    return d->loading ? 0 : static_cast<int>(d->fileItems().size());
 }
 
 int GitToolView::reviewedCount() const
