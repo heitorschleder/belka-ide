@@ -34,6 +34,10 @@ namespace belka::app {
 namespace {
 
 constexpr int kSidebarWidth = 290;
+constexpr int kMinSidebarWidth = 200;
+constexpr int kMaxSidebarWidth = 520;
+constexpr int kMainMinWidth = 400;
+constexpr int kSplitterHandleWidth = 5;
 constexpr int kCollapsedWidth = 28;
 constexpr int kSidebarHeaderHeight = 30;
 constexpr int kRowHeight = 36;
@@ -54,6 +58,8 @@ const QColor kIconNeutral(0x9D, 0xA0, 0xA8);
 const QString kSidebarCollapsedKey = QStringLiteral("console/sidebarCollapsed");
 const QString kSpacesCollapsedKey = QStringLiteral("console/spacesCollapsed");
 const QString kAgentsCollapsedKey = QStringLiteral("console/agentsCollapsed");
+const QString kSidebarWidthKey = QStringLiteral("console/sidebarWidth");
+const QColor kSplitLine(0x1A, 0x1B, 0x1E);
 
 QString hex(const QColor& color)
 {
@@ -64,9 +70,10 @@ QString consoleStyleSheet()
 {
     return QStringLiteral(R"(
         QWidget#console { background: %1; }
-        QWidget#sidebar, QWidget#collapsedStrip { background: %1; border-right: 1px solid #2C3038; }
+        QWidget#sidebar, QWidget#collapsedStrip { background: %1; }
+        QWidget#collapsedStrip { border-right: 1px solid #1A1B1E; }
         QWidget#sidebarFooter { border-bottom: 1px solid #2C3038; }
-        QSplitter::handle { background: #2C3038; }
+        QSplitter#sidebarSplit::handle { background: #2C3038; }
         QListWidget { background: %1; border: none; outline: 0; }
         QLabel { color: %2; }
         QLabel#sectionLabel, QLabel#sidebarAction { color: %3; }
@@ -420,6 +427,64 @@ QWidget* makePlaceholder(const QString& text)
     return framed(label);
 }
 
+class SplitterHandle : public QSplitterHandle {
+public:
+    SplitterHandle(Qt::Orientation orientation, QSplitter* parent) : QSplitterHandle(orientation, parent)
+    {
+        setCursor(Qt::SplitHCursor);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        if (splitter()->handleWidth() == 0)
+            return;
+        QPainter painter(this);
+        painter.fillRect(QRect((width() - 1) / 2, 0, 1, height()), m_hovered ? theme::accent : kSplitLine);
+    }
+
+    void enterEvent(QEnterEvent*) override
+    {
+        m_hovered = true;
+        update();
+    }
+
+    void leaveEvent(QEvent*) override
+    {
+        m_hovered = false;
+        update();
+    }
+
+private:
+    bool m_hovered = false;
+};
+
+class ColumnSplitter : public QSplitter {
+public:
+    using QSplitter::QSplitter;
+
+    void setAfterResize(std::function<void()> afterResize)
+    {
+        m_afterResize = std::move(afterResize);
+    }
+
+protected:
+    QSplitterHandle* createHandle() override
+    {
+        return new SplitterHandle(orientation(), this);
+    }
+
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QSplitter::resizeEvent(event);
+        if (m_afterResize)
+            m_afterResize();
+    }
+
+private:
+    std::function<void()> m_afterResize;
+};
+
 }
 
 struct ConsoleView::Private {
@@ -431,6 +496,8 @@ struct ConsoleView::Private {
     bool spacesCollapsed = false;
     bool agentsCollapsed = false;
     bool sectionsPending = true;
+    bool columnsPending = true;
+    int sidebarWidth = kSidebarWidth;
     herdr::Snapshot snapshot;
     QHash<QString, int> changeCounts;
     QHash<QString, QString> branches;
@@ -439,6 +506,8 @@ struct ConsoleView::Private {
 
     QWidget* sidebar = nullptr;
     QWidget* collapsedStrip = nullptr;
+    QWidget* leftPane = nullptr;
+    ColumnSplitter* columns = nullptr;
     QSplitter* split = nullptr;
     SectionHeader* spacesHeader = nullptr;
     SectionHeader* agentsHeader = nullptr;
@@ -555,6 +624,28 @@ struct ConsoleView::Private {
     {
         sidebar->setVisible(!sidebarCollapsed);
         collapsedStrip->setVisible(sidebarCollapsed);
+        applyColumns();
+    }
+
+    void applyColumns()
+    {
+        const int leftMax = sidebarCollapsed ? kCollapsedWidth : kMaxSidebarWidth;
+        const int leftMin = sidebarCollapsed ? kCollapsedWidth : kMinSidebarWidth;
+        leftPane->setMinimumWidth(leftMin);
+        leftPane->setMaximumWidth(leftMax);
+        columns->setHandleWidth(sidebarCollapsed ? 0 : kSplitterHandleWidth);
+        columns->handle(1)->setAttribute(Qt::WA_TransparentForMouseEvents, sidebarCollapsed);
+        placeColumns();
+    }
+
+    void placeColumns()
+    {
+        const int total = columns->width() - columns->handleWidth();
+        columnsPending = total < kMinSidebarWidth + kMainMinWidth;
+        if (columnsPending)
+            return;
+        const int leftSize = sidebarCollapsed ? kCollapsedWidth : sidebarWidth;
+        columns->setSizes({leftSize, total - leftSize});
     }
 
     void applySections()
@@ -718,7 +809,6 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     setStyleSheet(consoleStyleSheet());
 
     d->sidebar = styledWidget(QStringLiteral("sidebar"));
-    d->sidebar->setFixedWidth(kSidebarWidth);
     auto* sideLayout = new QVBoxLayout(d->sidebar);
     sideLayout->setContentsMargins(0, 0, 0, 0);
     sideLayout->setSpacing(0);
@@ -811,13 +901,30 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->reviewBar->setVisible(false);
     mainLayout->addWidget(d->reviewBar);
 
+    d->leftPane = new QWidget;
+    auto* leftLayout = new QHBoxLayout(d->leftPane);
+    leftLayout->setContentsMargins(0, 0, 0, 0);
+    leftLayout->setSpacing(0);
+    leftLayout->addWidget(d->sidebar);
+    leftLayout->addWidget(d->collapsedStrip);
+
+    d->columns = new ColumnSplitter(Qt::Horizontal);
+    d->columns->setObjectName(QStringLiteral("consoleColumns"));
+    d->columns->setHandleWidth(kSplitterHandleWidth);
+    d->columns->addWidget(d->leftPane);
+    d->columns->addWidget(main);
+    d->columns->setCollapsible(0, false);
+    d->columns->setCollapsible(1, false);
+    d->columns->setStretchFactor(1, 1);
+    main->setMinimumWidth(kMainMinWidth);
+
     auto* root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
-    root->addWidget(d->sidebar);
-    root->addWidget(d->collapsedStrip);
-    root->addWidget(main, 1);
+    root->addWidget(d->columns);
 
+    d->sidebarWidth = qBound(kMinSidebarWidth, sidebarSettings().value(kSidebarWidthKey, kSidebarWidth).toInt(),
+                             kMaxSidebarWidth);
     d->sidebarCollapsed = sidebarSettings().value(kSidebarCollapsedKey, false).toBool();
     d->applySidebarState();
     d->spacesCollapsed = sidebarSettings().value(kSpacesCollapsedKey, false).toBool();
@@ -826,6 +933,10 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     new SplitResizeWatcher(split, [p = d.get()] {
         if (p->sectionsPending)
             p->layoutSections();
+    });
+    d->columns->setAfterResize([p = d.get()] {
+        if (p->columnsPending)
+            p->placeColumns();
     });
 
     auto* toggleShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+B")), this);
@@ -843,6 +954,13 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(collapseButton, &QToolButton::clicked, this, [this] { setSidebarCollapsed(true); });
     connect(expandButton, &QToolButton::clicked, this, [this] { setSidebarCollapsed(false); });
     connect(toggleShortcut, &QShortcut::activated, this, [this] { setSidebarCollapsed(!d->sidebarCollapsed); });
+    connect(d->columns, &QSplitter::splitterMoved, this, [this] {
+        if (d->sidebarCollapsed)
+            return;
+        d->sidebarWidth = d->columns->sizes().first();
+        QSettings settings = sidebarSettings();
+        settings.setValue(kSidebarWidthKey, d->sidebarWidth);
+    });
 }
 
 ConsoleView::~ConsoleView() = default;
