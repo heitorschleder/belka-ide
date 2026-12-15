@@ -1,0 +1,71 @@
+#include "terminal/pty.h"
+
+#include <QSignalSpy>
+#include <QTest>
+
+using belka::terminal::Pty;
+
+class TstPty : public QObject {
+    Q_OBJECT
+
+private slots:
+    void echoPrintsOutputAndExitsZero();
+    void exitCodeIsForwarded();
+    void windowSizeReachesChild();
+    void catEchoesWriteAndTerminates();
+};
+
+void TstPty::echoPrintsOutputAndExitsZero()
+{
+    Pty pty;
+    QByteArray output;
+    QObject::connect(&pty, &Pty::dataReceived, [&output](const QByteArray& chunk) { output += chunk; });
+    QSignalSpy finished(&pty, &Pty::finished);
+
+    QVERIFY(pty.start(QStringLiteral("/bin/echo"), QStringList {QStringLiteral("hello")}, QString(), QSize(80, 24)));
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(output.contains("hello"));
+    QCOMPARE(finished.at(0).at(0).toInt(), 0);
+}
+
+void TstPty::exitCodeIsForwarded()
+{
+    Pty pty;
+    QSignalSpy finished(&pty, &Pty::finished);
+
+    QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("exit 3")}, QString(), QSize(80, 24)));
+    QTRY_COMPARE(finished.count(), 1);
+    QCOMPARE(finished.at(0).at(0).toInt(), 3);
+}
+
+void TstPty::windowSizeReachesChild()
+{
+    Pty pty;
+    QByteArray output;
+    QObject::connect(&pty, &Pty::dataReceived, [&output](const QByteArray& chunk) { output += chunk; });
+    QSignalSpy finished(&pty, &Pty::finished);
+
+    QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("stty size")}, QString(), QSize(100, 30)));
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(output.contains("30 100"));
+}
+
+void TstPty::catEchoesWriteAndTerminates()
+{
+    Pty pty;
+    QByteArray output;
+    QObject::connect(&pty, &Pty::dataReceived, [&output](const QByteArray& chunk) { output += chunk; });
+    QSignalSpy finished(&pty, &Pty::finished);
+
+    QVERIFY(pty.start(QStringLiteral("/bin/cat"), {}, QString(), QSize(80, 24)));
+    QVERIFY(pty.isRunning());
+    pty.write("ping\n");
+    QTRY_VERIFY(output.contains("ping"));
+
+    pty.terminate();
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(!pty.isRunning());
+}
+
+QTEST_GUILESS_MAIN(TstPty)
+#include "tst_pty.moc"

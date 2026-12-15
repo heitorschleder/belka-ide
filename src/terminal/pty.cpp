@@ -1,17 +1,164 @@
 #include "terminal/pty.h"
 
+#include <QSocketNotifier>
+
+#include <cerrno>
+#include <csignal>
+#include <cstdlib>
+#include <fcntl.h>
+#include <functional>
+#include <poll.h>
+#include <pty.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
 namespace belka::terminal {
 
-struct Pty::Private {};
+namespace {
+
+constexpr std::size_t kReadChunk = 65536;
+
+bool drainMaster(int fd, const std::function<void(const QByteArray&)>& onChunk)
+{
+    std::vector<char> buffer(kReadChunk);
+    for (;;) {
+        const ssize_t n = ::read(fd, buffer.data(), buffer.size());
+        if (n > 0) {
+            onChunk(QByteArray(buffer.data(), static_cast<qsizetype>(n)));
+            continue;
+        }
+        if (n == 0) {
+            return true;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        return errno != EAGAIN && errno != EWOULDBLOCK;
+    }
+}
+
+}
+
+struct Pty::Private {
+    int masterFd = -1;
+    pid_t pid = -1;
+    QSocketNotifier* notifier = nullptr;
+    bool running = false;
+};
 
 Pty::Pty(QObject* parent) : QObject(parent), d(std::make_unique<Private>()) {}
-Pty::~Pty() = default;
 
-bool Pty::start(const QString&, const QStringList&, const QString&, QSize) { return false; }
-void Pty::write(const QByteArray&) {}
-void Pty::resize(QSize) {}
-void Pty::terminate() {}
-bool Pty::isRunning() const { return false; }
-qint64 Pty::pid() const { return 0; }
+Pty::~Pty()
+{
+    delete d->notifier;
+    d->notifier = nullptr;
+    if (d->running) {
+        ::kill(d->pid, SIGKILL);
+        ::waitpid(d->pid, nullptr, 0);
+    }
+    if (d->masterFd >= 0) {
+        ::close(d->masterFd);
+    }
+}
+
+bool Pty::start(const QString& program, const QStringList& arguments, const QString& workingDirectory, QSize cells)
+{
+    struct winsize ws {};
+    ws.ws_col = static_cast<unsigned short>(cells.width());
+    ws.ws_row = static_cast<unsigned short>(cells.height());
+
+    std::vector<QByteArray> argStore;
+    argStore.push_back(program.toLocal8Bit());
+    for (const QString& argument : arguments) {
+        argStore.push_back(argument.toLocal8Bit());
+    }
+    std::vector<char*> argv;
+    argv.reserve(argStore.size() + 1);
+    for (QByteArray& argument : argStore) {
+        argv.push_back(argument.data());
+    }
+    argv.push_back(nullptr);
+    const QByteArray cwd = workingDirectory.toLocal8Bit();
+
+    const pid_t child = forkpty(&d->masterFd, nullptr, nullptr, &ws);
+    if (child == -1) {
+        return false;
+    }
+    if (child == 0) {
+        if (!cwd.isEmpty()) {
+            ::chdir(cwd.constData());
+        }
+        ::setenv("TERM", "xterm-256color", 1);
+        ::setenv("COLORTERM", "truecolor", 1);
+        ::execvp(argv[0], argv.data());
+        ::_exit(127);
+    }
+
+    d->pid = child;
+    ::fcntl(d->masterFd, F_SETFL, O_NONBLOCK);
+    d->notifier = new QSocketNotifier(d->masterFd, QSocketNotifier::Read, this);
+    d->running = true;
+
+    connect(d->notifier, &QSocketNotifier::activated, this, [this] {
+        const bool closed = drainMaster(d->masterFd, [this](const QByteArray& chunk) { emit dataReceived(chunk); });
+        if (!closed) {
+            return;
+        }
+        d->notifier->setEnabled(false);
+        d->notifier->deleteLater();
+        d->notifier = nullptr;
+
+        int status = 0;
+        ::waitpid(d->pid, &status, 0);
+        d->running = false;
+        ::close(d->masterFd);
+        d->masterFd = -1;
+        emit finished(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+    });
+
+    return true;
+}
+
+void Pty::write(const QByteArray& data)
+{
+    if (!d->running) {
+        return;
+    }
+    qsizetype offset = 0;
+    while (offset < data.size()) {
+        const ssize_t n = ::write(d->masterFd, data.constData() + offset, static_cast<std::size_t>(data.size() - offset));
+        if (n > 0) {
+            offset += n;
+        } else if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+            pollfd pfd {d->masterFd, POLLOUT, 0};
+            ::poll(&pfd, 1, 100);
+        } else {
+            return;
+        }
+    }
+}
+
+void Pty::resize(QSize cells)
+{
+    if (!d->running) {
+        return;
+    }
+    struct winsize ws {};
+    ws.ws_col = static_cast<unsigned short>(cells.width());
+    ws.ws_row = static_cast<unsigned short>(cells.height());
+    ::ioctl(d->masterFd, TIOCSWINSZ, &ws);
+}
+
+void Pty::terminate()
+{
+    if (d->running) {
+        ::kill(d->pid, SIGHUP);
+    }
+}
+
+bool Pty::isRunning() const { return d->running; }
+qint64 Pty::pid() const { return d->pid; }
 
 }
