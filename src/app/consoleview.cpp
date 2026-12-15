@@ -1099,4 +1099,6 @@ bool ConsoleView::isSidebarCollapsed() const
     return d->sidebarCollapsed;
 }
 
+void ConsoleView::setHerdrState(HerdrState) {}
+
 }
