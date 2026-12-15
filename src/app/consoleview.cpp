@@ -75,7 +75,7 @@ QString consoleStyleSheet()
         QWidget#tabStrip { background: #2B2D30; border-bottom: 1px solid #1A1B1E; }
         QWidget#terminalFrame { background: %1; }
         QTabBar#consoleTabs { background: transparent; border: none; }
-        QTabBar#consoleTabs::tab { background: transparent; color: #9DA0A8; padding: 0 12px; margin: 0;
+        QTabBar#consoleTabs::tab { background: transparent; color: #9DA0A8; padding: 0 12px; margin: 0; height: 29px;
                                    border: none; border-right: 1px solid #1A1B1E; border-top: 2px solid transparent; }
         QTabBar#consoleTabs::tab:hover:!selected { background: #393B40; }
         QTabBar#consoleTabs::tab:selected { background: %1; color: %2; font-weight: bold; border-top: 2px solid #3574F0; }
