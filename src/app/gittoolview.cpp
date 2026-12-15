@@ -5,6 +5,7 @@
 #include "git/documentbuilder.h"
 #include "git/repository.h"
 #include "icons.h"
+#include "island.h"
 #include "theme.h"
 
 #include <QAction>
@@ -56,17 +57,26 @@ constexpr int kRemovedRole = Qt::UserRole + 3;
 constexpr int kFolderRole = Qt::UserRole + 4;
 constexpr int kCountRole = Qt::UserRole + 5;
 constexpr int kDirRole = Qt::UserRole + 6;
-constexpr int kRowHeight = 26;
+constexpr int kRootRole = Qt::UserRole + 7;
+constexpr int kRowHeight = 24;
 constexpr int kChevronSize = 12;
 constexpr int kFolderSize = 14;
+constexpr int kFileSize = 14;
+constexpr int kToolButtonWidth = 26;
+constexpr int kToolButtonHeight = 22;
+constexpr int kViewButtonSize = 24;
 constexpr char kFileViewKey[] = "git/fileView";
 constexpr char kFolderSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>)";
+constexpr char kFileSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>)";
 constexpr char kTreeSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h6M8 12h8M8 19h8M6 5v14M6 12h2M6 19h2"/></svg>)";
 constexpr char kListSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>)";
+constexpr char kExpandSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5l5 5 5-5M7 13l5 5 5-5"/></svg>)";
+constexpr char kCollapseSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11l5-5 5 5M7 19l5-5 5 5"/></svg>)";
+constexpr char kSideBySideSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>)";
+constexpr char kUnifiedSvg[] = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/></svg>)";
 constexpr int kPanelMinWidth = 220;
 constexpr int kPanelMaxWidth = 600;
 constexpr int kPanelDefaultWidth = 300;
-constexpr int kSplitterHandleWidth = 5;
 constexpr char kPanelWidthKey[] = "git/panelWidth";
 
 QSettings panelSettings()
@@ -75,12 +85,14 @@ QSettings panelSettings()
 }
 
 const QColor kAddedColor{0x73, 0xBD, 0x79};
+const QColor kModifiedColor{0x6F, 0x9F, 0xF5};
 const QColor kRemovedColor{0xE0, 0x6C, 0x75};
 const QColor kIconColor{0xC9, 0xCB, 0xD1};
 const QColor kIconDisabledColor{0x5A, 0x5D, 0x63};
 const QColor kBranchIconColor{0x9D, 0xA0, 0xA8};
-const QColor kSplitterLine{0x1A, 0x1B, 0x1E};
 const QColor kCheckBorder{0x5A, 0x5D, 0x63};
+const QColor kTitleColor{0xDF, 0xE1, 0xE5};
+const QColor kDiffCountColor{0x54, 0x8A, 0xF7};
 
 QString hex(const QColor& color)
 {
@@ -90,36 +102,34 @@ QString hex(const QColor& color)
 QString gitToolStyleSheet()
 {
     return QStringLiteral(R"(
-        QWidget#gitTool, QWidget#gitDiffArea { background: %1; }
-        QWidget#gitSidebar { background: %2; }
-        QWidget#gitSeparator { background: #2C3038; }
-        QWidget#gitBarSeparator { background: #393B40; }
-        QLabel { color: %3; }
-        QLabel[dim="true"] { color: %4; }
-        QLabel#gitTab { background: %1; color: %3; border-bottom: 2px solid %6; padding: 0 12px; }
+        QWidget#gitTool { background: %1; }
+        QWidget#gitSidebar, QWidget#gitDiffArea { background: %2; border-radius: %3px; }
+        QWidget#gitToolbar { background: %4; }
+        QWidget#gitSeparator, QWidget#gitBarSeparator { background: %5; }
+        QLabel { color: %6; }
+        QLabel[dim="true"] { color: %7; }
+        QLabel#gitPanelTitle { color: %8; }
+        QLabel#gitTab { background: %9; color: %8; border: 1px solid %10; border-radius: 4px; padding: 0 10px; }
         QToolButton#agentSelector { background: transparent; border: 1px solid #43454A; border-radius: 4px; }
-        QToolButton#agentSelector:hover { background: #393B40; }
+        QToolButton#agentSelector:hover { background: %11; }
         QToolButton#agentSelector:disabled { border-color: #393B40; }
         QToolButton#agentSelector::menu-indicator { image: none; width: 0px; }
-        QPushButton#footerButton { background: %6; color: white; border: none; border-radius: 4px; padding: 5px 12px; }
-        QPushButton#footerButton:disabled { background: #393B40; color: %4; }
-        QPushButton#approveButton { background: transparent; color: #73BD79; border: 1px solid #73BD79; border-radius: 4px; padding: 5px 12px; }
-        QWidget#gitDiffArea QPushButton { background: %2; color: %3; border: 1px solid #393B40; border-radius: 4px; padding: 3px 10px; }
-        QWidget#gitDiffArea QPushButton:hover { background: #393B40; }
-        QWidget#gitDiffArea QPushButton:checked { background: %5; }
-        QWidget#gitDiffArea QPushButton:disabled { color: #4E5157; }
-        QWidget#gitDiffArea QPushButton[iconButton="true"] { background: transparent; border: none; border-radius: 4px; padding: 0; }
-        QWidget#gitDiffArea QPushButton[iconButton="true"]:hover { background: #393B40; }
-        QWidget#gitDiffArea QPushButton[segment="left"] { border-top-right-radius: 0; border-bottom-right-radius: 0; border-color: #43454A; padding: 2px 10px; }
-        QWidget#gitDiffArea QPushButton[segment="right"] { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; border-color: #43454A; padding: 2px 10px; }
-        QWidget#gitDiffArea QPushButton[segment]:checked { background: #43454A; color: %3; }
-        QTreeWidget#gitTree { background: %2; color: %3; border: none; }
+        QPushButton#footerButton { background: %10; color: white; border: none; border-radius: 4px; padding: 5px 12px; }
+        QPushButton#footerButton:disabled { background: #393B40; color: %7; }
+        QPushButton#approveButton { background: transparent; color: %8; border: 1px solid #4E5157; border-radius: 4px; padding: 5px 12px; }
         QPushButton[viewButton="true"] { background: transparent; border: none; border-radius: 4px; padding: 0; }
-        QPushButton[viewButton="true"]:hover { background: #393B40; }
-        QPushButton[viewButton="true"]:checked { background: #43454A; }
+        QPushButton[viewButton="true"]:hover { background: %11; }
+        QPushButton[viewButton="true"]:checked { background: #45484D; }
+        QTreeWidget#gitTree { background: %2; color: %6; border: none; }
+        QTreeWidget#gitTree::branch { image: none; border-image: none; background: transparent; }
+        QTreeWidget#gitTree QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
+        QTreeWidget#gitTree QScrollBar::handle:vertical { background: #45484D; border-radius: 4px; min-height: 24px; }
+        QTreeWidget#gitTree QScrollBar::add-line:vertical, QTreeWidget#gitTree QScrollBar::sub-line:vertical { height: 0px; border: none; background: transparent; }
+        QTreeWidget#gitTree QScrollBar::add-page:vertical, QTreeWidget#gitTree QScrollBar::sub-page:vertical { background: transparent; }
     )")
-        .arg(hex(theme::editorBackground), hex(theme::panelBackground), hex(theme::text), hex(theme::textDim),
-             hex(theme::tabActive), hex(theme::accent));
+        .arg(hex(theme::chrome), hex(theme::island), QString::number(theme::islandRadius), hex(theme::islandToolbar),
+             hex(theme::separator), hex(theme::text), hex(theme::textDim), hex(kTitleColor), hex(theme::selection),
+             hex(theme::accent), hex(theme::hover));
 }
 
 QLabel* makeLabel(const QString& text, bool dim = false)
@@ -149,10 +159,10 @@ QIcon stateIcon(icons::Icon which, int size)
 QPushButton* makeIconButton(icons::Icon which, const QString& name, const QString& tooltip)
 {
     auto* button = makeButton(QString(), name);
-    button->setProperty("iconButton", true);
+    button->setProperty("viewButton", true);
     button->setIcon(stateIcon(which, 16));
     button->setIconSize(QSize(16, 16));
-    button->setFixedSize(28, 28);
+    button->setFixedSize(kToolButtonWidth, kToolButtonHeight);
     button->setToolTip(tooltip);
     return button;
 }
@@ -194,13 +204,13 @@ QPixmap svgPixmap(const char* markup, const QColor& color, int size)
     return pixmap;
 }
 
-QPushButton* makeViewButton(const QString& name, const char* svg, const QString& tooltip)
+QPushButton* makeSvgButton(const QString& name, const char* svg, const QString& tooltip, QSize size, bool checkable)
 {
-    auto* button = makeButton(QString(), name, true);
+    auto* button = makeButton(QString(), name, checkable);
     button->setProperty("viewButton", true);
     button->setIcon(QIcon(svgPixmap(svg, kIconColor, 16)));
     button->setIconSize(QSize(16, 16));
-    button->setFixedSize(24, 24);
+    button->setFixedSize(size);
     button->setToolTip(tooltip);
     return button;
 }
@@ -282,9 +292,19 @@ QString fileNameOf(const QString& path)
     return slash < 0 ? path : path.mid(slash + 1);
 }
 
+QString fileCountText(int count)
+{
+    return count == 1 ? QStringLiteral("1 arquivo") : QStringLiteral("%1 arquivos").arg(count);
+}
+
 bool isFolder(const QTreeWidgetItem* item)
 {
     return item->data(kNameColumn, kFolderRole).toBool();
+}
+
+bool isRoot(const QTreeWidgetItem* item)
+{
+    return item->data(kNameColumn, kRootRole).toBool();
 }
 
 int indexIn(const QList<QTreeWidgetItem*>& items, const QString& path)
@@ -303,6 +323,16 @@ void collectFiles(const QTreeWidgetItem* parent, QList<QTreeWidgetItem*>& out)
             collectFiles(child, out);
         else if (!child->data(kNameColumn, kPathRole).toString().isEmpty())
             out.append(child);
+    }
+}
+
+void setDescendantsExpanded(QTreeWidgetItem* parent, bool expanded)
+{
+    for (int i = 0; i < parent->childCount(); ++i) {
+        QTreeWidgetItem* child = parent->child(i);
+        if (isFolder(child) && !isRoot(child))
+            child->setExpanded(expanded);
+        setDescendantsExpanded(child, expanded);
     }
 }
 
@@ -355,6 +385,19 @@ int countFiles(const DirNode& dir)
     for (const DirNode& folder : dir.folders)
         count += countFiles(folder);
     return count;
+}
+
+QTreeWidgetItem* addRootItem(QTreeWidgetItem* parent, int count)
+{
+    auto* item = new QTreeWidgetItem(parent);
+    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+    item->setText(kNameColumn, QStringLiteral("Alterações"));
+    item->setData(kNameColumn, kFolderRole, true);
+    item->setData(kNameColumn, kRootRole, true);
+    item->setData(kNameColumn, kCountRole, count);
+    item->setCheckState(kNameColumn, Qt::Unchecked);
+    item->setSizeHint(kNameColumn, QSize(0, kRowHeight));
+    return item;
 }
 
 QTreeWidgetItem* addFileItem(QTreeWidgetItem* parent, const git::FileChange& change, const QSet<QString>& reviewed,
@@ -442,19 +485,80 @@ public:
         const QRect row = option.rect;
         painter->save();
         if (option.state & QStyle::State_Selected)
-            painter->fillRect(QRect(0, row.top(), row.right() + 1, row.height()), theme::sidebarSelection);
-        if (index.data(kFolderRole).toBool()) {
-            paintFolder(painter, option, index);
-            painter->restore();
-            return;
-        }
+            fillRow(painter, row, theme::selection);
+        else if (option.state & QStyle::State_MouseOver)
+            fillRow(painter, row, theme::hover);
 
-        paintCheckBox(painter, checkRect(row), static_cast<Qt::CheckState>(index.data(Qt::CheckStateRole).toInt()));
+        if (index.data(kRootRole).toBool())
+            paintRoot(painter, option, index);
+        else if (index.data(kFolderRole).toBool())
+            paintFolder(painter, option, index);
+        else
+            paintFile(painter, option, index);
+        painter->restore();
+    }
+
+    bool editorEvent(QEvent* event, QAbstractItemModel* model, const QStyleOptionViewItem& option,
+                     const QModelIndex& index) override
+    {
+        if (event->type() != QEvent::MouseButtonRelease)
+            return QStyledItemDelegate::editorEvent(event, model, option, index);
+        const bool root = index.data(kRootRole).toBool();
+        if (index.data(kFolderRole).toBool() && !root)
+            return false;
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (!checkRect(option.rect, root).contains(mouse->position().toPoint()))
+            return false;
+        const bool checked = index.data(Qt::CheckStateRole).toInt() == Qt::Checked;
+        return model->setData(index, static_cast<int>(checked ? Qt::Unchecked : Qt::Checked), Qt::CheckStateRole);
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
+    {
+        return QSize(0, kRowHeight);
+    }
+
+private:
+    static void fillRow(QPainter* painter, const QRect& row, const QColor& color)
+    {
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(color);
+        painter->drawRoundedRect(QRectF(0, row.top(), row.right() + 1, row.height()), 4, 4);
+    }
+
+    static QRect checkRect(const QRect& row, bool root)
+    {
+        const int left = row.left() + kRowPadding + (root ? kChevronSize + kSideGap : 0);
+        return QRect(left, row.top() + (row.height() - kCheckSize) / 2, kCheckSize, kCheckSize);
+    }
+
+    static void paintChevron(QPainter* painter, const QRect& row, bool open)
+    {
+        const int centerY = row.top() + row.height() / 2;
+        const int chevronLeft = row.left() + kRowPadding;
+        const QPixmap chevron = icons::icon(icons::Icon::ChevronDown, kIconColor, kChevronSize).pixmap(kChevronSize);
+        painter->save();
+        painter->translate(chevronLeft + kChevronSize / 2.0, centerY);
+        if (!open)
+            painter->rotate(-90);
+        painter->drawPixmap(QPointF(-kChevronSize / 2.0, -kChevronSize / 2.0), chevron);
+        painter->restore();
+    }
+
+    void paintFile(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
+    {
+        const QRect row = option.rect;
+        const QRect box = checkRect(row, false);
+        paintCheckBox(painter, box, static_cast<Qt::CheckState>(index.data(Qt::CheckStateRole).toInt()));
+
+        const int iconLeft = box.right() + kSideGap;
+        painter->drawPixmap(iconLeft, row.top() + (row.height() - kFileSize) / 2,
+                            svgPixmap(kFileSvg, kBranchIconColor, kFileSize));
+        const int textLeft = iconLeft + kFileSize + kSideGap;
 
         const auto kind = static_cast<git::ChangeKind>(index.data(kKindRole).toInt());
-        const QString path = index.data(kPathRole).toString();
-        const int slash = path.lastIndexOf(QLatin1Char('/'));
-        const QString name = slash < 0 ? path : path.mid(slash + 1);
+        const QString name = fileNameOf(index.data(kPathRole).toString());
         const QString dir = index.data(kDirRole).toString();
 
         QFont nameFont = option.font;
@@ -464,6 +568,8 @@ public:
         QColor nameColor = theme::text;
         if (kind == git::ChangeKind::Added || kind == git::ChangeKind::Untracked) {
             nameColor = kAddedColor;
+        } else if (kind == git::ChangeKind::Modified || kind == git::ChangeKind::Renamed) {
+            nameColor = kModifiedColor;
         } else if (kind == git::ChangeKind::Deleted) {
             nameFont.setStrikeOut(true);
             nameColor = theme::textDim;
@@ -475,7 +581,6 @@ public:
         const int addedWidth = statsMetrics.horizontalAdvance(added);
         const int removedWidth = statsMetrics.horizontalAdvance(removed);
         const int statsLeft = row.right() - kRowPadding - (addedWidth + kSideGap + removedWidth);
-        const int textLeft = checkRect(row).right() + kRowPadding;
         const int available = qMax(0, statsLeft - kRowPadding - textLeft);
 
         const QFontMetrics nameMetrics(nameFont);
@@ -501,7 +606,6 @@ public:
         painter->setPen(kRemovedColor);
         painter->drawText(QRect(statsLeft + addedWidth + kSideGap, row.top(), removedWidth, row.height()),
                           Qt::AlignVCenter | Qt::AlignLeft, removed);
-        painter->restore();
     }
 
     void paintFolder(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
@@ -509,13 +613,7 @@ public:
         const QRect row = option.rect;
         const int centerY = row.top() + row.height() / 2;
         const int chevronLeft = row.left() + kRowPadding;
-        const QPixmap chevron = icons::icon(icons::Icon::ChevronDown, kIconColor, kChevronSize).pixmap(kChevronSize);
-        painter->save();
-        painter->translate(chevronLeft + kChevronSize / 2.0, centerY);
-        if (!(option.state & QStyle::State_Open))
-            painter->rotate(-90);
-        painter->drawPixmap(QPointF(-kChevronSize / 2.0, -kChevronSize / 2.0), chevron);
-        painter->restore();
+        paintChevron(painter, row, option.state & QStyle::State_Open);
 
         const int iconLeft = chevronLeft + kChevronSize + kSideGap;
         painter->drawPixmap(iconLeft, centerY - kFolderSize / 2, svgPixmap(kFolderSvg, kBranchIconColor, kFolderSize));
@@ -535,43 +633,50 @@ public:
                                                                Qt::ElideMiddle, nameWidth));
     }
 
-    bool editorEvent(QEvent* event, QAbstractItemModel* model, const QStyleOptionViewItem& option,
-                     const QModelIndex& index) override
+    void paintRoot(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
     {
-        if (event->type() != QEvent::MouseButtonRelease)
-            return QStyledItemDelegate::editorEvent(event, model, option, index);
-        const auto* mouse = static_cast<QMouseEvent*>(event);
-        if (!checkRect(option.rect).contains(mouse->position().toPoint()))
-            return false;
-        const bool checked = index.data(Qt::CheckStateRole).toInt() == Qt::Checked;
-        return model->setData(index, static_cast<int>(checked ? Qt::Unchecked : Qt::Checked), Qt::CheckStateRole);
-    }
+        const QRect row = option.rect;
+        paintChevron(painter, row, option.state & QStyle::State_Open);
+        const QRect box = checkRect(row, true);
+        paintCheckBox(painter, box, static_cast<Qt::CheckState>(index.data(Qt::CheckStateRole).toInt()));
 
-    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
-    {
-        return QSize(0, kRowHeight);
-    }
+        const int nameLeft = box.right() + kSideGap;
+        const QString count = fileCountText(index.data(kCountRole).toInt());
+        const int countWidth = QFontMetrics(option.font).horizontalAdvance(count);
+        const int countLeft = row.right() - kRowPadding - countWidth;
+        painter->setFont(option.font);
+        painter->setPen(theme::textDim);
+        painter->drawText(QRect(countLeft, row.top(), countWidth, row.height()), Qt::AlignVCenter | Qt::AlignLeft, count);
 
-private:
-    static QRect checkRect(const QRect& row)
-    {
-        return QRect(row.left() + kRowPadding, row.top() + (row.height() - kCheckSize) / 2, kCheckSize, kCheckSize);
+        QFont titleFont = option.font;
+        titleFont.setBold(true);
+        const int nameWidth = qMax(0, countLeft - kSideGap * 2 - nameLeft);
+        painter->setFont(titleFont);
+        painter->setPen(kTitleColor);
+        painter->drawText(QRect(nameLeft, row.top(), nameWidth, row.height()), Qt::AlignVCenter | Qt::AlignLeft,
+                          QFontMetrics(titleFont).elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight,
+                                                             nameWidth));
     }
 
     static void paintCheckBox(QPainter* painter, const QRect& box, Qt::CheckState state)
     {
         painter->setRenderHint(QPainter::Antialiasing);
-        if (state == Qt::Checked) {
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(theme::accent);
-            painter->drawRoundedRect(box, 3, 3);
-            const QPixmap mark = icons::icon(icons::Icon::Check, Qt::white, 10).pixmap(10);
-            painter->drawPixmap(box.center() - QPoint(mark.width() / 2, mark.height() / 2), mark);
+        if (state == Qt::Unchecked) {
+            painter->setPen(QPen(kCheckBorder, 1));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRoundedRect(QRectF(box).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
             return;
         }
-        painter->setPen(QPen(kCheckBorder, 1));
-        painter->setBrush(Qt::NoBrush);
-        painter->drawRoundedRect(QRectF(box).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(theme::accent);
+        painter->drawRoundedRect(box, 3, 3);
+        if (state == Qt::PartiallyChecked) {
+            painter->setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap));
+            painter->drawLine(box.left() + 4, box.center().y(), box.right() - 4, box.center().y());
+            return;
+        }
+        const QPixmap mark = icons::icon(icons::Icon::Check, Qt::white, 10).pixmap(10);
+        painter->drawPixmap(box.center() - QPoint(mark.width() / 2, mark.height() / 2), mark);
     }
 };
 
@@ -582,9 +687,10 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override
     {
+        if (!hovered)
+            return;
         QPainter painter(this);
-        const int x = width() / 2;
-        painter.fillRect(QRect(x, 0, 1, height()), hovered ? theme::accent : kSplitterLine);
+        painter.fillRect(QRect(width() / 2 - 1, 0, 2, height()), theme::accent);
     }
 
     void enterEvent(QEnterEvent*) override
@@ -651,6 +757,8 @@ struct GitToolView::Private {
     QPushButton* nextFileButton = nullptr;
     QPushButton* treeButton = nullptr;
     QPushButton* flatButton = nullptr;
+    QPushButton* expandButton = nullptr;
+    QPushButton* collapseButton = nullptr;
     QPushButton* sideButton = nullptr;
     QPushButton* markButton = nullptr;
     QStackedWidget* stack = nullptr;
@@ -791,13 +899,56 @@ struct GitToolView::Private {
     {
         const QSignalBlocker blocker(tree);
         tree->clear();
+        if (changes.isEmpty())
+            return;
         const QSet<QString> files = reviewed.value(currentPane);
-        QTreeWidgetItem* root = tree->invisibleRootItem();
+        QTreeWidgetItem* root = addRootItem(tree->invisibleRootItem(), static_cast<int>(changes.size()));
         if (treeMode)
             addChildren(root, buildDirTree(changes), files);
         else
             for (const auto& change : changes)
                 addFileItem(root, change, files, true);
+        root->setExpanded(true);
+        syncRootCheck();
+    }
+
+    QTreeWidgetItem* rootItem() const
+    {
+        if (tree->topLevelItemCount() == 0)
+            return nullptr;
+        QTreeWidgetItem* first = tree->topLevelItem(0);
+        return isRoot(first) ? first : nullptr;
+    }
+
+    void syncRootCheck()
+    {
+        QTreeWidgetItem* root = rootItem();
+        if (!root)
+            return;
+        const QList<QTreeWidgetItem*> items = fileItems();
+        int marked = 0;
+        for (const QTreeWidgetItem* item : items)
+            if (item->checkState(kNameColumn) == Qt::Checked)
+                ++marked;
+        Qt::CheckState state = Qt::Unchecked;
+        if (marked > 0)
+            state = marked == items.size() ? Qt::Checked : Qt::PartiallyChecked;
+        const QSignalBlocker blocker(tree);
+        root->setCheckState(kNameColumn, state);
+    }
+
+    void setAllMarked(bool marked)
+    {
+        const Qt::CheckState wanted = marked ? Qt::Checked : Qt::Unchecked;
+        for (QTreeWidgetItem* item : fileItems())
+            if (item->checkState(kNameColumn) != wanted)
+                item->setCheckState(kNameColumn, wanted);
+        syncRootCheck();
+    }
+
+    void setFoldersExpanded(bool expanded)
+    {
+        setDescendantsExpanded(tree->invisibleRootItem(), expanded);
     }
 
     QList<QTreeWidgetItem*> fileItems() const
@@ -866,6 +1017,8 @@ struct GitToolView::Private {
         panelSettings().setValue(QLatin1String(kFileViewKey), QLatin1String(useTree ? "tree" : "flat"));
         treeButton->setChecked(useTree);
         flatButton->setChecked(!useTree);
+        expandButton->setEnabled(useTree);
+        collapseButton->setEnabled(useTree);
         if (loading)
             return;
         const QString keep = currentFile;
@@ -1007,12 +1160,10 @@ struct GitToolView::Private {
         const int count = loading ? 0 : items.size();
         const int row = loading ? -1 : indexIn(items, currentFile);
 
-        if (!target)
+        if (!target || currentFile.isEmpty())
             tabLabel->setText(QStringLiteral("Revisão"));
-        else if (currentFile.isEmpty())
-            tabLabel->setText(QStringLiteral("Revisão: %1").arg(target->name));
         else
-            tabLabel->setText(QStringLiteral("Revisão: %1 · %2").arg(target->name, currentFile));
+            tabLabel->setText(QStringLiteral("Revisão: %1").arg(fileNameOf(currentFile)));
 
         if (currentFile.isEmpty())
             pathLabel->clear();
@@ -1021,7 +1172,10 @@ struct GitToolView::Private {
         else
             pathLabel->setText(QStringLiteral("%1 · base %2").arg(currentFile, shortBase));
 
-        fileCountLabel->setText(QStringLiteral("%1/%2 arquivos").arg(row < 0 ? 0 : row + 1).arg(count));
+        fileCountLabel->setText(QStringLiteral("<span style=\"color:%1\">%2/%3</span> arquivos")
+                                    .arg(hex(kDiffCountColor))
+                                    .arg(row < 0 ? 0 : row + 1)
+                                    .arg(count));
         prevFileButton->setEnabled(row > 0);
         nextFileButton->setEnabled(row >= 0 && row < count - 1);
         markButton->setEnabled(row >= 0);
@@ -1032,8 +1186,10 @@ struct GitToolView::Private {
             chunkLabel->clear();
         else if (chunkCount() == 0)
             chunkLabel->setText(QStringLiteral("Sem diferenças"));
+        else if (chunkCount() == 1)
+            chunkLabel->setText(QStringLiteral("1 diferença"));
         else
-            chunkLabel->setText(QStringLiteral("Diferença %1 de %2").arg(currentChunk() + 1).arg(chunkCount()));
+            chunkLabel->setText(QStringLiteral("%1 diferenças").arg(chunkCount()));
     }
 };
 
@@ -1045,14 +1201,12 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->treeMode = panelSettings().value(QLatin1String(kFileViewKey), QStringLiteral("tree")).toString() != QLatin1String("flat");
 
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(theme::islandGap, theme::islandGap, theme::islandGap, theme::islandGap);
     layout->setSpacing(0);
 
     auto* sidebar = new QWidget(this);
     sidebar->setObjectName(QStringLiteral("gitSidebar"));
     sidebar->setAttribute(Qt::WA_StyledBackground);
-    sidebar->setMinimumWidth(kPanelMinWidth);
-    sidebar->setMaximumWidth(kPanelMaxWidth);
     auto* sideLayout = new QVBoxLayout(sidebar);
     sideLayout->setContentsMargins(0, 0, 0, 0);
     sideLayout->setSpacing(0);
@@ -1065,23 +1219,40 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     auto* titleRow = new QHBoxLayout;
     titleRow->setSpacing(8);
     auto* title = makeLabel(QStringLiteral("Alterações"));
+    title->setObjectName(QStringLiteral("gitPanelTitle"));
     QFont titleFont = theme::uiFont();
     titleFont.setBold(true);
+    titleFont.setPixelSize(13);
     title->setFont(titleFont);
     titleRow->addWidget(title);
     titleRow->addStretch(1);
-    d->treeButton = makeViewButton(QStringLiteral("treeViewButton"), kTreeSvg, QStringLiteral("Árvore de pastas"));
-    d->flatButton = makeViewButton(QStringLiteral("flatViewButton"), kListSvg, QStringLiteral("Lista de arquivos"));
+    d->agentCountLabel = makeLabel(QString(), true);
+    titleRow->addWidget(d->agentCountLabel);
+    headerLayout->addLayout(titleRow);
+
+    auto* viewRow = new QHBoxLayout;
+    viewRow->setSpacing(4);
+    d->treeButton = makeSvgButton(QStringLiteral("treeViewButton"), kTreeSvg, QStringLiteral("Árvore de pastas"),
+                                  QSize(kViewButtonSize, kViewButtonSize), true);
+    d->flatButton = makeSvgButton(QStringLiteral("flatViewButton"), kListSvg, QStringLiteral("Lista de arquivos"),
+                                  QSize(kViewButtonSize, kViewButtonSize), true);
     auto* viewGroup = new QButtonGroup(header);
     viewGroup->addButton(d->treeButton);
     viewGroup->addButton(d->flatButton);
     d->treeButton->setChecked(d->treeMode);
     d->flatButton->setChecked(!d->treeMode);
-    titleRow->addWidget(d->treeButton);
-    titleRow->addWidget(d->flatButton);
-    d->agentCountLabel = makeLabel(QString(), true);
-    titleRow->addWidget(d->agentCountLabel);
-    headerLayout->addLayout(titleRow);
+    d->expandButton = makeSvgButton(QStringLiteral("expandAllButton"), kExpandSvg, QStringLiteral("Expandir tudo"),
+                                    QSize(kViewButtonSize, kViewButtonSize), false);
+    d->collapseButton = makeSvgButton(QStringLiteral("collapseAllButton"), kCollapseSvg, QStringLiteral("Recolher tudo"),
+                                      QSize(kViewButtonSize, kViewButtonSize), false);
+    d->expandButton->setEnabled(d->treeMode);
+    d->collapseButton->setEnabled(d->treeMode);
+    viewRow->addWidget(d->treeButton);
+    viewRow->addWidget(d->flatButton);
+    viewRow->addWidget(d->expandButton);
+    viewRow->addWidget(d->collapseButton);
+    viewRow->addStretch(1);
+    headerLayout->addLayout(viewRow);
 
     d->agentMenu = new QMenu(header);
     d->agentGroup = new QActionGroup(d->agentMenu);
@@ -1123,6 +1294,7 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tree->setColumnCount(1);
     d->tree->setHeaderHidden(true);
     d->tree->setRootIsDecorated(false);
+    d->tree->setIndentation(16);
     d->tree->setExpandsOnDoubleClick(false);
     d->tree->setContextMenuPolicy(Qt::CustomContextMenu);
     d->tree->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -1154,56 +1326,63 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     diffArea->setAttribute(Qt::WA_StyledBackground);
     auto* areaLayout = new QVBoxLayout(diffArea);
     areaLayout->setContentsMargins(0, 0, 0, 0);
-    areaLayout->setSpacing(4);
+    areaLayout->setSpacing(0);
 
     d->tabLabel = makeLabel(QString());
     d->tabLabel->setObjectName(QStringLiteral("gitTab"));
-    d->tabLabel->setFixedHeight(30);
-    areaLayout->addWidget(d->tabLabel);
+    d->tabLabel->setFixedHeight(26);
+    auto* tabRow = new QHBoxLayout;
+    tabRow->setContentsMargins(8, 8, 8, 6);
+    tabRow->addWidget(d->tabLabel);
+    tabRow->addStretch(1);
+    areaLayout->addLayout(tabRow);
 
     d->prevChunkButton = makeIconButton(icons::Icon::ArrowUp, QStringLiteral("prevChunkButton"), QStringLiteral("Diferença anterior"));
     d->nextChunkButton = makeIconButton(icons::Icon::ArrowDown, QStringLiteral("nextChunkButton"), QStringLiteral("Próxima diferença"));
     d->prevFileButton = makeIconButton(icons::Icon::ArrowLeft, QStringLiteral("prevFileButton"), QStringLiteral("Arquivo anterior"));
     d->nextFileButton = makeIconButton(icons::Icon::ArrowRight, QStringLiteral("nextFileButton"), QStringLiteral("Próximo arquivo"));
     d->fileCountLabel = makeLabel(QString());
-    d->chunkLabel = makeLabel(QString());
-    d->sideButton = makeButton(QStringLiteral("Lado a lado"), QStringLiteral("sideButton"), true);
-    d->sideButton->setProperty("segment", QStringLiteral("left"));
-    auto* unifiedButton = makeButton(QStringLiteral("Unificado"), QStringLiteral("unifiedButton"), true);
-    unifiedButton->setProperty("segment", QStringLiteral("right"));
-    d->markButton = makeButton(QStringLiteral("Marcar como revisado"), QStringLiteral("markReviewedButton"));
-    d->markButton->setIcon(stateIcon(icons::Icon::Check, 14));
-    d->markButton->setIconSize(QSize(14, 14));
+    d->chunkLabel = makeLabel(QString(), true);
+    d->sideButton = makeSvgButton(QStringLiteral("sideButton"), kSideBySideSvg, QStringLiteral("Lado a lado"),
+                                  QSize(kToolButtonWidth, kToolButtonHeight), true);
+    auto* unifiedButton = makeSvgButton(QStringLiteral("unifiedButton"), kUnifiedSvg, QStringLiteral("Unificado"),
+                                        QSize(kToolButtonWidth, kToolButtonHeight), true);
+    d->markButton = makeIconButton(icons::Icon::Check, QStringLiteral("markReviewedButton"), QStringLiteral("Marcar como revisado"));
 
     auto* modeGroup = new QButtonGroup(diffArea);
     modeGroup->addButton(d->sideButton);
     modeGroup->addButton(unifiedButton);
     d->sideButton->setChecked(true);
 
-    auto* bar = new QHBoxLayout;
-    bar->setContentsMargins(8, 0, 8, 0);
+    auto* toolbar = new QWidget(diffArea);
+    toolbar->setObjectName(QStringLiteral("gitToolbar"));
+    toolbar->setAttribute(Qt::WA_StyledBackground);
+    auto* bar = new QHBoxLayout(toolbar);
+    bar->setContentsMargins(8, 4, 8, 4);
     bar->setSpacing(4);
     bar->addWidget(d->prevChunkButton);
     bar->addWidget(d->nextChunkButton);
+    bar->addSpacing(8);
+    bar->addWidget(makeVerticalSeparator(toolbar));
+    bar->addSpacing(8);
     bar->addWidget(d->prevFileButton);
-    bar->addWidget(d->nextFileButton);
-    bar->addSpacing(12);
-    bar->addWidget(makeVerticalSeparator(diffArea));
-    bar->addSpacing(12);
     bar->addWidget(d->fileCountLabel);
-    bar->addSpacing(12);
+    bar->addWidget(d->nextFileButton);
+    bar->addStretch(1);
     bar->addWidget(d->chunkLabel);
-    bar->addSpacing(12);
-    bar->addWidget(makeVerticalSeparator(diffArea));
-    bar->addSpacing(12);
+    bar->addSpacing(8);
+    bar->addWidget(makeVerticalSeparator(toolbar));
+    bar->addSpacing(8);
     bar->addWidget(d->sideButton);
     bar->addWidget(unifiedButton);
-    bar->addStretch(1);
+    bar->addSpacing(8);
+    bar->addWidget(makeVerticalSeparator(toolbar));
+    bar->addSpacing(8);
     bar->addWidget(d->markButton);
-    areaLayout->addLayout(bar);
+    areaLayout->addWidget(toolbar);
 
     d->pathLabel = makeLabel(QString(), true);
-    d->pathLabel->setContentsMargins(8, 0, 8, 0);
+    d->pathLabel->setContentsMargins(8, 6, 8, 6);
     areaLayout->addWidget(d->pathLabel);
 
     d->stack = new QStackedWidget(diffArea);
@@ -1218,18 +1397,23 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->stack->addWidget(d->messageLabel);
     areaLayout->addWidget(d->stack, 1);
 
+    auto* sideIsland = new Island(sidebar, this);
+    sideIsland->setMinimumWidth(kPanelMinWidth);
+    sideIsland->setMaximumWidth(kPanelMaxWidth);
+    auto* diffIsland = new Island(diffArea, this);
+
     auto* splitter = new Splitter(Qt::Horizontal, this);
-    splitter->setHandleWidth(kSplitterHandleWidth);
+    splitter->setHandleWidth(theme::islandGap);
     splitter->setChildrenCollapsible(false);
-    splitter->addWidget(sidebar);
-    splitter->addWidget(diffArea);
+    splitter->addWidget(sideIsland);
+    splitter->addWidget(diffIsland);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
     const int panelWidth = panelSettings().value(QLatin1String(kPanelWidthKey), kPanelDefaultWidth).toInt();
     splitter->setSizes({qBound(kPanelMinWidth, panelWidth, kPanelMaxWidth), 1});
     layout->addWidget(splitter);
-    connect(splitter, &QSplitter::splitterMoved, this, [sidebar] {
-        panelSettings().setValue(QLatin1String(kPanelWidthKey), sidebar->width());
+    connect(splitter, &QSplitter::splitterMoved, this, [sideIsland] {
+        panelSettings().setValue(QLatin1String(kPanelWidthKey), sideIsland->width());
     });
 
     auto requestComment = [this](int line) {
@@ -1248,29 +1432,35 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
             d->loadFile(path);
     });
     connect(d->tree, &QTreeWidget::itemClicked, this, [](QTreeWidgetItem* item, int) {
-        if (isFolder(item))
+        if (isFolder(item) && !isRoot(item))
             item->setExpanded(!item->isExpanded());
     });
     connect(d->tree, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         if (const QTreeWidgetItem* item = d->tree->itemAt(pos); !item || !isFolder(item))
             return;
         QMenu menu(d->tree);
-        QTreeWidget* tree = d->tree;
-        menu.addAction(QStringLiteral("Expandir tudo"), [tree] { tree->expandAll(); });
-        menu.addAction(QStringLiteral("Recolher tudo"), [tree] { tree->collapseAll(); });
+        menu.addAction(QStringLiteral("Expandir tudo"), [this] { d->setFoldersExpanded(true); });
+        menu.addAction(QStringLiteral("Recolher tudo"), [this] { d->setFoldersExpanded(false); });
         menu.exec(d->tree->viewport()->mapToGlobal(pos));
     });
     connect(d->treeButton, &QPushButton::clicked, this, [this] { d->setTreeMode(true); });
     connect(d->flatButton, &QPushButton::clicked, this, [this] { d->setTreeMode(false); });
+    connect(d->expandButton, &QPushButton::clicked, this, [this] { d->setFoldersExpanded(true); });
+    connect(d->collapseButton, &QPushButton::clicked, this, [this] { d->setFoldersExpanded(false); });
     connect(d->tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
         if (column != kNameColumn)
             return;
+        if (isRoot(item)) {
+            d->setAllMarked(item->checkState(kNameColumn) == Qt::Checked);
+            return;
+        }
         QSet<QString>& files = d->reviewed[d->currentPane];
         const QString path = item->data(kNameColumn, kPathRole).toString();
         if (item->checkState(kNameColumn) == Qt::Checked)
             files.insert(path);
         else
             files.remove(path);
+        d->syncRootCheck();
     });
     connect(d->prevFileButton, &QPushButton::clicked, this, [this] { d->stepFile(-1); });
     connect(d->nextFileButton, &QPushButton::clicked, this, [this] { d->stepFile(1); });
