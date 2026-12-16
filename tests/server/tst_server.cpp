@@ -1,6 +1,7 @@
 #include "protocol/protocol.h"
 #include "server/controlserver.h"
 #include "server/serverstate.h"
+#include "server/store.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -252,6 +253,21 @@ bool sawEvent(const TestClient& client, const QString& name, const QString& key,
     return false;
 }
 
+QJsonObject createActivityOn(TestClient& client, const QString& terminalId, const QString& text, bool current = false)
+{
+    return resultOf(client.request(QStringLiteral("activity.create"),
+                                   {{QStringLiteral("terminalId"), terminalId},
+                                    {QStringLiteral("text"), text},
+                                    {QStringLiteral("current"), current}}));
+}
+
+QJsonArray activitiesOf(TestClient& client, const QString& spaceId)
+{
+    return resultOf(client.request(QStringLiteral("activity.list"), {{QStringLiteral("spaceId"), spaceId}}))
+        .value(QStringLiteral("activities"))
+        .toArray();
+}
+
 }
 
 class TstServer : public QObject {
@@ -285,6 +301,15 @@ private slots:
     void noteWithoutPositionSkipsOccupiedSlot();
     void explicitNotePositionIsKept();
     void noteWithoutPositionIgnoresOtherBoards();
+    void activityCreateListAndStart();
+    void activityRejectsBadInput();
+    void activityDoneThenUndoRestoresSameId();
+    void activityUndoExpires();
+    void activityDeleteLeavesNoUndo();
+    void activityEventsReachOnlyTheirTerminal();
+    void identifiedAgentWorksOnlyItsOwnActivities();
+    void activitiesSurviveRestart();
+    void activitiesDieWithTheirTerminalAndSpace();
 };
 
 void TstServer::initTestCase()
@@ -980,6 +1005,214 @@ void TstServer::noteWithoutPositionIgnoresOtherBoards()
     createNoteAt(client, spaceB, QStringLiteral("de outro quadro"), 24, 24);
     const QJsonObject here = createNoteOn(client, spaceA, QStringLiteral("aqui"));
     QCOMPARE(rectOf(here).topLeft(), QPoint(24, 24));
+}
+
+void TstServer::activityCreateListAndStart()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+
+    const QJsonObject first = createActivityOn(client, terminal, QStringLiteral("  primeira  "), true);
+    const QJsonObject second = createActivityOn(client, terminal, QStringLiteral("segunda"));
+    QCOMPARE(first.value(QStringLiteral("text")).toString(), QStringLiteral("primeira"));
+    QCOMPARE(first.value(QStringLiteral("spaceId")).toString(), space);
+    QCOMPARE(first.value(QStringLiteral("author")).toString(), QStringLiteral("user"));
+    QVERIFY(first.value(QStringLiteral("current")).toBool());
+    QVERIFY(!second.value(QStringLiteral("current")).toBool());
+
+    QJsonArray list = activitiesOf(client, space);
+    QCOMPARE(list.size(), 2);
+    QCOMPARE(list.at(0).toObject().value(QStringLiteral("id")).toString(), first.value(QStringLiteral("id")).toString());
+    QCOMPARE(list.at(1).toObject().value(QStringLiteral("id")).toString(), second.value(QStringLiteral("id")).toString());
+
+    const QString secondId = second.value(QStringLiteral("id")).toString();
+    const QJsonObject started = resultOf(client.request(QStringLiteral("activity.start"),
+                                                        {{QStringLiteral("activityId"), secondId}}));
+    QVERIFY(started.value(QStringLiteral("current")).toBool());
+    list = activitiesOf(client, space);
+    QVERIFY(!list.at(0).toObject().value(QStringLiteral("current")).toBool());
+    QVERIFY(list.at(1).toObject().value(QStringLiteral("current")).toBool());
+}
+
+void TstServer::activityRejectsBadInput()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("activity.create"),
+                                        {{QStringLiteral("terminalId"), terminal}, {QStringLiteral("text"), QStringLiteral("   ")}})),
+             QStringLiteral("bad_request"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("activity.create"),
+                                        {{QStringLiteral("terminalId"), QStringLiteral("t999")},
+                                         {QStringLiteral("text"), QStringLiteral("x")}})),
+             QStringLiteral("not_found"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("activity.start"), {{QStringLiteral("activityId"), QStringLiteral("a999")}})),
+             QStringLiteral("not_found"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("activity.list"), {{QStringLiteral("spaceId"), QStringLiteral("s999")}})),
+             QStringLiteral("not_found"));
+}
+
+void TstServer::activityDoneThenUndoRestoresSameId()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    QVERIFY(client.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+
+    const QString id = createActivityOn(client, terminal, QStringLiteral("tarefa"), true).value(QStringLiteral("id")).toString();
+    const QString token = resultOf(client.request(QStringLiteral("activity.done"), {{QStringLiteral("activityId"), id}}))
+                              .value(QStringLiteral("undoToken"))
+                              .toString();
+    QVERIFY(!token.isEmpty());
+    QVERIFY(activitiesOf(client, space).isEmpty());
+    QVERIFY(waitUntil([&] { return sawEvent(client, QStringLiteral("activity.removed"), QStringLiteral("activityId"), id); }));
+
+    const QJsonObject restored = resultOf(client.request(QStringLiteral("activity.undo"), {{QStringLiteral("undoToken"), token}}));
+    QCOMPARE(restored.value(QStringLiteral("id")).toString(), id);
+    QVERIFY(restored.value(QStringLiteral("current")).toBool());
+    QCOMPARE(activitiesOf(client, space).size(), 1);
+    QVERIFY(waitUntil([&] { return sawEvent(client, QStringLiteral("activity.changed"), QStringLiteral("id"), id); }));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("activity.undo"), {{QStringLiteral("undoToken"), token}})),
+             QStringLiteral("not_found"));
+}
+
+void TstServer::activityUndoExpires()
+{
+    Harness harness;
+    harness.state->setUndoWindowMs(100);
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+
+    const QString id = createActivityOn(client, terminal, QStringLiteral("vence")).value(QStringLiteral("id")).toString();
+    const QString token = resultOf(client.request(QStringLiteral("activity.done"), {{QStringLiteral("activityId"), id}}))
+                              .value(QStringLiteral("undoToken"))
+                              .toString();
+    QTest::qWait(250);
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("activity.undo"), {{QStringLiteral("undoToken"), token}})),
+             QStringLiteral("not_found"));
+    QVERIFY(activitiesOf(client, space).isEmpty());
+}
+
+void TstServer::activityDeleteLeavesNoUndo()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    QVERIFY(client.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+
+    const QString id = createActivityOn(client, terminal, QStringLiteral("apagar")).value(QStringLiteral("id")).toString();
+    QVERIFY(client.request(QStringLiteral("activity.delete"), {{QStringLiteral("activityId"), id}}).contains(QStringLiteral("result")));
+    QVERIFY(activitiesOf(client, space).isEmpty());
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("activity.delete"), {{QStringLiteral("activityId"), id}})),
+             QStringLiteral("not_found"));
+    QVERIFY(waitUntil([&] { return sawEvent(client, QStringLiteral("activity.removed"), QStringLiteral("activityId"), id); }));
+}
+
+void TstServer::activityEventsReachOnlyTheirTerminal()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString space = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, space, QStringLiteral("a"));
+    const Spawned b = spawnAgentTerminal(control, harness, space, QStringLiteral("b"));
+    QVERIFY(control.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+    QVERIFY(agent.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+
+    createActivityOn(control, b.terminalId, QStringLiteral("de b"));
+    createActivityOn(control, a.terminalId, QStringLiteral("de a"));
+    QVERIFY(waitUntil([&] {
+        return sawEvent(agent, QStringLiteral("activity.changed"), QStringLiteral("terminalId"), a.terminalId);
+    }));
+    QVERIFY(waitUntil([&] {
+        return sawEvent(control, QStringLiteral("activity.changed"), QStringLiteral("terminalId"), b.terminalId);
+    }));
+    QVERIFY(!sawEvent(agent, QStringLiteral("activity.changed"), QStringLiteral("terminalId"), b.terminalId));
+}
+
+void TstServer::identifiedAgentWorksOnlyItsOwnActivities()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString space = createSpace(control, harness);
+    const QString otherSpace = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, space, QStringLiteral("a"));
+    const Spawned b = spawnAgentTerminal(control, harness, space, QStringLiteral("b"));
+    spawnAgentTerminal(control, harness, otherSpace, QStringLiteral("c"));
+    const QString activityA = createActivityOn(control, a.terminalId, QStringLiteral("de a")).value(QStringLiteral("id")).toString();
+    const QString activityB = createActivityOn(control, b.terminalId, QStringLiteral("de b")).value(QStringLiteral("id")).toString();
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+
+    const QString forbidden = QStringLiteral("forbidden");
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("activity.create"),
+                                       {{QStringLiteral("terminalId"), b.terminalId}, {QStringLiteral("text"), QStringLiteral("x")}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("activity.list"), {{QStringLiteral("spaceId"), otherSpace}})), forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("activity.start"), {{QStringLiteral("activityId"), activityB}})), forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("activity.done"), {{QStringLiteral("activityId"), activityB}})), forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("activity.delete"), {{QStringLiteral("activityId"), activityB}})), forbidden);
+
+    QJsonArray visible = activitiesOf(agent, space);
+    QCOMPARE(visible.size(), 1);
+    QCOMPARE(visible.first().toObject().value(QStringLiteral("id")).toString(), activityA);
+
+    QVERIFY(agent.request(QStringLiteral("activity.start"), {{QStringLiteral("activityId"), activityA}}).contains(QStringLiteral("result")));
+    const QJsonObject own = createActivityOn(agent, a.terminalId, QStringLiteral("minha"), true);
+    QCOMPARE(own.value(QStringLiteral("author")).toString(), a.terminalId);
+    visible = activitiesOf(agent, space);
+    QCOMPARE(visible.size(), 2);
+    QVERIFY(!visible.first().toObject().value(QStringLiteral("current")).toBool());
+    QVERIFY(visible.at(1).toObject().value(QStringLiteral("current")).toBool());
+}
+
+void TstServer::activitiesSurviveRestart()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    createActivityOn(client, terminal, QStringLiteral("persiste"), true);
+
+    harness.stop();
+    harness.start();
+    TestClient again(harness.socketPath);
+    const QJsonArray list = activitiesOf(again, space);
+    QCOMPARE(list.size(), 1);
+    QCOMPARE(list.first().toObject().value(QStringLiteral("text")).toString(), QStringLiteral("persiste"));
+    QVERIFY(list.first().toObject().value(QStringLiteral("current")).toBool());
+}
+
+void TstServer::activitiesDieWithTheirTerminalAndSpace()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString closing = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString staying = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    createActivityOn(client, closing, QStringLiteral("some"));
+    createActivityOn(client, staying, QStringLiteral("fica"));
+
+    QVERIFY(client.request(QStringLiteral("terminal.close"), {{QStringLiteral("terminalId"), closing}}).contains(QStringLiteral("result")));
+    const QJsonArray afterTerminalClose = activitiesOf(client, space);
+    QCOMPARE(afterTerminalClose.size(), 1);
+    QCOMPARE(afterTerminalClose.first().toObject().value(QStringLiteral("text")).toString(), QStringLiteral("fica"));
+
+    QVERIFY(client.request(QStringLiteral("space.close"), {{QStringLiteral("spaceId"), space}}).contains(QStringLiteral("result")));
+    harness.stop();
+    server::Store store(harness.dataDir);
+    QVERIFY(store.isOpen());
+    QVERIFY(store.loadActivities(space).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstServer)
