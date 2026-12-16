@@ -31,7 +31,6 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QListWidget>
 #include <QResizeEvent>
 #include <QScrollArea>
@@ -46,41 +45,6 @@
 #include <optional>
 
 namespace belka::app {
-
-namespace settings {
-
-namespace {
-
-constexpr auto kBelka = "belka";
-constexpr auto kHerdr = "herdr";
-
-bool isKnownKind(const QString& kind)
-{
-    return kind == QLatin1String(kBelka) || kind == QLatin1String(kHerdr);
-}
-
-}
-
-QString storedBackendKind()
-{
-    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
-    const QString kind = settings.value(QStringLiteral("backend/kind"), QLatin1String(kBelka)).toString();
-    return isKnownKind(kind) ? kind : QLatin1String(kBelka);
-}
-
-void setStoredBackendKind(const QString& kind)
-{
-    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
-    settings.setValue(QStringLiteral("backend/kind"), kind);
-}
-
-QString backendKind()
-{
-    const QString override = qEnvironmentVariable("BELKA_BACKEND");
-    return isKnownKind(override) ? override : storedBackendKind();
-}
-
-}
 
 namespace {
 
@@ -446,10 +410,9 @@ void SettingsView::refresh()
     refreshClaudeStatus();
     refreshMcpStatus();
 
-    const bool belkaActive = m_backend && m_backend->name() == QLatin1String("belka");
-    m_importButton->setVisible(belkaActive);
-    m_importButton->setEnabled(belkaActive && m_backend->isConnected());
-    m_shutdown->setVisible(m_backend && settings::storedBackendKind() == QLatin1String("belka"));
+    m_importButton->setVisible(m_backend != nullptr);
+    m_importButton->setEnabled(m_backend && m_backend->isConnected());
+    m_shutdown->setVisible(m_backend != nullptr);
 }
 
 void SettingsView::showEvent(QShowEvent* event)
@@ -524,27 +487,12 @@ QWidget* SettingsView::buildServerPage()
     auto* grid = new CardGrid(page);
     root->addWidget(grid);
     auto* card = grid->addCard(false);
-    const QString stored = settings::storedBackendKind();
-    auto* belkaOption = new QRadioButton(QStringLiteral("Belka (servidor próprio)"), page);
-    auto* herdrOption = new QRadioButton(QStringLiteral("herdr"), page);
-    belkaOption->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
-    herdrOption->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
-    belkaOption->setChecked(stored == QLatin1String("belka"));
-    herdrOption->setChecked(stored != QLatin1String("belka"));
-    card->addWidget(belkaOption);
-    card->addWidget(herdrOption);
-
-    auto* hint = new QLabel(QStringLiteral("Vale ao reabrir a Belka."), page);
-    hint->setStyleSheet(QStringLiteral("color: #7F8691;"));
-    card->addWidget(hint);
-
     auto* serverRow = new QHBoxLayout;
     m_importButton = new QPushButton(QStringLiteral("Importar do herdr…"), page);
     m_importButton->setCursor(Qt::PointingHandCursor);
-    const bool belkaActive = m_backend && m_backend->name() == QLatin1String("belka");
-    m_importButton->setVisible(belkaActive);
-    m_importButton->setEnabled(belkaActive && m_backend->isConnected());
-    if (belkaActive) {
+    m_importButton->setVisible(m_backend != nullptr);
+    m_importButton->setEnabled(m_backend && m_backend->isConnected());
+    if (m_backend) {
         connect(m_backend, &backend::AgentBackend::connectedChanged, m_importButton,
                 [importButton = m_importButton](bool connected) { importButton->setEnabled(connected); });
     }
@@ -555,17 +503,11 @@ QWidget* SettingsView::buildServerPage()
 
     m_shutdown = new QPushButton(QStringLiteral("Encerrar servidor"), page);
     m_shutdown->setCursor(Qt::PointingHandCursor);
-    m_shutdown->setVisible(m_backend && stored == QLatin1String("belka"));
+    m_shutdown->setVisible(m_backend != nullptr);
     connect(m_shutdown, &QPushButton::clicked, this, [this] { confirmShutdown(); });
     serverRow->addWidget(m_shutdown);
     serverRow->addStretch(1);
     card->addLayout(serverRow);
-
-    connect(belkaOption, &QRadioButton::toggled, this, [this, belkaOption](bool) {
-        const QString kind = belkaOption->isChecked() ? QStringLiteral("belka") : QStringLiteral("herdr");
-        settings::setStoredBackendKind(kind);
-        m_shutdown->setVisible(m_backend && kind == QLatin1String("belka"));
-    });
 
     root->addStretch(1);
     return page;

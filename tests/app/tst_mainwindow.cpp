@@ -27,7 +27,6 @@ void TstMainWindow::initTestCase()
     QVERIFY(m_dir.isValid());
     qputenv("XDG_RUNTIME_DIR", m_dir.path().toUtf8());
     qputenv("BELKA_DATA_DIR", m_dir.path().toUtf8());
-    qputenv("BELKA_BACKEND", QByteArray("herdr"));
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
 }
 

@@ -101,12 +101,6 @@ class TstSettingsView : public QObject {
 private slots:
     void initTestCase();
     void init();
-    void defaultBackendIsBelka();
-    void storedChoiceIsSavedAndRead();
-    void invalidStoredValueFallsBackToBelka();
-    void environmentOverridesStoredChoice();
-    void invalidEnvironmentValueIsIgnored();
-    void factoryBuildsBackendForKind();
     void splashBoxIsOnByDefaultAndStoresChoice();
     void importButtonAppearsOnlyWithBelkaBackend();
     void importButtonFollowsBackendConnection();
@@ -152,59 +146,6 @@ void TstSettingsView::init()
 {
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     settings.clear();
-    qputenv("BELKA_BACKEND", QByteArray());
-}
-
-void TstSettingsView::defaultBackendIsBelka()
-{
-    QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("belka"));
-    QCOMPARE(app::settings::backendKind(), QStringLiteral("belka"));
-}
-
-void TstSettingsView::storedChoiceIsSavedAndRead()
-{
-    app::settings::setStoredBackendKind(QStringLiteral("belka"));
-    QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("belka"));
-
-    QSettings raw(QStringLiteral("belka"), QStringLiteral("belka-ide"));
-    QCOMPARE(raw.value(QStringLiteral("backend/kind")).toString(), QStringLiteral("belka"));
-    QCOMPARE(app::settings::backendKind(), QStringLiteral("belka"));
-
-    app::settings::setStoredBackendKind(QStringLiteral("herdr"));
-    QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("herdr"));
-}
-
-void TstSettingsView::invalidStoredValueFallsBackToBelka()
-{
-    QSettings raw(QStringLiteral("belka"), QStringLiteral("belka-ide"));
-    raw.setValue(QStringLiteral("backend/kind"), QStringLiteral("xyz"));
-    QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("belka"));
-}
-
-void TstSettingsView::environmentOverridesStoredChoice()
-{
-    app::settings::setStoredBackendKind(QStringLiteral("herdr"));
-    qputenv("BELKA_BACKEND", "belka");
-    QCOMPARE(app::settings::backendKind(), QStringLiteral("belka"));
-
-    std::unique_ptr<backend::AgentBackend> belka(app::createBackend(app::settings::backendKind(), nullptr));
-    QCOMPARE(belka->name(), QStringLiteral("belka"));
-    QVERIFY(!belka->isConnected());
-}
-
-void TstSettingsView::invalidEnvironmentValueIsIgnored()
-{
-    app::settings::setStoredBackendKind(QStringLiteral("belka"));
-    qputenv("BELKA_BACKEND", "outro");
-    QCOMPARE(app::settings::backendKind(), QStringLiteral("belka"));
-}
-
-void TstSettingsView::factoryBuildsBackendForKind()
-{
-    std::unique_ptr<backend::AgentBackend> herdr(app::createBackend(QStringLiteral("herdr"), nullptr));
-    QCOMPARE(herdr->name(), QStringLiteral("herdr"));
-    std::unique_ptr<backend::AgentBackend> belka(app::createBackend(QStringLiteral("belka"), nullptr));
-    QCOMPARE(belka->name(), QStringLiteral("belka"));
 }
 
 void TstSettingsView::splashBoxIsOnByDefaultAndStoresChoice()
@@ -378,7 +319,7 @@ void TstSettingsView::loneCardSpansFullWidth()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     view.showSection(1);
     QTest::qWait(20);
-    QWidget* serverCard = labelWithText(&view, QStringLiteral("Vale ao reabrir a Belka."))->parentWidget();
+    QWidget* serverCard = buttonWithText(&view, kImportText)->parentWidget();
     QVERIFY(serverCard->width() > view.width() / 2);
 }
 

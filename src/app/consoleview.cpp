@@ -10,7 +10,6 @@
 #include <QAbstractItemView>
 #include <QAction>
 #include <algorithm>
-#include <QDesktopServices>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -40,7 +39,6 @@
 #include <QVariant>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
-#include <QUrl>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -166,9 +164,6 @@ QString consoleStyleSheet()
         QPushButton#newTerminalButton, QPushButton#reopenButton, QPushButton#deadResume { background: transparent; color: #C8CCD4;
                                       border: 1px solid #4A5466; border-radius: 4px; padding: 4px 12px; }
         QPushButton#newTerminalButton:hover, QPushButton#reopenButton:hover, QPushButton#deadResume:hover { background: %6; }
-        QPushButton#herdrLinkButton { background: transparent; color: #C8CCD4; border: 1px solid #4A5466;
-                                      border-radius: 4px; padding: 4px 12px; }
-        QPushButton#herdrLinkButton:hover { background: %6; }
     )")
         .arg(hex(theme::chrome), hex(theme::island), hex(theme::islandToolbar), hex(theme::separator),
              hex(theme::selection), hex(theme::hover), hex(theme::statusBlocked), hex(theme::accent))
@@ -744,15 +739,10 @@ struct ConsoleView::Private {
     QPushButton* reviewButton = nullptr;
     QPushButton* activityButton = nullptr;
     QWidget* tabStrip = nullptr;
-    QWidget* emptyState = nullptr;
     backend::AgentBackend* agentBackend = nullptr;
     QWidget* noTerminals = nullptr;
     QWidget* noSpaces = nullptr;
     QHash<QString, QWidget*> deadViews;
-    QLabel* emptyTitle = nullptr;
-    QLabel* emptyText = nullptr;
-    QPushButton* herdrLink = nullptr;
-    ConsoleView::HerdrState herdrState = ConsoleView::HerdrState::Connected;
     QHash<QString, QWidget*> agentViews;
     QHash<QString, QWidget*> shellViews;
     QString pendingWorkspace;
@@ -1285,15 +1275,14 @@ struct ConsoleView::Private {
         if (view)
             views->setCurrentWidget(view);
 
-        const bool live = herdrState == ConsoleView::HerdrState::Connected;
-        blockedBanner->setVisible(live && current && current->status == herdr::AgentStatus::Blocked);
+        blockedBanner->setVisible(current && current->status == herdr::AgentStatus::Blocked);
 
         shellBanner->setVisible(!plain() && paneId.isEmpty() && hasWorkspace(workspaceId) && !shellNoticeDismissed);
 
         const int changes = changeCounts.value(paneId);
         const int activities = activityCounts.value(paneId);
         const bool activitySupported = agentBackend && agentBackend->supportsActivities();
-        const bool showReview = live && current && (changes > 0 || (activitySupported && activities > 0));
+        const bool showReview = current && (changes > 0 || (activitySupported && activities > 0));
         reviewBar->setVisible(showReview);
         if (!showReview)
             return;
@@ -1630,33 +1619,6 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->reviewBar->setVisible(false);
     mainLayout->addWidget(d->reviewBar);
 
-    d->emptyState = new QWidget;
-    auto* emptyLayout = new QVBoxLayout(d->emptyState);
-    emptyLayout->setContentsMargins(24, 24, 24, 24);
-    emptyLayout->setSpacing(10);
-    auto* logo = new QLabel;
-    logo->setPixmap(icons::logoClassico(64));
-    logo->setAlignment(Qt::AlignCenter);
-    d->emptyTitle = new QLabel;
-    d->emptyTitle->setObjectName(QStringLiteral("emptyTitle"));
-    d->emptyTitle->setAlignment(Qt::AlignCenter);
-    d->emptyText = new QLabel;
-    d->emptyText->setObjectName(QStringLiteral("emptyText"));
-    d->emptyText->setAlignment(Qt::AlignCenter);
-    d->emptyText->setWordWrap(true);
-    d->emptyText->setMaximumWidth(460);
-    d->herdrLink = new QPushButton(QStringLiteral("Abrir herdr.dev"));
-    d->herdrLink->setObjectName(QStringLiteral("herdrLinkButton"));
-    d->herdrLink->setCursor(Qt::PointingHandCursor);
-    emptyLayout->addStretch(1);
-    emptyLayout->addWidget(logo, 0, Qt::AlignHCenter);
-    emptyLayout->addWidget(d->emptyTitle);
-    emptyLayout->addWidget(d->emptyText);
-    emptyLayout->addWidget(d->herdrLink, 0, Qt::AlignHCenter);
-    emptyLayout->addStretch(1);
-    d->emptyState->setVisible(false);
-    mainLayout->addWidget(d->emptyState, 1);
-
     d->leftPane = new QWidget;
     auto* leftLayout = new QHBoxLayout(d->leftPane);
     leftLayout->setContentsMargins(0, 0, 0, 0);
@@ -1742,8 +1704,6 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
         d->shellNoticeDismissed = true;
         d->shellBanner->setVisible(false);
     });
-    connect(d->herdrLink, &QPushButton::clicked, this,
-            [] { QDesktopServices::openUrl(QUrl(QStringLiteral("https://herdr.dev"))); });
     connect(expandButton, &QToolButton::clicked, this, [this] { setSidebarCollapsed(false); });
     connect(toggleShortcut, &QShortcut::activated, this, [this] { setSidebarCollapsed(!d->sidebarCollapsed); });
     connect(d->columns, &QSplitter::splitterMoved, this, [this] {
@@ -1876,28 +1836,6 @@ void ConsoleView::setSidebarCollapsed(bool collapsed)
 bool ConsoleView::isSidebarCollapsed() const
 {
     return d->sidebarCollapsed;
-}
-
-void ConsoleView::setHerdrState(HerdrState state)
-{
-    d->herdrState = state;
-    const bool connected = state == HerdrState::Connected;
-    d->tabStrip->setVisible(connected);
-    d->views->setVisible(connected);
-    d->emptyState->setVisible(!connected);
-    d->herdrLink->setVisible(state == HerdrState::NotInstalled);
-
-    if (state == HerdrState::NotInstalled) {
-        d->emptyTitle->setText(QStringLiteral("O herdr não está instalado"));
-        d->emptyText->setText(QStringLiteral(
-            "A Belka mostra os agentes do herdr. Instale o herdr (veja herdr.dev), abra uma sessão com o "
-            "comando herdr e volte aqui: a Belka conecta sozinha."));
-    } else if (state == HerdrState::NotRunning) {
-        d->emptyTitle->setText(QStringLiteral("O herdr não está rodando"));
-        d->emptyText->setText(QStringLiteral(
-            "Abra uma sessão do herdr num terminal (comando herdr). A Belka conecta sozinha assim que o herdr subir."));
-    }
-    d->showCurrent();
 }
 
 }

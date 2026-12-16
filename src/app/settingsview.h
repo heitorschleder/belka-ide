@@ -17,14 +17,6 @@ class AgentBackend;
 
 namespace belka::app {
 
-namespace settings {
-
-QString storedBackendKind();
-void setStoredBackendKind(const QString& kind);
-QString backendKind();
-
-}
-
 class SettingsView : public QWidget {
     Q_OBJECT
 
