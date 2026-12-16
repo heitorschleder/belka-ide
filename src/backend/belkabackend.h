@@ -68,6 +68,11 @@ public:
     void undoActivity(const QString& undoToken, ActivityDone done) override;
     void deleteActivity(const QString& activityId, Done done) override;
 
+    bool supportsAgentWorktrees() const override;
+    void listAgentWorktrees(const QString& spaceId, WorktreesDone done) override;
+    void setAgentWorktree(const QString& terminalId, const QString& path, const QString& base, WorktreesDone done) override;
+    void clearAgentWorktree(const QString& terminalId, const QString& path, WorktreesDone done) override;
+
 private:
     using Reply = std::function<void(const QJsonObject& response)>;
 

@@ -122,6 +122,22 @@ void finishActivity(const QJsonObject& response, const ActivityDone& done)
     done(false, {}, QStringLiteral("resposta inválida do belka-server"));
 }
 
+void finishWorktrees(const QJsonObject& response, const WorktreesDone& done)
+{
+    if (response.contains(QStringLiteral("error"))) {
+        done(false, {}, describe(response.value(QStringLiteral("error")).toObject()));
+        return;
+    }
+    QList<protocol::AgentWorktree> worktrees;
+    for (const QJsonValue& value : response.value(QStringLiteral("result")).toObject()
+                                       .value(QStringLiteral("worktrees")).toArray()) {
+        if (const auto worktree = protocol::agentWorktreeFromJson(value.toObject())) {
+            worktrees.append(*worktree);
+        }
+    }
+    done(true, worktrees, {});
+}
+
 QJsonObject noteFields(const protocol::Note& note)
 {
     return {{QStringLiteral("title"), note.title},
@@ -525,6 +541,31 @@ void BelkaBackend::deleteActivity(const QString& activityId, Done done)
             [done, activityId](const QJsonObject& response) { finish(response, done, activityId); });
 }
 
+bool BelkaBackend::supportsAgentWorktrees() const
+{
+    return true;
+}
+
+void BelkaBackend::listAgentWorktrees(const QString& spaceId, WorktreesDone done)
+{
+    request(QStringLiteral("worktree.list"), {{QStringLiteral("spaceId"), spaceId}},
+            [done](const QJsonObject& response) { finishWorktrees(response, done); });
+}
+
+void BelkaBackend::setAgentWorktree(const QString& terminalId, const QString& path, const QString& base, WorktreesDone done)
+{
+    request(QStringLiteral("worktree.set"),
+            {{QStringLiteral("terminalId"), terminalId}, {QStringLiteral("path"), path}, {QStringLiteral("base"), base}},
+            [done](const QJsonObject& response) { finishWorktrees(response, done); });
+}
+
+void BelkaBackend::clearAgentWorktree(const QString& terminalId, const QString& path, WorktreesDone done)
+{
+    request(QStringLiteral("worktree.clear"),
+            {{QStringLiteral("terminalId"), terminalId}, {QStringLiteral("path"), path}},
+            [done](const QJsonObject& response) { finishWorktrees(response, done); });
+}
+
 void BelkaBackend::connectSocket()
 {
     if (m_socket->state() != QLocalSocket::UnconnectedState) {
@@ -676,6 +717,9 @@ void BelkaBackend::handleEvent(const QString& name, const QJsonObject& data)
                              data.value(QStringLiteral("terminalId")).toString(),
                              data.value(QStringLiteral("text")).toString(),
                              data.value(QStringLiteral("byTerminalId")).toString());
+        return;
+    } else if (name == QLatin1String("worktree.changed")) {
+        emit agentWorktreesChanged(data.value(QStringLiteral("spaceId")).toString());
         return;
     } else {
         return;
