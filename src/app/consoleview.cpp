@@ -25,6 +25,7 @@
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTabBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QTransform>
 #include <QUrl>
@@ -768,7 +769,8 @@ struct ConsoleView::Private {
         const int term = tabs->addTab(QStringLiteral("Term"));
         tabs->setTabData(term, QString());
         const int plus = tabs->addTab(QStringLiteral("+"));
-        tabs->setTabEnabled(plus, false);
+        tabs->setTabData(plus, QStringLiteral("+"));
+        tabs->setTabToolTip(plus, QStringLiteral("Novo agente"));
         tabs->setCurrentIndex(paneId.isEmpty() ? term : current);
     }
 
@@ -1048,7 +1050,15 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(d->agentList, &QListWidget::itemClicked, this,
             [this](QListWidgetItem* item) { selectAgent(item->data(kIdRole).toString()); });
     connect(d->tabs, &QTabBar::tabBarClicked, this,
-            [this](int index) { selectAgent(d->tabs->tabData(index).toString()); });
+            [this](int index) {
+                const QString data = d->tabs->tabData(index).toString();
+                if (data == QLatin1String("+")) {
+                    QTimer::singleShot(0, this, [this] { d->rebuildTabs(); });
+                    emit newAgentRequested(d->workspaceId);
+                    return;
+                }
+                selectAgent(data);
+            });
     connect(d->reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
     connect(d->herdrLink, &QPushButton::clicked, this,
             [] { QDesktopServices::openUrl(QUrl(QStringLiteral("https://herdr.dev"))); });

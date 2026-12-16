@@ -150,7 +150,14 @@ void TestConsoleView::initialSelection()
     QCOMPARE(tabs->tabText(1), QStringLiteral("beta"));
     QCOMPARE(tabs->tabText(2), QStringLiteral("Term"));
     QCOMPARE(tabs->tabText(3), QStringLiteral("+"));
-    QVERIFY(!tabs->isTabEnabled(3));
+    QVERIFY(tabs->isTabEnabled(3));
+
+    QSignalSpy newAgentSpy(&view, &ConsoleView::newAgentRequested);
+    QSignalSpy agentSpy(&view, &ConsoleView::currentAgentChanged);
+    emit tabs->tabBarClicked(3);
+    QCOMPARE(newAgentSpy.count(), 1);
+    QCOMPARE(newAgentSpy.first().first().toString(), QStringLiteral("w1"));
+    QCOMPARE(agentSpy.count(), 0);
 }
 
 void TestConsoleView::selectWorkspaceSwitchesTabsAndBanner()
