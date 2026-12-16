@@ -1,6 +1,7 @@
 #include "git/worktreescanner.h"
 
 #include "git/repository.h"
+#include "perf/perflog.h"
 
 #include <git2.h>
 
@@ -106,6 +107,7 @@ QString defaultBaseRef(const QString& repositoryPath)
 
 WorktreeInfo scanWorktree(const ScanRequest& request)
 {
+    perf::Span span(QStringLiteral("scanWorktree"), request.cwd);
     WorktreeInfo info;
     info.paneId = request.paneId;
     if (request.cwd.isEmpty()) {

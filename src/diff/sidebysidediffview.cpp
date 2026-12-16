@@ -23,6 +23,8 @@
 
 #include <functional>
 
+#include "perf/perflog.h"
+
 namespace belka::diff {
 
 namespace {
@@ -761,6 +763,7 @@ SideBySideDiffView::~SideBySideDiffView() = default;
 
 void SideBySideDiffView::setDocument(const DiffDocument& document)
 {
+    perf::Span span(QStringLiteral("diff.setDocument.sideBySide"), QStringLiteral("chunks=%1").arg(document.chunks.size()));
     d->document = document;
     d->currentChunk = document.chunks.isEmpty() ? -1 : 0;
     d->refresh();
