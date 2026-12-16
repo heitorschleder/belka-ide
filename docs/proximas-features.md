@@ -26,6 +26,10 @@ Pedido em 15/12/2026: antes do Docker e do banco, a Belka deixa de depender do h
 
 Pedido em 15/12/2026, para desenhar quando chegar a vez: um kanban ou agenda onde o agente manager registra as tarefas pendentes. A pessoa não precisa pedir a lista: as tarefas ficam no quadro e o manager vai tirando conforme trabalha.
 
+**Integração e armazenamento (proposto em 16/12/2026, a confirmar no desenho):**
+- **MCP local** para os agentes lerem e mexerem nos cartões: agnóstico à ferramenta (Claude Code, Codex e outros falam MCP). O servidor da V2 expõe o MCP (HTTP local em `127.0.0.1`, ou um executável `belka-mcp` em stdio que fala com o socket do servidor). Ferramentas mínimas: listar, criar, mover e concluir cartão. O mesmo MCP pode alimentar o Canal (dúvida 2 do contexto).
+- **SQLite em disco** (modo WAL, em `~/.local/share/belka/`), pelo driver `QSQLITE` que já vem no Qt: rápido o bastante para não precisar de cache em memória, e não perde nada ao fechar. H2 foi descartado por ser Java.
+
 **Ideias iniciais (a confirmar no desenho):** colunas pendente / em andamento / feito; cada cartão com o agente responsável, o brief e a entrega; o manager escreve por uma API do servidor da V2 (ou por arquivo que a Belka observa); a pessoa também pode criar e mover cartões.
 
 ## V4: Docker local
