@@ -758,11 +758,14 @@ void TestConsoleView::emptySpaceOffersCreateAgentRow()
             idle = tree->topLevelItem(i);
     }
     QVERIFY(idle);
-    QVERIFY(idle->isExpanded());
+    QVERIFY(!idle->isExpanded());
     QCOMPARE(idle->childCount(), 1);
     QTreeWidgetItem* create = idle->child(0);
     QCOMPARE(create->text(0), QStringLiteral("Criar agente"));
 
+    tree->expandItem(idle);
+    view.setSnapshot(makeSnapshotWithIdleSpace());
+    QVERIFY(idle->isExpanded());
     tree->collapseItem(idle);
     view.setSnapshot(makeSnapshotWithIdleSpace());
     QVERIFY(!idle->isExpanded());
@@ -1031,6 +1034,11 @@ void TestConsoleView::blockedSpaceExpandsItself()
     view.setSnapshot(makeSnapshot());
 
     QTreeWidget* tree = consoleTree(view);
+    QVERIFY(!itemWithId(tree, QStringLiteral("w2"))->isExpanded());
+
+    view.setAgentStatus(QStringLiteral("w2:p1"), herdr::AgentStatus::Working);
+    QVERIFY(!itemWithId(tree, QStringLiteral("w2"))->isExpanded());
+    view.setAgentStatus(QStringLiteral("w2:p1"), herdr::AgentStatus::Blocked);
     QVERIFY(itemWithId(tree, QStringLiteral("w2"))->isExpanded());
 }
 

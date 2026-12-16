@@ -878,7 +878,10 @@ struct ConsoleView::Private {
     {
         if (!expandedBySpace.contains(ws)) {
             QSettings settings = sidebarSettings();
-            expandedBySpace.insert(ws, settings.value(kExpandedPrefix + ws, true).toBool());
+            const QVariant saved = settings.value(kExpandedPrefix + ws);
+            if (!saved.isValid())
+                return !panesOf(ws).isEmpty();
+            expandedBySpace.insert(ws, saved.toBool());
         }
         return expandedBySpace.value(ws);
     }
@@ -1778,9 +1781,11 @@ void ConsoleView::setSnapshot(const herdr::Snapshot& snapshot)
 {
     const QSet<QString> blockedBefore = d->blockedPanes();
     const QStringList spacesBefore = d->spaceOrderInTree();
+    const bool firstSnapshot = d->snapshot.workspaces.isEmpty();
     d->snapshot = snapshot;
     d->dropVanishedViews();
-    d->expandNewlyBlocked(blockedBefore);
+    if (!firstSnapshot)
+        d->expandNewlyBlocked(blockedBefore);
 
     QString ws = d->hasWorkspace(d->workspaceId)
         ? d->workspaceId
