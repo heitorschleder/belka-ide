@@ -14,6 +14,7 @@
 #include <QToolButton>
 #include <QSignalSpy>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QMenu>
 #include <QPair>
 #include <QTabBar>
@@ -183,6 +184,8 @@ private slots:
     void shellBannerFollowsSelection();
     void shellSnapshot();
     void snapshotWithoutCurrentPane();
+void emptyStateFollowsTerminalsInSnapshot();
+void closedTerminalSelectsNextOrEmpty();
     void sidebarCollapseEmitsOnlyOnChange();
     void collapsedSidebarHidesSpaceList();
     void treeNestsAgentsUnderSpaces();
@@ -407,6 +410,66 @@ void TestConsoleView::snapshotWithoutCurrentPane()
 
     QCOMPARE(view.currentWorkspaceId(), QStringLiteral("w1"));
     QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p1"));
+}
+
+void TestConsoleView::emptyStateFollowsTerminalsInSnapshot()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+
+    herdr::Snapshot empty;
+    empty.workspaces = {
+        makeWorkspace(QStringLiteral("w1"), QStringLiteral("demo-app"), 1, true, herdr::AgentStatus::Idle),
+    };
+    view.setSnapshot(empty);
+    auto* stack = view.findChild<QStackedWidget*>();
+    QVERIFY(stack);
+    auto* emptyButton = view.findChild<QPushButton*>(QStringLiteral("newTerminalButton"));
+    QVERIFY(emptyButton);
+    QCOMPARE(view.currentPaneId(), QString());
+    QCOMPARE(stack->currentWidget(), emptyButton->parentWidget());
+
+    const int viewsBefore = stack->count();
+    view.setSnapshot(makePlainSnapshot());
+    QCOMPARE(view.currentWorkspaceId(), QStringLiteral("w1"));
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p1"));
+    QVERIFY(stack->count() > viewsBefore);
+    QVERIFY(stack->currentWidget() != emptyButton->parentWidget());
+
+    view.setSnapshot(empty);
+    QCOMPARE(view.currentPaneId(), QString());
+    QCOMPARE(stack->currentWidget(), emptyButton->parentWidget());
+}
+
+void TestConsoleView::closedTerminalSelectsNextOrEmpty()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+
+    herdr::Snapshot two = makePlainSnapshot();
+    herdr::Agent extra = makeAgent(QStringLiteral("w1:p3"), QStringLiteral("w1"), QStringLiteral("sh2"),
+                                   herdr::AgentStatus::Unknown);
+    extra.agent.clear();
+    two.agents.append(extra);
+    view.setSnapshot(two);
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p1"));
+
+    herdr::Snapshot withoutFirst = two;
+    withoutFirst.agents.removeFirst();
+    view.setSnapshot(withoutFirst);
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
+
+    herdr::Snapshot none;
+    none.workspaces = two.workspaces;
+    view.setSnapshot(none);
+    QCOMPARE(view.currentPaneId(), QString());
+    auto* emptyButton = view.findChild<QPushButton*>(QStringLiteral("newTerminalButton"));
+    QVERIFY(emptyButton);
+    QCOMPARE(view.findChild<QStackedWidget*>()->currentWidget(), emptyButton->parentWidget());
 }
 
 void TestConsoleView::sidebarCollapseEmitsOnlyOnChange()
