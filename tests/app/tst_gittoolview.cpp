@@ -120,6 +120,10 @@ private slots:
     void escapeReturnsToConsole();
     void refreshDropsCommittedFile();
     void refreshKeepsTreeWhenNothingChanged();
+    void closeButtonClosesOpenFile();
+    void refreshKeepsClosedFileClosed();
+    void clickingFileAfterCloseOpensIt();
+    void ctrlF4ClosesOpenFile();
 };
 
 QPushButton* TstGitToolView::button(GitToolView& view, const char* name)
@@ -534,4 +538,95 @@ void TstGitToolView::refreshKeepsTreeWhenNothingChanged()
     QCOMPARE(removed.count(), 0);
     QCOMPARE(reset.count(), 0);
     QCOMPARE(inserted.count(), 0);
+}
+
+void TstGitToolView::closeButtonClosesOpenFile()
+{
+    QTemporaryDir repo;
+    QVERIFY(repo.isValid());
+    makeTreeRepo(repo.path());
+    setFileViewSetting(QStringLiteral("tree"));
+
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", repo.path(), "main"}});
+    waitLoaded(view);
+    QTRY_COMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
+
+    auto* close = view.findChild<QPushButton*>(QStringLiteral("closeFileButton"));
+    QVERIFY(close != nullptr);
+    QVERIFY(!close->isHidden());
+    close->click();
+
+    QVERIFY(view.currentFile().isEmpty());
+    auto* tree = view.findChild<QTreeWidget*>(QStringLiteral("gitTree"));
+    QVERIFY(tree->currentItem() == nullptr);
+    QVERIFY(tree->selectedItems().isEmpty());
+    QVERIFY(close->isHidden());
+    QCOMPARE(view.findChild<QLabel*>(QStringLiteral("gitTab"))->text(), QStringLiteral("Revisão"));
+    QCOMPARE(view.findChild<QLabel*>(QStringLiteral("gitMessage"))->text(),
+             QStringLiteral("Selecione um arquivo para ver o diff"));
+}
+
+void TstGitToolView::refreshKeepsClosedFileClosed()
+{
+    QTemporaryDir repo;
+    QVERIFY(repo.isValid());
+    makeTreeRepo(repo.path());
+    setFileViewSetting(QStringLiteral("tree"));
+
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", repo.path(), "main"}});
+    waitLoaded(view);
+    QTRY_COMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
+    view.findChild<QPushButton*>(QStringLiteral("closeFileButton"))->click();
+
+    writeFile(repo.path() + "/novo.txt", "novo\n");
+    view.refresh();
+    QTRY_COMPARE(view.fileCount(), 4);
+    QVERIFY(view.currentFile().isEmpty());
+    auto* tree = view.findChild<QTreeWidget*>(QStringLiteral("gitTree"));
+    QVERIFY(tree->currentItem() == nullptr);
+    QVERIFY(view.findChild<QPushButton*>(QStringLiteral("closeFileButton"))->isHidden());
+}
+
+void TstGitToolView::clickingFileAfterCloseOpensIt()
+{
+    QTemporaryDir repo;
+    QVERIFY(repo.isValid());
+    makeTreeRepo(repo.path());
+    setFileViewSetting(QStringLiteral("tree"));
+
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", repo.path(), "main"}});
+    waitLoaded(view);
+    QTRY_COMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
+    auto* close = view.findChild<QPushButton*>(QStringLiteral("closeFileButton"));
+    close->click();
+    QVERIFY(close->isHidden());
+
+    auto* tree = view.findChild<QTreeWidget*>(QStringLiteral("gitTree"));
+    QList<QTreeWidgetItem*> found = tree->findItems(QStringLiteral("x.cpp"), Qt::MatchRecursive | Qt::MatchContains);
+    QVERIFY(!found.isEmpty());
+    tree->setCurrentItem(found.first());
+    QTRY_COMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
+    QVERIFY(!close->isHidden());
+}
+
+void TstGitToolView::ctrlF4ClosesOpenFile()
+{
+    QTemporaryDir repo;
+    QVERIFY(repo.isValid());
+    makeTreeRepo(repo.path());
+    setFileViewSetting(QStringLiteral("tree"));
+
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", repo.path(), "main"}});
+    waitLoaded(view);
+    QTRY_COMPARE(view.currentFile(), QStringLiteral("a/b/c/x.cpp"));
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTest::keyClick(&view, Qt::Key_F4, Qt::ControlModifier);
+    QVERIFY(view.currentFile().isEmpty());
+    QVERIFY(view.findChild<QPushButton*>(QStringLiteral("closeFileButton"))->isHidden());
 }

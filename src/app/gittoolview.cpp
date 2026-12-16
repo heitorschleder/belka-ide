@@ -787,6 +787,7 @@ struct GitToolView::Private {
     bool loading = false;
     int targetGeneration = 0;
     int fileGeneration = 0;
+    bool fileClosedByUser = false;
     QList<git::FileChange> changes;
     bool treeMode = true;
     QTimer* pollTimer = nullptr;
@@ -801,6 +802,7 @@ struct GitToolView::Private {
     QLabel* worktreeLabel = nullptr;
     QTreeWidget* tree = nullptr;
     QLabel* tabLabel = nullptr;
+    QPushButton* closeFileButton = nullptr;
     QLabel* pathLabel = nullptr;
     QLabel* fileCountLabel = nullptr;
     QLabel* chunkLabel = nullptr;
@@ -902,6 +904,7 @@ struct GitToolView::Private {
             return;
 
         const QString previousFile = keepFile ? currentFile : QString();
+        fileClosedByUser = false;
         const bool changed = paneId != currentPane;
         currentPane = paneId;
         updateAgentSelector();
@@ -944,6 +947,27 @@ struct GitToolView::Private {
             showMessage(QStringLiteral("Nenhuma alteração"));
         else
             selectPathOrFirst(previousFile);
+        updateControls();
+    }
+
+    void showNoFileSelected()
+    {
+        showMessage(QStringLiteral("Selecione um arquivo para ver o diff"));
+    }
+
+    void closeFile()
+    {
+        if (currentFile.isEmpty())
+            return;
+        fileClosedByUser = true;
+        currentFile.clear();
+        ++fileGeneration;
+        {
+            const QSignalBlocker blocker(tree);
+            tree->setCurrentIndex(QModelIndex());
+            tree->clearSelection();
+        }
+        showNoFileSelected();
         updateControls();
     }
 
@@ -992,6 +1016,9 @@ struct GitToolView::Private {
         if (changes.isEmpty()) {
             currentFile.clear();
             showMessage(QStringLiteral("Nenhuma alteração"));
+        } else if (fileClosedByUser) {
+            currentFile.clear();
+            showNoFileSelected();
         } else if (!item) {
             selectPathOrFirst(previousFile);
         } else {
@@ -1120,8 +1147,13 @@ struct GitToolView::Private {
     {
         const QList<QTreeWidgetItem*> items = fileItems();
         const int row = indexIn(items, currentFile);
+        if (row < 0) {
+            if (step > 0 && !items.isEmpty())
+                selectItem(items.first());
+            return;
+        }
         const int target = row + step;
-        if (row >= 0 && target >= 0 && target < items.size())
+        if (target >= 0 && target < items.size())
             selectItem(items.at(target));
     }
 
@@ -1172,6 +1204,7 @@ struct GitToolView::Private {
 
     void loadFile(const QString& path)
     {
+        fileClosedByUser = false;
         currentFile = path;
         const int fileGen = ++fileGeneration;
         const int targetGen = targetGeneration;
@@ -1304,8 +1337,9 @@ struct GitToolView::Private {
                                     .arg(hex(kDiffCountColor))
                                     .arg(row < 0 ? 0 : row + 1)
                                     .arg(count));
+        closeFileButton->setVisible(!currentFile.isEmpty());
         prevFileButton->setEnabled(row > 0);
-        nextFileButton->setEnabled(row >= 0 && row < count - 1);
+        nextFileButton->setEnabled(row < count - 1);
         markButton->setEnabled(row >= 0);
         nextChunkButton->setEnabled(row >= 0);
         prevChunkButton->setEnabled(documentShown && currentChunk() > 0);
@@ -1459,6 +1493,11 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tabLabel = makeLabel(QString());
     d->tabLabel->setObjectName(QStringLiteral("gitTab"));
     d->tabLabel->setFixedHeight(26);
+    d->closeFileButton = makeIconButton(icons::Icon::WindowClose, QStringLiteral("closeFileButton"),
+                                        QStringLiteral("Fechar arquivo (Ctrl+F4)"));
+    d->closeFileButton->setIconSize(QSize(14, 14));
+    d->closeFileButton->setFixedSize(22, 22);
+    d->closeFileButton->setVisible(false);
     auto* backButton = new QToolButton(diffArea);
     backButton->setObjectName(QStringLiteral("backToConsoleButton"));
     backButton->setText(QStringLiteral("Terminal"));
@@ -1471,6 +1510,8 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     tabRow->addWidget(backButton);
     tabRow->addSpacing(6);
     tabRow->addWidget(d->tabLabel);
+    tabRow->addSpacing(4);
+    tabRow->addWidget(d->closeFileButton);
     tabRow->addStretch(1);
     areaLayout->addLayout(tabRow);
 
@@ -1561,6 +1602,10 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     escape->setContext(Qt::WidgetWithChildrenShortcut);
     connect(escape, &QShortcut::activated, this, requestBack);
+    connect(d->closeFileButton, &QPushButton::clicked, this, [this] { d->closeFile(); });
+    auto* closeShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_F4), this);
+    closeShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(closeShortcut, &QShortcut::activated, this, [this] { d->closeFile(); });
 
     connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::fontSizeChanged, this,
             [this, title] {
