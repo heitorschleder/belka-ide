@@ -143,8 +143,11 @@ private:
             m_grid->removeWidget(entry.card);
         int row = 0;
         int column = 0;
-        for (const Entry& entry : m_cards) {
-            const int span = entry.wide ? columns : 1;
+        for (int i = 0; i < m_cards.size(); ++i) {
+            const Entry& entry = m_cards.at(i);
+            const bool last = i + 1 == m_cards.size();
+            const bool alone = column == 0 && !entry.wide && (last || m_cards.at(i + 1).wide);
+            const int span = (entry.wide || alone) ? columns : 1;
             if (column + span > columns) {
                 ++row;
                 column = 0;

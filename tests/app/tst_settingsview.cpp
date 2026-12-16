@@ -113,6 +113,7 @@ private slots:
     void rightTitleFollowsSection();
     void narrowWindowUsesOneColumn();
     void wideWindowUsesTwoColumns();
+    void loneCardSpansFullWidth();
     void commandBlockDoesNotWrap();
     void screenshotsWhenRequested();
 
@@ -344,7 +345,20 @@ void TstSettingsView::wideWindowUsesTwoColumns()
     QTest::qWait(20);
     QWidget* statusCard = labelWithText(&view, QStringLiteral("Servidor da Belka: desconectado"))->parentWidget();
     QWidget* hooksCard = labelWithText(&view, QStringLiteral("Hooks do Claude Code (opcional)"))->parentWidget();
-    QVERIFY(hooksCard->width() > statusCard->width() * 3 / 2);
+    QCOMPARE(hooksCard->width(), statusCard->width());
+    QVERIFY(statusCard->width() > view.width() / 2);
+}
+
+void TstSettingsView::loneCardSpansFullWidth()
+{
+    app::SettingsView view(nullptr);
+    view.resize(1600, 900);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.showSection(1);
+    QTest::qWait(20);
+    QWidget* serverCard = labelWithText(&view, QStringLiteral("Vale ao reabrir a Belka."))->parentWidget();
+    QVERIFY(serverCard->width() > view.width() / 2);
 }
 
 void TstSettingsView::commandBlockDoesNotWrap()
