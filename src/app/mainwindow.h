@@ -5,6 +5,7 @@
 
 #include <QHash>
 #include <QMainWindow>
+#include <QStringList>
 
 class QLabel;
 class QStackedWidget;
@@ -26,6 +27,9 @@ class ConsoleView;
 class GitToolView;
 class ToolRail;
 class TopBar;
+
+QStringList renameSpaceArgs(const QString& workspaceId, const QString& name);
+QStringList renameAgentArgs(const QString& paneId, const QString& name);
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -50,6 +54,9 @@ private:
     void showSpaceMenu(const QPoint& globalPos);
     void showAbout();
     void createSpace();
+    void renameSpace(const QString& workspaceId);
+    void renameAgent(const QString& paneId);
+    void runHerdrRename(const QStringList& args, const QString& doneMessage);
 
     void onSnapshotChanged();
     void onScanFinished(const QList<git::WorktreeInfo>& results);
