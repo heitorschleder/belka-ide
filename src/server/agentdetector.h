@@ -2,6 +2,7 @@
 
 #include "protocol/protocol.h"
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QString>
 #include <QStringList>
@@ -10,6 +11,8 @@ namespace belka::server {
 
 QString foregroundProcessName(int ptyMasterFd);
 QString agentForProcess(const QString& processName);
+bool commandLineIsClaude(const QStringList& arguments);
+QStringList commandLineFromKernArgs(const QByteArray& buffer);
 protocol::Status claudeStatusFromScreen(const QStringList& screenLines, protocol::Status previous);
 
 class AgentTracker {

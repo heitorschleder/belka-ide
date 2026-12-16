@@ -99,6 +99,52 @@ private slots:
         QCOMPARE(belka::server::agentForProcess(process), agent);
     }
 
+    void commandLineIsClaude_data()
+    {
+        QTest::addColumn<QStringList>("arguments");
+        QTest::addColumn<bool>("claude");
+        QTest::newRow("binary") << QStringList{QStringLiteral("/usr/local/bin/claude")} << true;
+        QTest::newRow("node script") << QStringList{QStringLiteral("node"), QStringLiteral("/opt/x/@anthropic-ai/claude-code/cli.js")} << true;
+        QTest::newRow("other node") << QStringList{QStringLiteral("node"), QStringLiteral("server.js")} << false;
+        QTest::newRow("claude word only") << QStringList{QStringLiteral("claudette")} << false;
+        QTest::newRow("empty") << QStringList() << false;
+    }
+
+    void commandLineIsClaude()
+    {
+        QFETCH(QStringList, arguments);
+        QFETCH(bool, claude);
+        QCOMPARE(belka::server::commandLineIsClaude(arguments), claude);
+    }
+
+    void commandLineFromKernArgs_data()
+    {
+        QTest::addColumn<QByteArray>("buffer");
+        QTest::addColumn<QStringList>("arguments");
+        const QByteArray nul(1, '\0');
+        const auto header = [](int argc) {
+            return QByteArray(reinterpret_cast<const char*>(&argc), sizeof argc);
+        };
+        QTest::newRow("node running claude")
+            << header(2) + QByteArray("/usr/local/bin/node") + nul + nul + QByteArray("node") + nul
+                   + QByteArray("/x/claude") + nul
+            << QStringList{QStringLiteral("node"), QStringLiteral("/x/claude")};
+        QTest::newRow("padding between path and argv")
+            << header(1) + QByteArray("/bin/sh") + nul + nul + nul + nul + QByteArray("sh") + nul
+            << QStringList{QStringLiteral("sh")};
+        QTest::newRow("argc larger than data")
+            << header(5) + QByteArray("/bin/x") + nul + QByteArray("x") + nul
+            << QStringList{QStringLiteral("x")};
+        QTest::newRow("truncated header") << QByteArray(2, '\0') << QStringList();
+    }
+
+    void commandLineFromKernArgs()
+    {
+        QFETCH(QByteArray, buffer);
+        QFETCH(QStringList, arguments);
+        QCOMPARE(belka::server::commandLineFromKernArgs(buffer), arguments);
+    }
+
     void foregroundProcessNameOfSleep()
     {
 #if !defined(Q_OS_LINUX) && !defined(Q_OS_MACOS)
