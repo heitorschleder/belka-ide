@@ -1,6 +1,7 @@
 #include "diff/unifieddiffview.h"
 
 #include "app/theme.h"
+#include "diff/chunkminimap.h"
 #include "diff/codehighlighter.h"
 #include "diff/worddiff.h"
 
@@ -138,6 +139,18 @@ public:
     int firstVisibleLine() const { return lineAtY(0); }
 
     int lineAtY(int y) const { return cursorForPosition(QPoint(0, y)).blockNumber(); }
+
+    int documentYOfLine(double line) const
+    {
+        if (line <= 0) {
+            return 0;
+        }
+        const QTextBlock block = document()->findBlockByNumber(static_cast<int>(line));
+        if (!block.isValid()) {
+            return qRound(document()->documentLayout()->documentSize().height());
+        }
+        return qRound(document()->documentLayout()->blockBoundingRect(block).top());
+    }
 
 protected:
     void paintEvent(QPaintEvent* event) override
@@ -352,10 +365,14 @@ struct UnifiedDiffView::Private {
     UnifiedGutter* gutter = nullptr;
     CodeHighlighter* highlighter = nullptr;
     ChunkOverlay* overlay = nullptr;
+    ChunkMinimap* minimap = nullptr;
 
     void buildRows();
     void applyHighlights();
     void refresh();
+    void setMinimapMarks();
+    void updateMinimapViewport();
+    void scrollToLine(double line);
 };
 
 void UnifiedDiffView::Private::buildRows()
@@ -442,21 +459,51 @@ void UnifiedDiffView::Private::refresh()
     gutter->updateLayout(static_cast<int>(qMax(document.leftLines.size(), document.rightLines.size())));
     applyHighlights();
     editor->verticalScrollBar()->setValue(0);
+    setMinimapMarks();
+    updateMinimapViewport();
     overlay->update();
+}
+
+void UnifiedDiffView::Private::setMinimapMarks()
+{
+    QList<MinimapMark> marks;
+    for (int c = 0; c < document.chunks.size(); ++c) {
+        const Chunk& chunk = document.chunks.at(c);
+        const int size = chunk.leftCount + chunk.rightCount;
+        if (size > 0) {
+            marks.append({chunkFirstRow.at(c), size, chunk.kind, c == currentChunk});
+        }
+    }
+    minimap->setTotalLines(editor->document()->blockCount());
+    minimap->setMarks(std::move(marks));
+}
+
+void UnifiedDiffView::Private::updateMinimapViewport()
+{
+    minimap->setVisibleLines(editor->lineAtY(0), editor->lineAtY(editor->viewport()->height()));
+}
+
+void UnifiedDiffView::Private::scrollToLine(double line)
+{
+    const double half = qMax(1, editor->viewport()->height() / editor->lineHeight()) / 2.0;
+    editor->verticalScrollBar()->setValue(editor->documentYOfLine(qMax(0.0, line - half)));
 }
 
 UnifiedDiffView::UnifiedDiffView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
 {
     d->editor = new DiffEditor(this);
     d->gutter = new UnifiedGutter(d->editor, &d->rows, this);
+    d->minimap = new ChunkMinimap(this);
     d->editor->setObjectName(QStringLiteral("diffEditor"));
     d->gutter->setObjectName(QStringLiteral("lineGutter"));
+    d->minimap->setObjectName(QStringLiteral("minimap"));
 
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(d->gutter);
     layout->addWidget(d->editor, 1);
+    layout->addWidget(d->minimap);
 
     d->overlay = new ChunkOverlay(this);
     d->overlay->setGeometry(rect());
@@ -473,7 +520,14 @@ UnifiedDiffView::UnifiedDiffView(QWidget* parent) : QWidget(parent), d(std::make
 
     connect(d->editor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
         d->gutter->update();
+        d->updateMinimapViewport();
         d->overlay->update();
+    });
+    connect(d->minimap, &ChunkMinimap::lineRequested, this, [this](double line) { d->scrollToLine(line); });
+    new EventTap(d->editor, [this](QEvent* event) {
+        if (event->type() == QEvent::Resize) {
+            d->updateMinimapViewport();
+        }
     });
 
     new EventTap(this, [this](QEvent* event) {
@@ -515,6 +569,7 @@ void UnifiedDiffView::goToChunk(int index)
     }
     d->currentChunk = index;
     d->applyHighlights();
+    d->setMinimapMarks();
     d->overlay->update();
     const int visibleLines = qMax(1, d->editor->viewport()->height() / d->editor->lineHeight());
     d->editor->verticalScrollBar()->setValue(qMax(0, d->chunkFirstRow.at(index) - visibleLines / 3));
