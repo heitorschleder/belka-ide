@@ -36,6 +36,11 @@ public:
     void renameTerminal(const QString& paneId, const QString& name, Done done) override;
     void prompt(const QString& paneId, const QString& text, Done done) override;
 
+    bool supportsPlainTerminals() const override;
+    void restartTerminal(const QString& paneId, bool resume, Done done) override;
+    void closeTerminal(const QString& paneId, Done done) override;
+    void shutdownServer(Done done) override;
+
 private:
     using Reply = std::function<void(const QJsonObject& response)>;
 

@@ -78,6 +78,8 @@ private slots:
     void renameTerminalUpdatesTitle();
     void promptIsRefusedWhenAgentBlocked();
     void attachCommandConnectsTerminalToServer();
+    void closeTerminalRemovesFromSnapshot();
+    void restartTerminalRevivesDeadTerminal();
 };
 
 void TstBelkaBackend::connectsWithEmptySnapshot()
@@ -187,6 +189,48 @@ void TstBelkaBackend::attachCommandConnectsTerminalToServer()
     QTRY_VERIFY(!output.isEmpty());
     pty.write(QByteArrayLiteral("belka-attach\n"));
     QTRY_VERIFY(output.count("belka-attach") >= 2);
+}
+
+void TstBelkaBackend::closeTerminalRemovesFromSnapshot()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+    QString paneId;
+    createShellThrough(*fixture.agentBackend, spaceId, paneId);
+    QTRY_COMPARE(fixture.agentBackend->snapshot().agents.size(), 1);
+
+    bool closed = false;
+    fixture.agentBackend->closeTerminal(paneId, [&closed](bool ok, const QString&, const QString&) { closed = ok; });
+    QTRY_VERIFY(closed);
+    QTRY_VERIFY(fixture.agentBackend->snapshot().agents.isEmpty());
+}
+
+void TstBelkaBackend::restartTerminalRevivesDeadTerminal()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+    QString paneId;
+    createShellThrough(*fixture.agentBackend, spaceId, paneId);
+    QTRY_COMPARE(fixture.agentBackend->snapshot().agents.size(), 1);
+
+    fixture.state->shutdown();
+    bool renamed = false;
+    fixture.agentBackend->renameTerminal(paneId, QStringLiteral("parado"),
+                                         [&renamed](bool ok, const QString&, const QString&) { renamed = ok; });
+    QTRY_VERIFY(renamed);
+    QTRY_VERIFY(!fixture.agentBackend->snapshot().agents.first().alive);
+
+    bool restarted = false;
+    fixture.agentBackend->restartTerminal(paneId, false,
+                                          [&restarted](bool ok, const QString&, const QString&) { restarted = ok; });
+    QTRY_VERIFY(restarted);
+    QTRY_VERIFY(fixture.agentBackend->snapshot().agents.first().alive);
 }
 
 QTEST_MAIN(TstBelkaBackend)
