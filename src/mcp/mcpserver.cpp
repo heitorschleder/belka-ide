@@ -3,6 +3,7 @@
 #include "mcp/boardclient.h"
 #include "protocol/protocol.h"
 
+#include <QHash>
 #include <QJsonDocument>
 #include <QStringList>
 
@@ -74,13 +75,6 @@ QJsonObject tool(const QString& name, const QString& description, QJsonObject pr
                                                          {QStringLiteral("required"), required}}}};
 }
 
-QString noteLine(const protocol::Note& note)
-{
-    const QString tags = note.tags.isEmpty() ? QStringLiteral("sem tags") : note.tags.join(QStringLiteral(", "));
-    const QString assignee = note.assignee.isEmpty() ? QStringLiteral("sem responsável") : note.assignee;
-    return QStringLiteral("[%1] %2 · %3 · %4").arg(note.id, note.title, tags, assignee);
-}
-
 QString requiredString(const QJsonObject& args, const QString& key, QString* error)
 {
     const QString value = args.value(key).toString().trimmed();
@@ -123,6 +117,27 @@ QJsonObject notePatch(const QJsonObject& args)
 }
 
 }
+
+struct McpServer::Actors {
+    QHash<QString, QString> names;
+    QString self;
+
+    QString name(const QString& id) const
+    {
+        const QString label = names.value(id, id);
+        return id == self ? label + QStringLiteral(" (você)") : label;
+    }
+
+    QString author(const QString& id) const
+    {
+        return id == QLatin1String("user") ? QStringLiteral("pessoa") : name(id);
+    }
+
+    QString assignee(const QString& id) const
+    {
+        return id.isEmpty() ? QStringLiteral("ninguém") : name(id);
+    }
+};
 
 McpServer::McpServer(BoardClient* board, QString version)
     : m_board(board)
@@ -197,7 +212,7 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
 
     QJsonArray tools;
     tools.append(tool(QStringLiteral("list_notes"),
-        QStringLiteral("Lista os post-its do quadro, um por linha: [id] título · tags · responsável. Use para ver o que já está anotado antes de criar um post-it repetido."),
+        QStringLiteral("Lista os post-its do quadro, um por linha: [id] título · tags · responsável: nome · autor: nome. Quem é \"pessoa\" foi criado pela pessoa; \"(você)\" é o seu terminal. Use para ver o que já está anotado antes de criar um post-it repetido."),
         listProps, {}));
     tools.append(tool(QStringLiteral("add_note"),
         QStringLiteral("Cria um post-it. Use para anotar uma pendência, ideia ou decisão que não cabe agora, em vez de listá-la no chat."),
@@ -223,11 +238,11 @@ QJsonObject McpServer::callTool(const QJsonValue& id, const QJsonObject& params)
     const QJsonObject args = params.value(QStringLiteral("arguments")).toObject();
     QString text;
     bool isError = false;
-    dispatchTool(name, args, &text, &isError);
+    dispatchTool(name, args, actors(), &text, &isError);
     return response(id, toolResult(text, isError));
 }
 
-void McpServer::dispatchTool(const QString& name, const QJsonObject& args, QString* text, bool* isError) const
+void McpServer::dispatchTool(const QString& name, const QJsonObject& args, const Actors& actors, QString* text, bool* isError) const
 {
     QString error;
     const QString board = boardFor(args, &error);
@@ -236,21 +251,21 @@ void McpServer::dispatchTool(const QString& name, const QJsonObject& args, QStri
         return;
     }
     if (name == QLatin1String("list_notes")) {
-        listNotes(board, args, text, isError);
+        listNotes(board, args, actors, text, isError);
     } else if (name == QLatin1String("add_note")) {
-        addNote(board, args, text, isError);
+        addNote(board, args, actors, text, isError);
     } else if (name == QLatin1String("update_note")) {
-        updateNote(args, text, isError);
+        updateNote(args, actors, text, isError);
     } else if (name == QLatin1String("done_note")) {
         doneNote(args, text, isError);
     } else if (name == QLatin1String("assign_to_me")) {
-        assignToMe(args, text, isError);
+        assignToMe(args, actors, text, isError);
     } else {
         fail(text, isError, QStringLiteral("ferramenta desconhecida: %1").arg(name));
     }
 }
 
-void McpServer::listNotes(const QString& board, const QJsonObject& args, QString* text, bool* isError) const
+void McpServer::listNotes(const QString& board, const QJsonObject& args, const Actors& actors, QString* text, bool* isError) const
 {
     const BoardClient::Reply reply = m_board->request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), board}});
     if (!reply.ok) {
@@ -262,13 +277,13 @@ void McpServer::listNotes(const QString& board, const QJsonObject& args, QString
     for (const QJsonValue& value : reply.result.value(QStringLiteral("notes")).toArray()) {
         const std::optional<protocol::Note> note = protocol::noteFromJson(value.toObject());
         if (note && (tag.isEmpty() || note->tags.contains(tag))) {
-            lines.append(noteLine(*note));
+            lines.append(noteLine(*note, actors));
         }
     }
     *text = lines.isEmpty() ? QStringLiteral("Nenhum post-it.") : lines.join(QLatin1Char('\n'));
 }
 
-void McpServer::addNote(const QString& board, const QJsonObject& args, QString* text, bool* isError) const
+void McpServer::addNote(const QString& board, const QJsonObject& args, const Actors& actors, QString* text, bool* isError) const
 {
     QString error;
     const QString title = requiredString(args, QStringLiteral("title"), &error);
@@ -286,10 +301,10 @@ void McpServer::addNote(const QString& board, const QJsonObject& args, QString* 
         return;
     }
     const std::optional<protocol::Note> note = protocol::noteFromJson(reply.result);
-    *text = note ? QStringLiteral("Post-it criado: %1").arg(noteLine(*note)) : QStringLiteral("Post-it criado.");
+    *text = note ? QStringLiteral("Post-it criado: %1").arg(noteLine(*note, actors)) : QStringLiteral("Post-it criado.");
 }
 
-void McpServer::updateNote(const QJsonObject& args, QString* text, bool* isError) const
+void McpServer::updateNote(const QJsonObject& args, const Actors& actors, QString* text, bool* isError) const
 {
     QString error;
     const QString noteId = requiredString(args, QStringLiteral("id"), &error);
@@ -309,7 +324,7 @@ void McpServer::updateNote(const QJsonObject& args, QString* text, bool* isError
         return;
     }
     const std::optional<protocol::Note> note = protocol::noteFromJson(reply.result);
-    *text = note ? QStringLiteral("Post-it atualizado: %1").arg(noteLine(*note)) : QStringLiteral("Post-it atualizado.");
+    *text = note ? QStringLiteral("Post-it atualizado: %1").arg(noteLine(*note, actors)) : QStringLiteral("Post-it atualizado.");
 }
 
 void McpServer::doneNote(const QJsonObject& args, QString* text, bool* isError) const
@@ -328,7 +343,7 @@ void McpServer::doneNote(const QJsonObject& args, QString* text, bool* isError) 
     *text = QStringLiteral("Post-it %1 marcado como feito e removido do quadro.").arg(noteId);
 }
 
-void McpServer::assignToMe(const QJsonObject& args, QString* text, bool* isError) const
+void McpServer::assignToMe(const QJsonObject& args, const Actors& actors, QString* text, bool* isError) const
 {
     QString error;
     const QString noteId = requiredString(args, QStringLiteral("id"), &error);
@@ -343,7 +358,30 @@ void McpServer::assignToMe(const QJsonObject& args, QString* text, bool* isError
         fail(text, isError, reply.errorMessage);
         return;
     }
-    *text = QStringLiteral("Post-it %1 é seu agora (%2).").arg(noteId, m_board->terminalId());
+    *text = QStringLiteral("Post-it %1 é seu agora (%2).").arg(noteId, actors.names.value(actors.self, actors.self));
+}
+
+QString McpServer::noteLine(const protocol::Note& note, const Actors& actors) const
+{
+    const QString tags = note.tags.isEmpty() ? QStringLiteral("sem tags") : note.tags.join(QStringLiteral(", "));
+    return QStringLiteral("[%1] %2 · %3 · responsável: %4 · autor: %5")
+        .arg(note.id, note.title, tags, actors.assignee(note.assignee), actors.author(note.author));
+}
+
+McpServer::Actors McpServer::actors() const
+{
+    Actors result;
+    result.self = m_board->terminalId();
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("state.snapshot"), {});
+    if (!reply.ok) {
+        return result;
+    }
+    if (const std::optional<protocol::Snapshot> snapshot = protocol::snapshotFromJson(reply.result)) {
+        for (const protocol::Terminal& terminal : snapshot->terminals) {
+            result.names.insert(terminal.id, terminal.name);
+        }
+    }
+    return result;
 }
 
 void McpServer::fail(QString* text, bool* isError, const QString& message)
