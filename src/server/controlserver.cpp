@@ -1,5 +1,6 @@
 #include "server/controlserver.h"
 
+#include "perf/perflog.h"
 #include "protocol/protocol.h"
 #include "server/serverstate.h"
 #include "server/terminalsession.h"
@@ -665,6 +666,7 @@ void ControlServer::identify(QLocalSocket* socket, const QJsonValue& id, const Q
 bool ControlServer::attachTerminal(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& params)
 {
     const QString terminalId = text(params, QStringLiteral("terminalId"));
+    const perf::Span span(QStringLiteral("terminal.open.attach"), terminalId);
     const Result<protocol::Terminal> terminal = m_state->findTerminal(terminalId);
     if (!terminal.ok()) {
         send(socket, envelope(id, fail(terminal.code, terminal.message)));
