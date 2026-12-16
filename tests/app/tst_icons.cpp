@@ -67,17 +67,17 @@ void TstIcons::railClickEmitsSelection()
     ToolRail rail;
     QSignalSpy spy(&rail, &ToolRail::toolSelected);
 
-    QToolButton* channel = nullptr;
+    QToolButton* activity = nullptr;
     for (QToolButton* button : rail.findChildren<QToolButton*>()) {
-        if (button->toolTip() == QStringLiteral("Canal"))
-            channel = button;
+        if (button->toolTip() == QStringLiteral("Atividade"))
+            activity = button;
     }
-    QVERIFY(channel != nullptr);
+    QVERIFY(activity != nullptr);
 
     rail.show();
-    QTest::mouseClick(channel, Qt::LeftButton);
+    QTest::mouseClick(activity, Qt::LeftButton);
     QCOMPARE(spy.count(), 1);
-    QCOMPARE(rail.current(), ToolRail::Tool::Channel);
+    QCOMPARE(rail.current(), ToolRail::Tool::Activity);
 }
 
 void TstIcons::railSnapshotForReview()

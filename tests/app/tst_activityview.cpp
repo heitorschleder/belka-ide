@@ -1,0 +1,451 @@
+#include "app/activityview.h"
+#include "app/toolrail.h"
+#include "backend/agentbackend.h"
+#include "herdr/herdrtypes.h"
+#include "app/theme.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QHBoxLayout>
+#include <QDateTime>
+#include <QFrame>
+#include <QHash>
+#include <QLabel>
+#include <QLayout>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QTest>
+#include <QToolButton>
+
+using belka::app::ActivityView;
+using belka::protocol::Activity;
+namespace herdr = belka::herdr;
+
+namespace {
+
+QString minutesAgo(int minutes)
+{
+    return QDateTime::currentDateTime().addSecs(-minutes * 60).toString(Qt::ISODate);
+}
+
+Activity makeActivity(const QString& id, const QString& terminalId, const QString& text, int minutes,
+                      bool current = false, const QString& author = QStringLiteral("agent"))
+{
+    Activity activity;
+    activity.id = id;
+    activity.terminalId = terminalId;
+    activity.spaceId = QStringLiteral("ws1");
+    activity.text = text;
+    activity.author = author;
+    activity.current = current;
+    activity.createdAt = minutesAgo(minutes);
+    activity.updatedAt = activity.createdAt;
+    return activity;
+}
+
+herdr::Agent makeAgent(const QString& paneId, const QString& title, herdr::AgentStatus status)
+{
+    herdr::Agent agent;
+    agent.paneId = paneId;
+    agent.workspaceId = QStringLiteral("ws1");
+    agent.title = title;
+    agent.agent = QStringLiteral("claude");
+    agent.status = status;
+    agent.cwd = QStringLiteral("/tmp/space");
+    return agent;
+}
+
+herdr::Snapshot makeSnapshot()
+{
+    herdr::Snapshot snapshot;
+    herdr::Workspace workspace;
+    workspace.id = QStringLiteral("ws1");
+    workspace.label = QStringLiteral("meu-projeto");
+    snapshot.workspaces.append(workspace);
+    snapshot.agents.append(makeAgent(QStringLiteral("p1"), QStringLiteral("worker1"), herdr::AgentStatus::Working));
+    snapshot.agents.append(makeAgent(QStringLiteral("p2"), QStringLiteral("worker2"), herdr::AgentStatus::Blocked));
+    snapshot.agents.append(makeAgent(QStringLiteral("p3"), QStringLiteral("worker3"), herdr::AgentStatus::Done));
+    return snapshot;
+}
+
+class FakeActivityBackend : public belka::backend::AgentBackend {
+public:
+    explicit FakeActivityBackend(QObject* parent = nullptr) : AgentBackend(parent) {}
+
+    QString name() const override { return QStringLiteral("fake"); }
+    void start() override {}
+    bool isConnected() const override { return true; }
+    const belka::herdr::Snapshot& snapshot() const override { return m_snapshot; }
+    QStringList attachCommand(const QString&) const override { return {}; }
+    void createSpace(const QString&, const QString&, belka::backend::Done) override {}
+    void renameSpace(const QString&, const QString&, belka::backend::Done) override {}
+    void createTerminal(const QString&, const QString&, const QString&, const QString&,
+                        belka::backend::Done) override {}
+    void renameTerminal(const QString&, const QString&, belka::backend::Done) override {}
+    void prompt(const QString&, const QString&, belka::backend::Done) override {}
+
+    bool supportsActivities() const override { return m_supportsActivities; }
+
+    void listActivities(const QString& spaceId, belka::backend::ActivitiesDone done) override
+    {
+        QList<Activity> result;
+        for (const Activity& activity : activities) {
+            if (activity.spaceId == spaceId)
+                result.append(activity);
+        }
+        done(true, result, {});
+    }
+
+    void createActivity(const QString& terminalId, const QString& text, belka::backend::ActivityDone done) override
+    {
+        Activity created = makeActivity(QStringLiteral("new%1").arg(++m_sequence), terminalId, text, 0, false,
+                                        QStringLiteral("user"));
+        activities.append(created);
+        createdTexts.append(text);
+        done(true, created, {});
+    }
+
+    void doneActivity(const QString& activityId, belka::backend::Done done) override
+    {
+        for (int i = 0; i < activities.size(); ++i) {
+            if (activities.at(i).id != activityId)
+                continue;
+            const QString token = QStringLiteral("undo-%1").arg(activityId);
+            removed.insert(token, activities.takeAt(i));
+            doneIds.append(activityId);
+            done(true, token, {});
+            return;
+        }
+        done(false, {}, QStringLiteral("inexistente"));
+    }
+
+    void undoActivity(const QString& undoToken, belka::backend::ActivityDone done) override
+    {
+        const auto found = removed.find(undoToken);
+        if (found == removed.end()) {
+            done(false, {}, QStringLiteral("token inválido"));
+            return;
+        }
+        const Activity restored = found.value();
+        removed.erase(found);
+        activities.append(restored);
+        done(true, restored, {});
+    }
+
+    void deleteActivity(const QString& activityId, belka::backend::Done done) override
+    {
+        for (int i = 0; i < activities.size(); ++i) {
+            if (activities.at(i).id == activityId) {
+                activities.removeAt(i);
+                deletedIds.append(activityId);
+                done(true, activityId, {});
+                return;
+            }
+        }
+        done(false, {}, QStringLiteral("inexistente"));
+    }
+
+    bool m_supportsActivities = true;
+    herdr::Snapshot m_snapshot;
+    QList<Activity> activities;
+    QStringList createdTexts;
+    QStringList doneIds;
+    QStringList deletedIds;
+    QHash<QString, Activity> removed;
+
+private:
+    int m_sequence = 0;
+};
+
+class TstActivityView : public QObject {
+    Q_OBJECT
+
+private slots:
+    void rendersCardsInAgeOrder();
+    void itemsOldestFirst();
+    void addCreatesActivity();
+    void deleteCallsBackend();
+    void doneShowsUndoAndRestores();
+    void otherAgentUpdatesList();
+    void countTracksActivities();
+    void agentDoneShowsToast();
+    void unsupportedShowsMessage();
+    void screenshotWhenRequested();
+
+private:
+    static void flush();
+    static QList<QFrame*> cardsInOrder(ActivityView& view);
+    static QFrame* cardFor(ActivityView& view, const QString& name);
+    static QStringList itemTexts(QFrame* card);
+    static void setUpSpace(FakeActivityBackend& backend, ActivityView& view);
+    static void seed(FakeActivityBackend& backend);
+};
+
+void TstActivityView::flush()
+{
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+QList<QFrame*> TstActivityView::cardsInOrder(ActivityView& view)
+{
+    QList<QFrame*> cards;
+    auto* host = view.findChild<QWidget*>(QStringLiteral("activityCards"));
+    if (!host || !host->layout())
+        return cards;
+    for (int i = 0; i < host->layout()->count(); ++i) {
+        if (auto* frame = qobject_cast<QFrame*>(host->layout()->itemAt(i)->widget()))
+            cards.append(frame);
+    }
+    return cards;
+}
+
+QFrame* TstActivityView::cardFor(ActivityView& view, const QString& name)
+{
+    for (QFrame* card : cardsInOrder(view)) {
+        auto* label = card->findChild<QLabel*>(QStringLiteral("activityName"));
+        if (label && label->text() == name)
+            return card;
+    }
+    return nullptr;
+}
+
+QStringList TstActivityView::itemTexts(QFrame* card)
+{
+    QStringList texts;
+    if (!card)
+        return texts;
+    for (QWidget* row : card->findChildren<QWidget*>(QStringLiteral("activityItem"))) {
+        if (auto* label = row->findChild<QLabel*>(QStringLiteral("activityItemText")))
+            texts.append(label->text());
+    }
+    return texts;
+}
+
+void TstActivityView::seed(FakeActivityBackend& backend)
+{
+    backend.m_snapshot = makeSnapshot();
+    backend.activities = {
+        makeActivity(QStringLiteral("a1"), QStringLiteral("p1"), QStringLiteral("Validar login"), 10, true),
+        makeActivity(QStringLiteral("a2"), QStringLiteral("p1"), QStringLiteral("Testes do fluxo"), 5),
+        makeActivity(QStringLiteral("a0"), QStringLiteral("p3"), QStringLiteral("Atualizar README"), 30),
+    };
+}
+
+void TstActivityView::setUpSpace(FakeActivityBackend& backend, ActivityView& view)
+{
+    view.setBackend(&backend);
+    view.setSnapshot(backend.m_snapshot);
+    view.selectSpace(QStringLiteral("ws1"));
+    flush();
+}
+
+void TstActivityView::rendersCardsInAgeOrder()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    QStringList names;
+    for (QFrame* card : cardsInOrder(view))
+        names.append(card->findChild<QLabel*>(QStringLiteral("activityName"))->text());
+    QCOMPARE(names, (QStringList{QStringLiteral("worker3"), QStringLiteral("worker1"), QStringLiteral("worker2")}));
+
+    QFrame* idle = cardFor(view, QStringLiteral("worker2"));
+    QVERIFY(idle);
+    auto* empty = idle->findChild<QLabel*>(QStringLiteral("activityEmpty"));
+    QVERIFY(empty);
+    QCOMPARE(empty->text(), QStringLiteral("Nenhuma atividade em andamento."));
+}
+
+void TstActivityView::itemsOldestFirst()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    backend.activities.swapItemsAt(0, 1);
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    QCOMPARE(itemTexts(cardFor(view, QStringLiteral("worker1"))),
+             (QStringList{QStringLiteral("Validar login"), QStringLiteral("Testes do fluxo")}));
+}
+
+void TstActivityView::addCreatesActivity()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    auto* field = cardFor(view, QStringLiteral("worker1"))->findChild<QLineEdit*>(QStringLiteral("activityAdd"));
+    QVERIFY(field);
+    field->setText(QStringLiteral("  Nova tarefa  "));
+    emit field->returnPressed();
+    flush();
+
+    QCOMPARE(backend.createdTexts, QStringList{QStringLiteral("Nova tarefa")});
+    QCOMPARE(static_cast<int>(itemTexts(cardFor(view, QStringLiteral("worker1"))).size()), 3);
+}
+
+void TstActivityView::deleteCallsBackend()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    QWidget* row = cardFor(view, QStringLiteral("worker1"))->findChild<QWidget*>(QStringLiteral("activityItem"));
+    QVERIFY(row);
+    row->findChild<QToolButton*>(QStringLiteral("activityDelete"))->click();
+    flush();
+
+    QCOMPARE(backend.deletedIds, QStringList{QStringLiteral("a1")});
+    QCOMPARE(itemTexts(cardFor(view, QStringLiteral("worker1"))),
+             QStringList{QStringLiteral("Testes do fluxo")});
+}
+
+void TstActivityView::doneShowsUndoAndRestores()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    QWidget* row = cardFor(view, QStringLiteral("worker1"))->findChild<QWidget*>(QStringLiteral("activityItem"));
+    QVERIFY(row);
+    row->findChild<QToolButton*>(QStringLiteral("activityCircle"))->click();
+    flush();
+
+    QCOMPARE(backend.doneIds, QStringList{QStringLiteral("a1")});
+    QCOMPARE(itemTexts(cardFor(view, QStringLiteral("worker1"))),
+             QStringList{QStringLiteral("Testes do fluxo")});
+    auto* undo = view.findChild<QPushButton*>(QStringLiteral("activityUndo"));
+    QVERIFY(undo);
+    QVERIFY(!undo->isHidden());
+    QCOMPARE(view.findChild<QLabel*>(QStringLiteral("activityToastText"))->text(),
+             QStringLiteral("Atividade concluída: Validar login"));
+
+    undo->click();
+    flush();
+
+    QVERIFY(undo->isHidden());
+    QCOMPARE(itemTexts(cardFor(view, QStringLiteral("worker1"))),
+             (QStringList{QStringLiteral("Validar login"), QStringLiteral("Testes do fluxo")}));
+}
+
+void TstActivityView::otherAgentUpdatesList()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    emit backend.activityChanged(makeActivity(QStringLiteral("b1"), QStringLiteral("p2"),
+                                              QStringLiteral("Gerar CSV"), 2, true));
+    flush();
+
+    QCOMPARE(itemTexts(cardFor(view, QStringLiteral("worker2"))), QStringList{QStringLiteral("Gerar CSV")});
+    QCOMPARE(static_cast<int>(itemTexts(cardFor(view, QStringLiteral("worker1"))).size()), 2);
+}
+
+void TstActivityView::countTracksActivities()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    QSignalSpy counts(&view, &ActivityView::countChanged);
+    setUpSpace(backend, view);
+
+    QVERIFY(!counts.isEmpty());
+    QCOMPARE(counts.last().first().toInt(), 3);
+
+    emit backend.activityRemoved(QStringLiteral("a2"), QStringLiteral("p1"), QStringLiteral("Testes do fluxo"),
+                                 QString());
+    QCOMPARE(counts.last().first().toInt(), 2);
+}
+
+void TstActivityView::agentDoneShowsToast()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    QSignalSpy done(&view, &ActivityView::agentActivityDone);
+    QSignalSpy attention(&view, &ActivityView::attentionChanged);
+    setUpSpace(backend, view);
+
+    emit backend.activityRemoved(QStringLiteral("a1"), QStringLiteral("p1"), QStringLiteral("Validar login"),
+                                 QStringLiteral("p2"));
+
+    QCOMPARE(done.count(), 1);
+    QCOMPARE(done.first().first().toString(), QStringLiteral("worker2 concluiu: Validar login"));
+    QCOMPARE(attention.count(), 1);
+    QCOMPARE(attention.first().first().toBool(), true);
+
+    view.setActive(true);
+    QCOMPARE(attention.last().first().toBool(), false);
+    QCOMPARE(view.findChild<QLabel*>(QStringLiteral("activityToastText"))->text(),
+             QStringLiteral("worker2 concluiu: Validar login"));
+}
+
+void TstActivityView::unsupportedShowsMessage()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    backend.m_supportsActivities = false;
+    ActivityView view;
+    QSignalSpy counts(&view, &ActivityView::countChanged);
+    setUpSpace(backend, view);
+
+    auto* message = view.findChild<QLabel*>(QStringLiteral("activityUnsupported"));
+    QVERIFY(message);
+    QVERIFY(!message->isHidden());
+    QCOMPARE(message->text(), QStringLiteral("A Atividade precisa do servidor da Belka."));
+    QCOMPARE(counts.last().first().toInt(), 0);
+}
+
+void TstActivityView::screenshotWhenRequested()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SHOT_DIR");
+    if (dir.isEmpty() || !QDir(dir).exists())
+        QSKIP("defina BELKA_SHOT_DIR para gerar as imagens");
+
+    belka::theme::loadBundledFonts();
+    for (const bool supported : {true, false}) {
+        FakeActivityBackend backend;
+        seed(backend);
+        backend.m_supportsActivities = supported;
+        QWidget window;
+        window.setFont(belka::theme::uiFont());
+        window.setStyleSheet(QStringLiteral("QWidget { background: #26282C; }"));
+        auto* row = new QHBoxLayout(&window);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(0);
+        belka::app::ToolRail rail;
+        rail.setCurrent(belka::app::ToolRail::Tool::Activity);
+        rail.setBadge(belka::app::ToolRail::Tool::Activity, supported ? 3 : 0, belka::theme::accent);
+        ActivityView view;
+        row->addWidget(&rail);
+        row->addWidget(&view, 1);
+        view.setBackend(&backend);
+        view.setSnapshot(backend.m_snapshot);
+        view.selectSpace(QStringLiteral("ws1"));
+        view.setWorktrees({
+            {QStringLiteral("p1"), {QStringLiteral("/home/dev/meu-projeto/.worktrees/login/app"), QStringLiteral("feat/login"), 6}},
+            {QStringLiteral("p2"), {QStringLiteral("/home/dev/meu-projeto/.worktrees/relatorio/api"), QStringLiteral("feat/relatorio"), 3}},
+            {QStringLiteral("p3"), {QStringLiteral("/home/dev/meu-projeto/.worktrees/docs/app"), QStringLiteral("feat/docs"), 0}},
+        });
+        view.setActive(true);
+        window.resize(1440, 900);
+        window.show();
+        QTest::qWait(200);
+        flush();
+        const QString name = supported ? QStringLiteral("109-atividade.png") : QStringLiteral("109-atividade-sem-suporte.png");
+        QVERIFY(window.grab().save(QDir(dir).filePath(name)));
+    }
+}
+
+}
+
+QTEST_MAIN(TstActivityView)
+#include "tst_activityview.moc"

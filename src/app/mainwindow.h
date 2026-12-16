@@ -25,6 +25,7 @@ class ReviewSession;
 
 namespace belka::app {
 
+class ActivityView;
 class BoardView;
 class ConsoleView;
 class GitToolView;
@@ -38,7 +39,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    enum class Tool { Console, Git, Channel, Board, Settings };
+    enum class Tool { Console, Git, Activity, Board, Settings };
 
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
@@ -51,7 +52,6 @@ protected:
     void changeEvent(QEvent* event) override;
 
 private:
-    QWidget* buildPlaceholder(const QString& title, const QString& subtitle);
     void buildStatusBar();
     void connectHerdr();
     void connectReview();
@@ -97,6 +97,7 @@ private:
     review::ReviewSender* m_sender = nullptr;
 
     ConsoleView* m_console = nullptr;
+    ActivityView* m_activity = nullptr;
     BoardView* m_board = nullptr;
     GitToolView* m_git = nullptr;
     SettingsView* m_settings = nullptr;
