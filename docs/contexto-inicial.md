@@ -36,7 +36,7 @@ Critério de sucesso: ser a ferramenta que o autor usa todo dia no lugar do herd
 6. **Comentário de revisão fica pendente até ser enviado.** No envio, a pessoa escolhe o destino: prompt para o agente (`herdr agent prompt <pane>`) ou comentários inline no PR (`gh api`, um por linha). Enviando para o agente, a IDE volta ao terminal dele.
 7. **Logos:** o logo 1 (Clássico) é o ícone do app; o logo 5 (Órbita) é o logo de vitrine (janela Sobre, README, tela de abertura). Detalhes em *Identidade visual*.
 8. **Terminal: libvterm com desenho próprio; licença MIT.** Decidido em 15/12/2026. O QTermWidget saiu porque a licença dele pode forçar GPL.
-10. **O herdr é dependência obrigatória e externa.** Decidido em 15/12/2026: a Belka não empacota o herdr; sem ele, o Console explica o que falta (não instalado ou não rodando) e aponta para herdr.dev. Distribuição para Linux em AppImage, gerado pelo workflow `release.yml` a cada tag `v*`; scripts em `scripts/`.
+10. **Servidor de terminais próprio, herdr opcional.** Até 16/12/2026 o herdr era dependência obrigatória e externa. Desde a V2, a Belka traz o `belka-server` (sobe sozinho, mantém os terminais vivos com a janela fechada) e ele é o padrão; o herdr fica como opção nas configurações, com "Importar do herdr". Distribuição para Linux em AppImage e macOS em `.dmg` sem assinatura, pelo `release.yml` a cada tag `v*`; scripts em `scripts/`.
 9. **Até a V1 funcionar, o merge na `main` é local, sem PR.** O coordenador revisa e faz o merge. Depois da V1, o trabalho passa a entrar por PR. Modo de trabalho completo em `docs/plano-v1.md`.
 
 ## Layout da V1 (aprovado)

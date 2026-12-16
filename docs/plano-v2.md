@@ -1,6 +1,8 @@
 # Plano da V2: servidor próprio no lugar do herdr
 
-Aprovado em 16/12/2026. Objetivo: a Belka funcionar sem o herdr, para a pessoa abandonar o herdr no terminal. A ideia está em `proximas-features.md` (V2); aqui fica o desenho e a ordem de construção.
+Aprovado em 16/12/2026.
+
+**Andamento (16/12/2026):** fases A, B e C entregues; servidor da Belka é o padrão. Falta a fase D (uso real por alguns dias, depois remover o `HerdrBackend`). Objetivo: a Belka funcionar sem o herdr, para a pessoa abandonar o herdr no terminal. A ideia está em `proximas-features.md` (V2); aqui fica o desenho e a ordem de construção.
 
 ## O que o servidor substitui
 
