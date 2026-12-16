@@ -215,6 +215,11 @@ void closedTerminalSelectsNextOrEmpty();
     void headerSeparatorIsThin();
     void spaceBarHasNewSpaceOnly();
     void newSpaceButtonRequestsSpace();
+    void noSpacesShowsCreateButton();
+    void plusTerminalTracksSpace();
+    void emptyStatesSnapshot70();
+    void noTabSelectedWithoutTerminal();
+    void noSpacesHidesShellTab();
     void fontSizeChangeKeepsConsoleUsable();
     void herdrNotInstalledShowsEmptyState();
     void herdrNotRunningHasNoLink();
@@ -260,7 +265,7 @@ void TestConsoleView::initialSelection()
     QCOMPARE(tabs->tabText(0), QStringLiteral("alpha"));
     QCOMPARE(tabs->tabText(1), QStringLiteral("beta"));
     QCOMPARE(tabs->tabText(2), QStringLiteral("Shell local"));
-    QCOMPARE(tabs->tabText(3), QStringLiteral("+"));
+    QCOMPARE(tabs->tabText(3), QStringLiteral("+ Terminal"));
     QVERIFY(tabs->isTabEnabled(3));
 
     QSignalSpy newAgentSpy(&view, &ConsoleView::newAgentRequested);
@@ -286,7 +291,7 @@ void TestConsoleView::selectWorkspaceSwitchesTabsAndBanner()
     QCOMPARE(tabs->count(), 3);
     QCOMPARE(tabs->tabText(0), QStringLiteral("delta"));
     QCOMPARE(tabs->tabText(1), QStringLiteral("Shell local"));
-    QCOMPARE(tabs->tabText(2), QStringLiteral("+"));
+    QCOMPARE(tabs->tabText(2), QStringLiteral("+ Terminal"));
     QCOMPARE(view.currentPaneId(), QStringLiteral("w2:p1"));
 
     QLabel* banner = findLabel(&view, QStringLiteral("Agente aguardando"));
@@ -992,9 +997,12 @@ void TestConsoleView::spaceBarHasNewSpaceOnly()
 
     QVERIFY(findLabel(&view, QStringLiteral("novo")) == nullptr);
     QVERIFY(findLabel(&view, QStringLiteral("menu")) == nullptr);
+    QVERIFY(view.findChild<QWidget*>(QStringLiteral("sidebarFooter")) == nullptr);
+    QVERIFY(findLabel(&view, QStringLiteral("Spaces")));
     auto* button = view.findChild<QToolButton*>(QStringLiteral("newSpaceButton"));
     QVERIFY(button);
-    QCOMPARE(button->text(), QStringLiteral("+ Novo space"));
+    QCOMPARE(button->text(), QStringLiteral("+"));
+    QCOMPARE(button->toolTip(), QStringLiteral("Novo space"));
 }
 
 void TestConsoleView::newSpaceButtonRequestsSpace()
@@ -1008,6 +1016,99 @@ void TestConsoleView::newSpaceButtonRequestsSpace()
     QSignalSpy spy(&view, &ConsoleView::newSpaceRequested);
     QTest::mouseClick(button, Qt::LeftButton);
     QCOMPARE(spy.count(), 1);
+}
+
+void TestConsoleView::noSpacesShowsCreateButton()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(herdr::Snapshot{});
+
+    QVERIFY(findLabel(&view, QStringLiteral("Nenhum space ainda")));
+    auto* button = view.findChild<QPushButton*>(QStringLiteral("createSpaceButton"));
+    QVERIFY(button);
+    QSignalSpy spy(&view, &ConsoleView::newSpaceRequested);
+    button->click();
+    QCOMPARE(spy.count(), 1);
+}
+
+void TestConsoleView::plusTerminalTracksSpace()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(herdr::Snapshot{});
+    auto* plus = view.findChild<QToolButton*>(QStringLiteral("tabStripPlus"));
+    QVERIFY(plus);
+    QVERIFY(!plus->isEnabled());
+
+    view.setSnapshot(makeSnapshot());
+    auto* tabs = view.findChild<QTabBar*>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->tabText(tabs->count() - 1), QStringLiteral("+ Terminal"));
+    QVERIFY(tabs->isTabEnabled(tabs->count() - 1));
+}
+
+void TestConsoleView::noTabSelectedWithoutTerminal()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makePlainSnapshot());
+    view.selectWorkspace(QStringLiteral("w3"));
+    auto* tabs = view.findChild<QTabBar*>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->count(), 0);
+    QCOMPARE(tabs->currentIndex(), -1);
+    auto* plus = view.findChild<QToolButton*>(QStringLiteral("tabStripPlus"));
+    QVERIFY(plus);
+    QVERIFY(plus->isVisibleTo(&view));
+    QCOMPARE(plus->text(), QStringLiteral("+ Terminal"));
+    QVERIFY(plus->isEnabled());
+}
+
+void TestConsoleView::noSpacesHidesShellTab()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(herdr::Snapshot{});
+    auto* tabs = view.findChild<QTabBar*>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->count(), 0);
+    auto* plus = view.findChild<QToolButton*>(QStringLiteral("tabStripPlus"));
+    QVERIFY(plus);
+    QVERIFY(!plus->isEnabled());
+}
+
+void TestConsoleView::emptyStatesSnapshot70()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar os PNGs dos estados vazios do Console");
+
+    FakeBackend backend;
+    {
+        ConsoleView view;
+        view.setAttachEnabled(false);
+        view.setSnapshot(herdr::Snapshot{});
+        view.resize(1200, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QTest::qWait(50);
+        QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("70-sem-space.png"))));
+    }
+    {
+        ConsoleView view;
+        view.setAttachEnabled(false);
+        view.setBackend(&backend);
+        view.setSnapshot(makePlainSnapshot());
+        view.selectWorkspace(QStringLiteral("w3"));
+        view.resize(1200, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QTest::qWait(50);
+        QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("70-space-sem-terminal.png"))));
+    }
 }
 
 void TestConsoleView::fontSizeChangeKeepsConsoleUsable()

@@ -28,6 +28,7 @@
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QSizePolicy>
 #include <QStackedWidget>
 #include <QStringList>
 #include <QStyledItemDelegate>
@@ -109,7 +110,6 @@ QString consoleStyleSheet()
     return QStringLiteral(R"(
         QWidget#console { background: %1; }
         QWidget#sidebar, QWidget#collapsedStrip, QWidget#terminalFrame { background: %2; }
-        QWidget#sidebarFooter { border-top: 1px solid %4; }
         QTreeWidget#consoleTree { background: %2; color: #C8CCD4; border: none; outline: 0; }
         QTreeWidget#consoleTree::branch { image: none; border-image: none; background: transparent; }
         QTreeWidget#consoleTree QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
@@ -121,10 +121,14 @@ QString consoleStyleSheet()
         QWidget#headerSeparator { background: %4; }
         QToolButton#sidebarToggle { background: transparent; border: none; border-radius: 4px; }
         QToolButton#sidebarToggle:hover { background: %6; }
-        QToolButton#newSpaceButton { background: transparent; color: #9DA0A8; border: none; border-radius: 4px; padding: 2px 6px; }
+        QToolButton#newSpaceButton { background: transparent; color: #9DA0A8; border: none; border-radius: 4px; padding: 0; }
         QToolButton#newSpaceButton:hover { background: %6; color: #DFE1E5; }
         QWidget#tabStrip { background: %2; border-bottom: 1px solid %4; }
         QTabBar#consoleTabs { background: transparent; border: none; }
+        QToolButton#tabStripPlus { background: transparent; color: #9DA0A8; border: none; border-radius: 4px;
+                                   padding: 2px 12px; margin: 4px 2px; }
+        QToolButton#tabStripPlus:hover:enabled { background: %6; color: #DFE1E5; }
+        QToolButton#tabStripPlus:disabled { color: #5C616B; }
         QTabBar#consoleTabs::tab { background: transparent; color: #9DA0A8; padding: 0 12px; margin: 4px 2px;
                                    height: 23px; border: none; border-radius: 4px; }
         QTabBar#consoleTabs::tab:hover:!selected { background: %6; }
@@ -139,6 +143,7 @@ QString consoleStyleSheet()
         QPushButton#reviewButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
         QLabel#emptyTitle { color: #DFE1E5; font-size: %10px; font-weight: bold; }
         QLabel#emptyText { color: #9DA0A8; font-size: %11px; }
+        QPushButton#createSpaceButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
         QPushButton#newTerminalButton, QPushButton#reopenButton, QPushButton#deadResume { background: transparent; color: #C8CCD4;
                                       border: 1px solid #4A5466; border-radius: 4px; padding: 4px 12px; }
         QPushButton#newTerminalButton:hover, QPushButton#reopenButton:hover, QPushButton#deadResume:hover { background: %6; }
@@ -282,20 +287,12 @@ QToolButton* newSpaceButton()
 {
     auto* button = new QToolButton;
     button->setObjectName(QStringLiteral("newSpaceButton"));
-    button->setText(QStringLiteral("+ Novo space"));
-    button->setFont(theme::monoFont(10));
+    button->setText(QStringLiteral("+"));
+    button->setToolTip(QStringLiteral("Novo space"));
+    button->setFont(theme::monoFont(14));
+    button->setFixedSize(24, 24);
     button->setCursor(Qt::PointingHandCursor);
     return button;
-}
-
-QWidget* spaceActionBar(QToolButton* newSpace)
-{
-    auto* bar = styledWidget(QStringLiteral("sidebarFooter"));
-    auto* layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(12, 6, 12, 6);
-    layout->addWidget(newSpace);
-    layout->addStretch();
-    return bar;
 }
 
 QPixmap chevronPixmap(bool collapsed)
@@ -633,6 +630,7 @@ struct ConsoleView::Private {
     QToolButton* newSpace = nullptr;
     ConsoleTree* tree = nullptr;
     QTabBar* tabs = nullptr;
+    QToolButton* plusButton = nullptr;
     QLabel* blockedBanner = nullptr;
     QWidget* shellBanner = nullptr;
     QToolButton* shellBannerClose = nullptr;
@@ -645,6 +643,7 @@ struct ConsoleView::Private {
     QWidget* emptyState = nullptr;
     backend::AgentBackend* agentBackend = nullptr;
     QWidget* noTerminals = nullptr;
+    QWidget* noSpaces = nullptr;
     QHash<QString, QWidget*> deadViews;
     QLabel* emptyTitle = nullptr;
     QLabel* emptyText = nullptr;
@@ -801,9 +800,10 @@ struct ConsoleView::Private {
         q->setFont(theme::uiFont());
         q->setStyleSheet(consoleStyleSheet());
         tabs->setFont(theme::monoFont(10));
+        plusButton->setFont(theme::monoFont(10));
         reviewLabel->setFont(theme::monoFont(10));
         reviewButton->setFont(theme::monoFont(10));
-        newSpace->setFont(theme::monoFont(10));
+        newSpace->setFont(theme::monoFont(14));
         for (terminal::TerminalWidget* term : q->findChildren<terminal::TerminalWidget*>())
             term->setFont(theme::monoFont(10));
         refresh();
@@ -1106,21 +1106,30 @@ struct ConsoleView::Private {
                 current = index;
         }
         int term = -1;
-        if (!plain()) {
+        if (!plain() && !workspaceId.isEmpty()) {
             term = tabs->addTab(QStringLiteral("Shell local"));
             tabs->setTabData(term, QString());
         }
-        const int plus = tabs->addTab(QStringLiteral("+"));
-        tabs->setTabData(plus, QStringLiteral("+"));
-        tabs->setTabToolTip(plus, QStringLiteral("Novo agente"));
+        const bool plusAsTab = !paneId.isEmpty() || term >= 0;
+        if (plusAsTab) {
+            const int plus = tabs->addTab(QStringLiteral("+ Terminal"));
+            tabs->setTabData(plus, QStringLiteral("+"));
+            tabs->setTabToolTip(plus, QStringLiteral("Novo terminal neste space"));
+            tabs->setTabEnabled(plus, !workspaceId.isEmpty());
+        }
+        plusButton->setVisible(!plusAsTab);
+        plusButton->setEnabled(!workspaceId.isEmpty());
         tabs->setCurrentIndex(paneId.isEmpty() ? term : current);
+        tabs->setVisible(tabs->count() > 0);
     }
 
     void showCurrent()
     {
         const herdr::Agent* current = agent(paneId);
         QWidget* view = nullptr;
-        if (paneId.isEmpty()) {
+        if (snapshot.workspaces.isEmpty()) {
+            view = noSpacesView();
+        } else if (paneId.isEmpty()) {
             if (!plain())
                 view = shellView(workspaceId);
             else if (hasWorkspace(workspaceId))
@@ -1140,7 +1149,7 @@ struct ConsoleView::Private {
         const bool live = herdrState == ConsoleView::HerdrState::Connected;
         blockedBanner->setVisible(live && current && current->status == herdr::AgentStatus::Blocked);
 
-        shellBanner->setVisible(!plain() && paneId.isEmpty() && view && !shellNoticeDismissed);
+        shellBanner->setVisible(!plain() && paneId.isEmpty() && hasWorkspace(workspaceId) && !shellNoticeDismissed);
 
         const int changes = changeCounts.value(paneId);
         const bool showReview = live && current && changes > 0;
@@ -1180,6 +1189,33 @@ struct ConsoleView::Private {
         shellViews.insert(ws, view);
         views->addWidget(view);
         return view;
+    }
+
+    QWidget* noSpacesView()
+    {
+        if (noSpaces)
+            return noSpaces;
+        noSpaces = new QWidget;
+        auto* layout = new QVBoxLayout(noSpaces);
+        layout->setContentsMargins(24, 24, 24, 24);
+        layout->setSpacing(10);
+        auto* title = new QLabel(QStringLiteral("Nenhum space ainda"));
+        title->setObjectName(QStringLiteral("emptyTitle"));
+        title->setAlignment(Qt::AlignCenter);
+        auto* hint = new QLabel(QStringLiteral("Um space agrupa os terminais de um projeto."));
+        hint->setObjectName(QStringLiteral("emptyText"));
+        hint->setAlignment(Qt::AlignCenter);
+        auto* create = new QPushButton(QStringLiteral("Criar space"));
+        create->setObjectName(QStringLiteral("createSpaceButton"));
+        create->setCursor(Qt::PointingHandCursor);
+        layout->addStretch(1);
+        layout->addWidget(title);
+        layout->addWidget(hint);
+        layout->addWidget(create, 0, Qt::AlignHCenter);
+        layout->addStretch(1);
+        QObject::connect(create, &QPushButton::clicked, noSpaces, [this] { emit q->newSpaceRequested(); });
+        views->addWidget(noSpaces);
+        return noSpaces;
     }
 
     QWidget* noTerminalsView()
@@ -1325,10 +1361,12 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     auto* islandHeader = styledWidget(QStringLiteral("consoleHeader"));
     auto* headerLayout = new QHBoxLayout(islandHeader);
     headerLayout->setContentsMargins(12, 8, 6, 8);
-    auto* islandTitle = new QLabel(QStringLiteral("Console"));
+    auto* islandTitle = new QLabel(QStringLiteral("Spaces"));
     islandTitle->setObjectName(QStringLiteral("islandTitle"));
     headerLayout->addWidget(islandTitle);
     headerLayout->addStretch();
+    d->newSpace = newSpaceButton();
+    headerLayout->addWidget(d->newSpace);
     sideLayout->addWidget(islandHeader);
 
     auto* separatorHolder = new QWidget;
@@ -1354,9 +1392,6 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tree->setItemDelegate(new TreeRowDelegate(d->tree));
     d->tree->setContextMenuPolicy(Qt::CustomContextMenu);
     sideLayout->addWidget(d->tree, 1);
-
-    d->newSpace = newSpaceButton();
-    sideLayout->addWidget(spaceActionBar(d->newSpace));
 
     d->collapsedStrip = styledWidget(QStringLiteral("collapsedStrip"));
     d->collapsedStrip->setFixedWidth(kCollapsedWidth);
@@ -1385,6 +1420,15 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     tabStripLayout->setContentsMargins(0, 0, 0, 0);
     tabStripLayout->setSpacing(0);
     tabStripLayout->addWidget(d->tabs);
+    d->plusButton = new QToolButton;
+    d->plusButton->setObjectName(QStringLiteral("tabStripPlus"));
+    d->plusButton->setFont(theme::monoFont(10));
+    d->plusButton->setText(QStringLiteral("+ Terminal"));
+    d->plusButton->setToolTip(QStringLiteral("Novo terminal neste space"));
+    d->plusButton->setCursor(Qt::PointingHandCursor);
+    d->plusButton->setVisible(false);
+    tabStripLayout->addWidget(d->plusButton);
+    tabStripLayout->addStretch();
     mainLayout->addWidget(d->tabStrip);
 
     d->blockedBanner = new QLabel(QStringLiteral("Agente aguardando permissão. Responda no próprio terminal."));
@@ -1531,6 +1575,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
                 }
                 selectAgent(data);
             });
+    connect(d->plusButton, &QToolButton::clicked, this, [this] { emit newAgentRequested(d->workspaceId); });
     connect(d->reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
     connect(d->shellBannerClose, &QToolButton::clicked, this, [this] {
         d->shellNoticeDismissed = true;
