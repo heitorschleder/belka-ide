@@ -107,7 +107,7 @@ Ao anexar, o servidor manda bytes que, aplicados num terminal limpo do mesmo tam
 
 ## Pastas de worktree do space
 
-Decidido em 16/12/2026. `Space.worktreePatterns` é uma lista de padrões glob relativos ao `cwd` do space (ex.: `.worktrees/*/*`, `../belka-ide-wt/*`) que dizem onde ficam as worktrees dos agentes daquele space. A aba Git lista essas worktrees. Lista vazia: a janela procura sozinha (`.worktrees/*/*`, `.worktrees/*`, `../<nome-da-pasta>-wt/*` e o `git worktree list` de cada repositório achado na pasta e nos padrões). Mudar pelo `space.configure` (só a janela; agente identificado recebe `forbidden`), que emite `space.updated`.
+A janela não descobre mais worktrees sozinha: a aba Git lista só as worktrees que os agentes informam pelo `set_worktree` (ver *Worktrees dos agentes* e `docs/plano-worktree-mcp.md`). `Space.worktreePatterns` continua guardado no servidor e editável pelo `space.configure` e pela tela de configuração do space, mas hoje não é usado para listar worktrees.
 
 ## Escopo por space
 
