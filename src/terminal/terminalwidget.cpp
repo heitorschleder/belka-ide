@@ -1,6 +1,7 @@
 #include "terminal/terminalwidget.h"
 
 #include "terminal/pty.h"
+#include "perf/perflog.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -741,6 +742,9 @@ struct TerminalWidget::Private {
     QByteArray pending;
     QRegion dirty;
     QElapsedTimer sinceFrame;
+    QElapsedTimer openTimer;
+    bool openBytesPending = false;
+    bool openPaintPending = false;
     bool fullDirty = false;
     bool processScheduled = false;
     bool framePending = false;
@@ -1006,8 +1010,18 @@ bool TerminalWidget::start(const QString& program, const QStringList& arguments,
 {
     delete d->pty;
     d->pty = new Pty(this);
-    connect(d->pty, &Pty::dataReceived, this, [this](const QByteArray& bytes) { d->queue(bytes); });
+    connect(d->pty, &Pty::dataReceived, this, [this](const QByteArray& bytes) {
+        if (d->openBytesPending) {
+            d->openBytesPending = false;
+            d->openPaintPending = true;
+            perf::logElapsed(QStringLiteral("terminal.open.firstbytes"), d->openTimer);
+        }
+        d->queue(bytes);
+    });
     connect(d->pty, &Pty::finished, this, &TerminalWidget::finished);
+    d->openTimer.start();
+    d->openBytesPending = true;
+    d->openPaintPending = false;
     return d->pty->start(program, arguments, workingDirectory, QSize(d->cols, d->rows));
 }
 
@@ -1094,6 +1108,10 @@ void TerminalWidget::paintEvent(QPaintEvent* event)
 {
     static perf::Rate paintRate(QStringLiteral("terminal.paint"));
     const perf::RateSpan paintSpan(paintRate);
+    if (d->openPaintPending) {
+        d->openPaintPending = false;
+        perf::logElapsed(QStringLiteral("terminal.open.firstpaint"), d->openTimer);
+    }
     QPainter painter(this);
     painter.setRenderHint(QPainter::TextAntialiasing);
     const QRect dirty = event->rect();

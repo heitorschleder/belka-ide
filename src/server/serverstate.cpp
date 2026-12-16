@@ -1,3 +1,4 @@
+#include "perf/perflog.h"
 #include "server/serverstate.h"
 
 #include "server/serverlog.h"
@@ -331,6 +332,7 @@ Result<protocol::Terminal> ServerState::createTerminal(const QString& spaceId, c
                                                        const QStringList& command, int cols, int rows)
 {
     using R = Result<protocol::Terminal>;
+    const perf::Span span(QStringLiteral("terminal.open.create"), name);
     if (!m_spaces.contains(spaceId)) {
         return R::failure(QStringLiteral("not_found"), QStringLiteral("space não encontrado"));
     }
@@ -1113,6 +1115,7 @@ TerminalSession* ServerState::launch(const protocol::Terminal& terminal, const Q
     const QStringList environment {QStringLiteral("BELKA_TERMINAL_ID=") + terminalId,
                                    QStringLiteral("BELKA_SOCKET_PATH=") + m_socketPath,
                                    QStringLiteral("BELKA_TERMINAL_TOKEN=") + QString::fromLatin1(token)};
+    const perf::Span spawnSpan(QStringLiteral("terminal.open.spawn"), terminalId);
     if (!session->start({defaultShell()}, terminal.cwd, QSize(terminal.cols, terminal.rows), environment)) {
         delete session;
         log(QStringLiteral("falha ao abrir terminal %1").arg(terminalId));

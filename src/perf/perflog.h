@@ -51,6 +51,16 @@ inline double threadCpuMs()
     return static_cast<double>(ts.tv_sec) * 1000.0 + static_cast<double>(ts.tv_nsec) / 1e6;
 }
 
+inline void logElapsed(const QString& label, const QElapsedTimer& timer, const QString& detail = {})
+{
+    if (!enabled())
+        return;
+    write(QStringLiteral("span\t%1\twall_ms=%2\tcpu_ms=0.00\t%3")
+              .arg(label)
+              .arg(static_cast<double>(timer.nsecsElapsed()) / 1e6, 0, 'f', 2)
+              .arg(detail));
+}
+
 class Span {
 public:
     explicit Span(QString label, QString detail = {})

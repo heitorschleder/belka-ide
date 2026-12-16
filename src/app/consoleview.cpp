@@ -2,6 +2,7 @@
 
 #include "backend/agentbackend.h"
 #include "herdr/herdrtypes.h"
+#include "perf/perflog.h"
 #include "icons.h"
 #include "island.h"
 #include "terminal/terminalwidget.h"
@@ -332,7 +333,10 @@ QWidget* makeTerminal(const QString& program, const QStringList& arguments, cons
 {
     auto* terminal = new terminal::TerminalWidget;
     terminal->setFont(theme::monoFont(10));
-    terminal->start(program, arguments, cwd);
+    {
+        const perf::Span span(QStringLiteral("terminal.open.client.start"), program);
+        terminal->start(program, arguments, cwd);
+    }
     return framed(terminal);
 }
 
