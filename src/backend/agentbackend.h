@@ -13,6 +13,8 @@ namespace belka::backend {
 
 using NotesDone = std::function<void(bool ok, const QList<protocol::Note>& notes, const QString& error)>;
 using NoteDone = std::function<void(bool ok, const protocol::Note& note, const QString& error)>;
+using ActivitiesDone = std::function<void(bool ok, const QList<protocol::Activity>& activities, const QString& error)>;
+using ActivityDone = std::function<void(bool ok, const protocol::Activity& activity, const QString& error)>;
 using Done = std::function<void(bool ok, const QString& id, const QString& error)>;
 
 class AgentBackend : public QObject {
@@ -78,12 +80,26 @@ public:
     virtual void doneNote(const QString& noteId, Done done) { Q_UNUSED(noteId); done(false, {}, unsupported()); }
     virtual void undoNote(const QString& undoToken, NoteDone done) { Q_UNUSED(undoToken); done(false, {}, unsupported()); }
 
+    virtual bool supportsActivities() const { return false; }
+    virtual void listActivities(const QString& spaceId, ActivitiesDone done) { Q_UNUSED(spaceId); done(false, {}, unsupported()); }
+    virtual void createActivity(const QString& terminalId, const QString& text, ActivityDone done)
+    {
+        Q_UNUSED(terminalId); Q_UNUSED(text);
+        done(false, {}, unsupported());
+    }
+    virtual void startActivity(const QString& activityId, ActivityDone done) { Q_UNUSED(activityId); done(false, {}, unsupported()); }
+    virtual void doneActivity(const QString& activityId, Done done) { Q_UNUSED(activityId); done(false, {}, unsupported()); }
+    virtual void undoActivity(const QString& undoToken, ActivityDone done) { Q_UNUSED(undoToken); done(false, {}, unsupported()); }
+    virtual void deleteActivity(const QString& activityId, Done done) { Q_UNUSED(activityId); done(false, {}, unsupported()); }
+
 protected:
     static QString unsupported() { return QStringLiteral("não suportado por este backend"); }
 
 signals:
     void noteChanged(const belka::protocol::Note& note);
     void noteDone(const QString& noteId, const QString& boardId, const QString& title, const QString& byTerminalId);
+    void activityChanged(const belka::protocol::Activity& activity);
+    void activityRemoved(const QString& activityId, const QString& terminalId, const QString& text, const QString& byTerminalId);
     void connectedChanged(bool connected);
     void serverOutdated(const QString& detail);
     void snapshotChanged();

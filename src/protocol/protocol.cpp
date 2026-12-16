@@ -218,4 +218,32 @@ std::optional<Note> noteFromJson(const QJsonObject& object)
     return note;
 }
 
+QJsonObject toJson(const Activity& activity)
+{
+    return {{QStringLiteral("id"), activity.id},
+            {QStringLiteral("terminalId"), activity.terminalId},
+            {QStringLiteral("spaceId"), activity.spaceId},
+            {QStringLiteral("text"), activity.text},
+            {QStringLiteral("author"), activity.author},
+            {QStringLiteral("current"), activity.current},
+            {QStringLiteral("createdAt"), activity.createdAt},
+            {QStringLiteral("updatedAt"), activity.updatedAt}};
+}
+
+std::optional<Activity> activityFromJson(const QJsonObject& object)
+{
+    Activity activity;
+    activity.id = object.value(QStringLiteral("id")).toString();
+    activity.terminalId = object.value(QStringLiteral("terminalId")).toString();
+    if (activity.id.isEmpty() || activity.terminalId.isEmpty())
+        return std::nullopt;
+    activity.spaceId = object.value(QStringLiteral("spaceId")).toString();
+    activity.text = object.value(QStringLiteral("text")).toString();
+    activity.author = object.value(QStringLiteral("author")).toString();
+    activity.current = object.value(QStringLiteral("current")).toBool();
+    activity.createdAt = object.value(QStringLiteral("createdAt")).toString();
+    activity.updatedAt = object.value(QStringLiteral("updatedAt")).toString();
+    return activity;
+}
+
 }

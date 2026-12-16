@@ -67,6 +67,17 @@ struct Note {
     QString updatedAt;
 };
 
+struct Activity {
+    QString id;
+    QString terminalId;
+    QString spaceId;
+    QString text;
+    QString author;
+    bool current = false;
+    QString createdAt;
+    QString updatedAt;
+};
+
 struct Snapshot {
     QList<Space> spaces;
     QList<Terminal> terminals;
@@ -80,6 +91,8 @@ std::optional<Terminal> terminalFromJson(const QJsonObject& object);
 std::optional<Snapshot> snapshotFromJson(const QJsonObject& object);
 QJsonObject toJson(const Note& note);
 std::optional<Note> noteFromJson(const QJsonObject& object);
+QJsonObject toJson(const Activity& activity);
+std::optional<Activity> activityFromJson(const QJsonObject& object);
 
 QString defaultSocketPath();
 QString defaultDataDir();
