@@ -74,7 +74,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `space.created`, `space.updated` | `Space` |
 | `space.closed` | `{ "spaceId" }` |
 | `terminal.created`, `terminal.updated` | `Terminal` (nome, título, agente, `alive`, `exitCode`) |
-| `terminal.closed` | `{ "terminalId" }` |
+| `terminal.closed` | `{ "terminalId", "spaceId" }` |
 | `terminal.status_changed` | `{ "terminalId", "status", "agent" }` |
 
 O cliente faz um `state.snapshot` ao conectar e depois aplica os eventos.
