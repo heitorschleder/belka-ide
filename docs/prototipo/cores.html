@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Belka IDE: cor de destaque</title>
+<style>
+  :root {
+    --accent: #F2C14E; --accent-hover: #F5CE6E; --accent-text: #1E1F22;
+    --accent-soft: rgba(242, 193, 78, 0.18); --accent-line: rgba(242, 193, 78, 0.55);
+    --bg: #1E1F22; --panel: #2B2D30; --herdr: #1E2127; --text: #C8CCD4; --muted: #7F8691;
+    --working: #3574F0; --blocked: #E5A23B; --done: #73BD79; --idle: #8A919C;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #141518; color: var(--text); font: 13px Inter, system-ui, sans-serif; }
+  header { padding: 18px 24px 8px; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 14px; max-width: 900px; }
+  .picker { display: flex; gap: 10px; align-items: center; }
+  .picker span.lbl { color: var(--muted); margin-right: 6px; }
+  .swatch { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 6px;
+            background: var(--panel); border: 1px solid #3A3D42; cursor: pointer; color: var(--text); font: inherit; }
+  .swatch i { width: 18px; height: 18px; border-radius: 50%; display: inline-block; }
+  .swatch.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .swatch small { color: var(--muted); }
+
+  .stage { display: grid; grid-template-columns: 300px 1fr 300px; gap: 14px; padding: 14px 24px 24px; }
+  .card { background: var(--panel); border-radius: 8px; overflow: hidden; }
+  .card h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+             margin: 0; padding: 10px 12px; border-bottom: 1px solid #393B40; }
+
+  /* barra superior */
+  .topbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; background: var(--panel);
+            border-radius: 8px; padding: 8px 12px; }
+  .topbar b { font-weight: 600; }
+  .tab { padding: 4px 10px; border-radius: 4px; color: var(--muted); }
+  .tab.active { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .count { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .search { margin-left: auto; background: var(--bg); border: 1px solid #3A3D42; border-radius: 4px; padding: 4px 10px; color: var(--muted); width: 200px; }
+  .search.focus { border-color: var(--accent); color: var(--text); }
+
+  /* árvore */
+  .tree { background: var(--herdr); padding: 6px 0; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 6px 12px; }
+  .row .sub { color: var(--muted); font-size: 11px; }
+  .row.space { font-weight: 600; }
+  .row.agent { padding-left: 28px; }
+  .row.sel { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+  .row.create { padding-left: 28px; color: var(--accent); }
+  .badge { margin-left: auto; font-size: 11px; padding: 1px 7px; border-radius: 9px; }
+  .badge.block { background: var(--blocked); color: #1E1F22; font-weight: 600; }
+  .warn { margin: 8px 12px; padding: 6px 10px; border-left: 3px solid var(--blocked); background: rgba(229,162,59,.12); color: #E9C27E; font-size: 12px; }
+
+  /* git */
+  .gitbar { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid #393B40; }
+  .selector { display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid #3A3D42;
+              border-radius: 4px; padding: 5px 10px; }
+  .btn { border: none; border-radius: 4px; padding: 6px 14px; font: inherit; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.ghost { background: #393B40; color: var(--text); }
+  .btn.danger { background: transparent; color: #E06C6C; box-shadow: inset 0 0 0 1px #E06C6C; }
+  .seg { display: inline-flex; border: 1px solid #3A3D42; border-radius: 4px; overflow: hidden; margin-left: auto; }
+  .seg span { padding: 4px 10px; color: var(--muted); }
+  .seg span.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .files { padding: 6px 0; }
+  .file { display: flex; align-items: center; gap: 10px; padding: 5px 12px; }
+  .file.sel { background: var(--accent-soft); }
+  .chk { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--muted); display: inline-grid; place-items: center; font-size: 10px; }
+  .chk.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .plus { color: #73BD79; } .minus { color: #E06C6C; }
+  .file .n { margin-left: auto; font-family: "JetBrains Mono", monospace; font-size: 12px; }
+  .diff { font: 12px/1.6 "JetBrains Mono", monospace; background: var(--bg); margin: 0 12px 12px; border-radius: 4px; overflow: hidden; position: relative; }
+  .diff div { padding: 0 10px; white-space: pre; }
+  .diff .chg { background: #233A52; } .diff .chg em { background: #2F5585; font-style: normal; }
+  .diff .add { background: #294436; }
+  .minimap { position: absolute; right: 0; top: 0; bottom: 0; width: 10px; background: #26282C; }
+  .minimap b { position: absolute; left: 1px; right: 1px; height: 4px; background: #3574F0; }
+  .minimap b.a { background: #5A9E6F; }
+  .minimap .view { position: absolute; left: 0; right: 0; top: 10%; height: 40%; background: rgba(255,255,255,.08); }
+  .foot { display: flex; gap: 8px; padding: 0 12px 12px; align-items: center; }
+  .foot a { color: var(--accent); text-decoration: none; margin-right: auto; }
+  .progress { height: 4px; background: #393B40; border-radius: 2px; margin: 0 12px 12px; overflow: hidden; }
+  .progress i { display: block; width: 60%; height: 100%; background: var(--accent); }
+
+  /* menu e post-it */
+  .menu { margin: 12px; background: #2B2D30; border: 1px solid #43454A; border-radius: 6px; padding: 4px; }
+  .menu .mrow { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 4px; }
+  .menu .mrow.cur { background: var(--accent-soft); }
+  .menu .mrow.hover { background: #393B40; }
+  .menu .mrow small { color: var(--muted); }
+  .menu .add { color: var(--accent); }
+  .panel { padding: 12px; display: grid; gap: 8px; }
+  .panel label { color: var(--muted); font-size: 11px; }
+  .input { background: var(--bg); border: 1px solid #3A3D42; border-radius: 4px; padding: 6px 8px; }
+  .input.focus { border-color: var(--accent); }
+  .done { background: #2E5B3A; color: #fff; font-weight: 600; border: none; border-radius: 4px; padding: 6px 14px; }
+  .legend { grid-column: 1 / -1; display: flex; gap: 18px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+  .legend .fixed { display: flex; gap: 6px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cor de destaque</h1>
+  <p class="lead">Configurações → Aparência. Troca botões principais, seleção, foco, aba ativa, links, caixas marcadas e progresso.
+     Não troca as cores com significado: estado dos agentes, diff, Concluir (verde) e excluir (vermelho, só contorno).</p>
+  <div class="picker" id="picker">
+    <span class="lbl">Cor de destaque</span>
+    <button class="swatch on" data-c="yellow"><i style="background:#F2C14E"></i>Amarelo <small>padrão</small></button>
+    <button class="swatch" data-c="blue"><i style="background:#3574F0"></i>Azul <small>atual</small></button>
+    <button class="swatch" data-c="orange"><i style="background:#E8743B"></i>Laranja</button>
+    <button class="swatch" data-c="red"><i style="background:#D9534F"></i>Vermelho</button>
+  </div>
+</header>
+
+<div class="stage">
+  <div class="topbar">
+    <b>Belka IDE</b>
+    <span class="tab active">Console</span><span class="tab">Git</span><span class="tab">Quadro</span><span class="tab">Atividade</span>
+    <span class="count"><span class="dot" style="background:var(--working)"></span>2</span>
+    <span class="count"><span class="dot" style="background:var(--blocked)"></span>1</span>
+    <span class="count"><span class="dot" style="background:var(--done)"></span>1</span>
+    <span class="search focus">Buscar…</span>
+  </div>
+
+  <div class="card">
+    <h2>Console: árvore</h2>
+    <div class="tree">
+      <div class="row space"><span class="dot" style="background:var(--working)"></span>app-web <span class="sub">main</span></div>
+      <div class="row agent sel"><span class="dot" style="background:var(--working)"></span><div>manager<div class="sub">claude · 6 alterações</div></div></div>
+      <div class="row agent"><span class="dot" style="background:var(--blocked)"></span><div>worker1<div class="sub">claude · bloqueado</div></div><span class="badge block">1</span></div>
+      <div class="row agent"><span class="dot" style="background:var(--done)"></span><div>worker2<div class="sub">claude · concluído</div></div></div>
+      <div class="row space"><span class="dot" style="background:var(--idle)"></span>docs-site</div>
+      <div class="row create">+ Criar agente</div>
+    </div>
+    <div class="warn">worker1 pede permissão: responda no terminal dele.</div>
+  </div>
+
+  <div class="card">
+    <h2>Git: revisão</h2>
+    <div class="gitbar">
+      <span class="selector"><span class="dot" style="background:var(--working)"></span>manager <span class="sub" style="color:var(--muted)">▾</span></span>
+      <div class="seg"><span class="on">Lado a lado</span><span>Unificado</span></div>
+    </div>
+    <div class="files">
+      <div class="file"><span class="chk on">✓</span>src/app/mainwindow.cpp<span class="n"><span class="plus">+12</span> <span class="minus">−3</span></span></div>
+      <div class="file sel"><span class="chk"></span>src/diff/textdocument.h<span class="n"><span class="plus">+48</span></span></div>
+      <div class="file"><span class="chk"></span>tests/diff/tst_unified.cpp<span class="n"><span class="plus">+20</span> <span class="minus">−1</span></span></div>
+    </div>
+    <div class="diff">
+      <div>    const int rows = qMax(left, right);</div>
+      <div class="chg">    <em>setDocumentText</em>(editor, text, format);</div>
+      <div class="add">    applySyntaxFormats(editor, language);</div>
+      <div>    refreshMarks();</div>
+      <div class="minimap"><span class="view"></span><b style="top:22%"></b><b class="a" style="top:30%"></b><b style="top:70%"></b></div>
+    </div>
+    <div class="progress"><i></i></div>
+    <div class="foot">
+      <a href="#">Ver commit</a>
+      <button class="btn danger">Descartar</button>
+      <button class="btn ghost">Aprovar</button>
+      <button class="btn primary">Enviar revisão (2)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Seletor e post-it</h2>
+    <div class="menu">
+      <div class="mrow cur"><span class="dot" style="background:var(--working)"></span><b>manager</b><small>…/belka-ide · main</small></div>
+      <div class="mrow hover"><span class="dot" style="background:var(--blocked)"></span><b>worker1</b><small>…/wt/fase-d · main</small></div>
+      <div class="mrow add">+ Adicionar worktree…</div>
+    </div>
+    <div class="panel">
+      <label>Título</label><div class="input focus">Primeira release</div>
+      <label>Responsável</label><div class="input">ninguém</div>
+      <button class="btn primary">+ Post-it</button>
+      <button class="done">Concluir</button>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span>Fixas, não mudam com a escolha:</span>
+    <span class="fixed"><span class="dot" style="background:var(--working)"></span>trabalhando</span>
+    <span class="fixed"><span class="dot" style="background:var(--blocked)"></span>bloqueado</span>
+    <span class="fixed"><span class="dot" style="background:var(--done)"></span>concluído</span>
+    <span class="fixed"><span class="dot" style="background:#233A52"></span>diff alterado</span>
+    <span class="fixed"><span class="dot" style="background:#294436"></span>diff adicionado</span>
+  </div>
+</div>
+
+<script>
+  const colors = {
+    yellow: ["#F2C14E", "#F5CE6E", "#1E1F22", "242,193,78"],
+    blue:   ["#3574F0", "#4A84F2", "#FFFFFF", "53,116,240"],
+    orange: ["#E8743B", "#EC8756", "#FFFFFF", "232,116,59"],
+    red:    ["#D9534F", "#DF6B67", "#FFFFFF", "217,83,79"],
+  };
+  document.getElementById("picker").addEventListener("click", e => {
+    const b = e.target.closest(".swatch"); if (!b) return;
+    document.querySelectorAll(".swatch").forEach(s => s.classList.toggle("on", s === b));
+    const [a, h, t, rgb] = colors[b.dataset.c], r = document.documentElement.style;
+    r.setProperty("--accent", a); r.setProperty("--accent-hover", h); r.setProperty("--accent-text", t);
+    r.setProperty("--accent-soft", `rgba(${rgb},0.18)`); r.setProperty("--accent-line", `rgba(${rgb},0.55)`);
+  });
+</script>
+</body>
+</html>
