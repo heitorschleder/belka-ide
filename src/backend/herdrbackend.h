@@ -10,6 +10,7 @@ namespace belka::backend {
 
 QStringList renameSpaceArgs(const QString& workspaceId, const QString& name);
 QStringList renameAgentArgs(const QString& paneId, const QString& name);
+QStringList closeSpaceArgs(const QString& workspaceId);
 QStringList createSpaceArgs(const QString& name, const QString& cwd);
 QStringList tabCreateArgs(const QString& workspaceId, const QString& cwd, const QString& label);
 QStringList agentStartArgs(const QString& name, const QString& kind, const QString& paneId);
@@ -38,6 +39,8 @@ public:
                         const QString& agentKind, Done done) override;
     void renameTerminal(const QString& paneId, const QString& name, Done done) override;
     void prompt(const QString& paneId, const QString& text, Done done) override;
+    bool supportsSpaceClose() const override;
+    void closeSpace(const QString& workspaceId, Done done) override;
 
 private:
     struct Private;

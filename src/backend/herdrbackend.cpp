@@ -67,6 +67,11 @@ QStringList renameAgentArgs(const QString& paneId, const QString& name)
     return {QStringLiteral("agent"), QStringLiteral("rename"), paneId, name};
 }
 
+QStringList closeSpaceArgs(const QString& workspaceId)
+{
+    return {QStringLiteral("workspace"), QStringLiteral("close"), workspaceId};
+}
+
 QStringList createSpaceArgs(const QString& name, const QString& cwd)
 {
     return {QStringLiteral("workspace"), QStringLiteral("create"), QStringLiteral("--label"), name,
@@ -158,6 +163,19 @@ void HerdrBackend::renameSpace(const QString& workspaceId, const QString& name, 
 {
     runHerdr(this, d->program, renameSpaceArgs(workspaceId, name),
              [done](const CommandResult& result) { report(result, done); });
+}
+
+bool HerdrBackend::supportsSpaceClose() const
+{
+    return true;
+}
+
+void HerdrBackend::closeSpace(const QString& workspaceId, Done done)
+{
+    runHerdr(this, d->program, closeSpaceArgs(workspaceId),
+             [done, workspaceId](const CommandResult& result) {
+                 done(result.ok, workspaceId, result.ok ? QString() : result.failure());
+             });
 }
 
 void HerdrBackend::createTerminal(const QString& workspaceId, const QString& name, const QString& cwd,

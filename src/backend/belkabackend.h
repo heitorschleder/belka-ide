@@ -41,6 +41,8 @@ public:
     bool supportsPlainTerminals() const override;
     void restartTerminal(const QString& paneId, bool resume, Done done) override;
     void closeTerminal(const QString& paneId, Done done) override;
+    bool supportsSpaceClose() const override;
+    void closeSpace(const QString& workspaceId, Done done) override;
     void shutdownServer(Done done) override;
 
 private:

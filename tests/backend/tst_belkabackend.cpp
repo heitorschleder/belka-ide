@@ -80,6 +80,7 @@ private slots:
     void promptIsRefusedWhenAgentBlocked();
     void attachCommandConnectsTerminalToServer();
     void closeTerminalRemovesFromSnapshot();
+    void closeSpaceRemovesSpaceAndTerminals();
     void restartTerminalRevivesDeadTerminal();
     void agentCwdFollowsForegroundDirectory();
     void configureSpaceUpdatesWorkspacePatterns();
@@ -209,6 +210,24 @@ void TstBelkaBackend::closeTerminalRemovesFromSnapshot()
     fixture.agentBackend->closeTerminal(paneId, [&closed](bool ok, const QString&, const QString&) { closed = ok; });
     QTRY_VERIFY(closed);
     QTRY_VERIFY(fixture.agentBackend->snapshot().agents.isEmpty());
+}
+
+void TstBelkaBackend::closeSpaceRemovesSpaceAndTerminals()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+    QString paneId;
+    createShellThrough(*fixture.agentBackend, spaceId, paneId);
+    QTRY_COMPARE(fixture.agentBackend->snapshot().agents.size(), 1);
+
+    bool closed = false;
+    fixture.agentBackend->closeSpace(spaceId, [&closed](bool ok, const QString&, const QString&) { closed = ok; });
+    QTRY_VERIFY(closed);
+    QTRY_VERIFY(fixture.agentBackend->snapshot().workspaces.isEmpty());
+    QVERIFY(fixture.agentBackend->snapshot().agents.isEmpty());
 }
 
 void TstBelkaBackend::restartTerminalRevivesDeadTerminal()

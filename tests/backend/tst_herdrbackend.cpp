@@ -28,6 +28,7 @@ class TstHerdrBackend : public QObject {
 private slots:
     void renameSpaceArgsUseWorkspaceRename();
     void renameAgentArgsUseAgentRename();
+    void closeSpaceArgsUseWorkspaceClose();
     void createSpaceArgsUseLabelCwdAndNoFocus();
     void tabCreateArgsUseNoFocusAndLabel();
     void agentStartArgsPointAtPane();
@@ -55,6 +56,12 @@ void TstHerdrBackend::renameAgentArgsUseAgentRename()
     QCOMPARE(renameAgentArgs(QStringLiteral("w13:p2"), QStringLiteral("Revisor")),
              QStringList({QStringLiteral("agent"), QStringLiteral("rename"), QStringLiteral("w13:p2"),
                           QStringLiteral("Revisor")}));
+}
+
+void TstHerdrBackend::closeSpaceArgsUseWorkspaceClose()
+{
+    QCOMPARE(closeSpaceArgs(QStringLiteral("w13")),
+             QStringList({QStringLiteral("workspace"), QStringLiteral("close"), QStringLiteral("w13")}));
 }
 
 void TstHerdrBackend::createSpaceArgsUseLabelCwdAndNoFocus()
