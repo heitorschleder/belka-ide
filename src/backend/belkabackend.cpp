@@ -53,6 +53,34 @@ QString resultId(const QJsonObject& response)
     return response.value(QStringLiteral("result")).toObject().value(QStringLiteral("id")).toString();
 }
 
+QString resultString(const QJsonObject& response, const QString& key)
+{
+    return response.value(QStringLiteral("result")).toObject().value(key).toString();
+}
+
+void finishNote(const QJsonObject& response, const NoteDone& done)
+{
+    if (response.contains(QStringLiteral("error"))) {
+        done(false, {}, describe(response.value(QStringLiteral("error")).toObject()));
+        return;
+    }
+    if (const auto note = protocol::noteFromJson(response.value(QStringLiteral("result")).toObject())) {
+        done(true, *note, {});
+        return;
+    }
+    done(false, {}, QStringLiteral("resposta inválida do belka-server"));
+}
+
+QJsonObject noteFields(const protocol::Note& note)
+{
+    return {{QStringLiteral("title"), note.title},
+            {QStringLiteral("body"), note.body},
+            {QStringLiteral("color"), note.color},
+            {QStringLiteral("tags"), QJsonArray::fromStringList(note.tags)},
+            {QStringLiteral("assignee"), note.assignee},
+            {QStringLiteral("links"), QJsonArray::fromStringList(note.links)}};
+}
+
 template <typename Item>
 void upsert(QList<Item>& items, const Item& item)
 {
@@ -262,6 +290,69 @@ void BelkaBackend::shutdownServer(Done done)
             [done](const QJsonObject& response) { finish(response, done, {}); });
 }
 
+bool BelkaBackend::supportsNotes() const
+{
+    return true;
+}
+
+void BelkaBackend::listNotes(const QString& boardId, NotesDone done)
+{
+    request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), boardId}},
+            [done](const QJsonObject& response) {
+                if (response.contains(QStringLiteral("error"))) {
+                    done(false, {}, describe(response.value(QStringLiteral("error")).toObject()));
+                    return;
+                }
+                QList<protocol::Note> notes;
+                for (const QJsonValue& value : response.value(QStringLiteral("result")).toObject()
+                                                   .value(QStringLiteral("notes")).toArray()) {
+                    if (const auto note = protocol::noteFromJson(value.toObject())) {
+                        notes.append(*note);
+                    }
+                }
+                done(true, notes, {});
+            });
+}
+
+void BelkaBackend::createNote(const protocol::Note& note, NoteDone done)
+{
+    QJsonObject params = noteFields(note);
+    params.insert(QStringLiteral("boardId"), note.boardId);
+    params.insert(QStringLiteral("x"), note.x);
+    params.insert(QStringLiteral("y"), note.y);
+    request(QStringLiteral("note.create"), params,
+            [done](const QJsonObject& response) { finishNote(response, done); });
+}
+
+void BelkaBackend::updateNote(const protocol::Note& note, NoteDone done)
+{
+    QJsonObject params = noteFields(note);
+    params.insert(QStringLiteral("noteId"), note.id);
+    request(QStringLiteral("note.update"), params,
+            [done](const QJsonObject& response) { finishNote(response, done); });
+}
+
+void BelkaBackend::moveNote(const QString& noteId, int x, int y, NoteDone done)
+{
+    request(QStringLiteral("note.move"),
+            {{QStringLiteral("noteId"), noteId}, {QStringLiteral("x"), x}, {QStringLiteral("y"), y}},
+            [done](const QJsonObject& response) { finishNote(response, done); });
+}
+
+void BelkaBackend::doneNote(const QString& noteId, Done done)
+{
+    request(QStringLiteral("note.done"), {{QStringLiteral("noteId"), noteId}},
+            [done](const QJsonObject& response) {
+                finish(response, done, resultString(response, QStringLiteral("undoToken")));
+            });
+}
+
+void BelkaBackend::undoNote(const QString& undoToken, NoteDone done)
+{
+    request(QStringLiteral("note.undo"), {{QStringLiteral("undoToken"), undoToken}},
+            [done](const QJsonObject& response) { finishNote(response, done); });
+}
+
 void BelkaBackend::connectSocket()
 {
     if (m_socket->state() != QLocalSocket::UnconnectedState) {
@@ -379,6 +470,16 @@ void BelkaBackend::handleEvent(const QString& name, const QJsonObject& data)
             emit agentStatusChanged(terminalId, herdr::agentStatusFromString(status));
             break;
         }
+    } else if (name == QLatin1String("note.created") || name == QLatin1String("note.updated")) {
+        if (const auto note = protocol::noteFromJson(data)) {
+            emit noteChanged(*note);
+        }
+        return;
+    } else if (name == QLatin1String("note.done")) {
+        emit noteDone(data.value(QStringLiteral("noteId")).toString(), data.value(QStringLiteral("boardId")).toString(),
+                      data.value(QStringLiteral("title")).toString(),
+                      data.value(QStringLiteral("byTerminalId")).toString());
+        return;
     } else {
         return;
     }

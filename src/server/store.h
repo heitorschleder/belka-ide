@@ -6,6 +6,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 namespace belka::server {
 
 struct StoredTerminal {
@@ -33,6 +35,11 @@ public:
     bool deleteSpace(const QString& spaceId);
     bool saveTerminal(const StoredTerminal& terminal);
     bool deleteTerminal(const QString& terminalId);
+
+    QList<protocol::Note> loadNotes(const QString& boardId) const;
+    std::optional<protocol::Note> loadNote(const QString& noteId) const;
+    bool saveNote(const protocol::Note& note);
+    bool deleteNote(const QString& noteId);
 
 private:
     bool open(const QString& path);

@@ -3,6 +3,7 @@
 #include "server/serverlog.h"
 #include "server/terminalsession.h"
 
+#include <QDateTime>
 #include <QFileInfo>
 #include <QRandomGenerator>
 #include <QTimer>
@@ -56,6 +57,41 @@ QString logPathFor(const QString& dataDir)
 QJsonValue nullableText(const QString& value)
 {
     return value.isEmpty() ? QJsonValue() : QJsonValue(value);
+}
+
+const QStringList& noteColors()
+{
+    static const QStringList colors {QStringLiteral("yellow"), QStringLiteral("blue"), QStringLiteral("green"),
+                                     QStringLiteral("pink"), QStringLiteral("gray")};
+    return colors;
+}
+
+QString nowIso()
+{
+    return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+}
+
+QString noteProblem(const protocol::Note& note)
+{
+    if (note.title.trimmed().isEmpty()) {
+        return QStringLiteral("título do post-it vazio");
+    }
+    if (!noteColors().contains(note.color)) {
+        return QStringLiteral("cor de post-it desconhecida: %1").arg(note.color);
+    }
+    return {};
+}
+
+QStringList cleanList(const QStringList& values)
+{
+    QStringList cleaned;
+    for (const QString& value : values) {
+        const QString trimmed = value.trimmed();
+        if (!trimmed.isEmpty()) {
+            cleaned.append(trimmed);
+        }
+    }
+    return cleaned;
 }
 
 }
@@ -399,6 +435,183 @@ Result<Empty> ServerState::report(const QString& terminalId, const QString& stat
     }
     it->session->report(parsed, QDateTime::currentDateTime());
     return R::success(Empty {});
+}
+
+bool ServerState::boardExists(const QString& boardId) const
+{
+    return boardId == QLatin1String(protocol::kGeneralBoard) || m_spaces.contains(boardId);
+}
+
+void ServerState::setUndoWindowMs(int milliseconds)
+{
+    m_undoWindowMs = milliseconds;
+}
+
+Result<QList<protocol::Note>> ServerState::listNotes(const QString& boardId) const
+{
+    using R = Result<QList<protocol::Note>>;
+    if (!boardExists(boardId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("quadro não encontrado"));
+    }
+    return R::success(m_store->loadNotes(boardId));
+}
+
+Result<protocol::Note> ServerState::createNote(protocol::Note draft)
+{
+    using R = Result<protocol::Note>;
+    if (!boardExists(draft.boardId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("quadro não encontrado"));
+    }
+    draft.title = draft.title.trimmed();
+    draft.tags = cleanList(draft.tags);
+    draft.links = cleanList(draft.links);
+    if (const QString problem = noteProblem(draft); !problem.isEmpty()) {
+        return R::failure(QStringLiteral("bad_request"), problem);
+    }
+    draft.id = m_store->nextId(QStringLiteral("n"));
+    if (draft.id.isEmpty()) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gerar id"));
+    }
+    draft.createdAt = nowIso();
+    draft.updatedAt = draft.createdAt;
+    if (!m_store->saveNote(draft)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit noteCreated(protocol::toJson(draft));
+    return R::success(draft);
+}
+
+Result<protocol::Note> ServerState::updateNote(const QString& noteId, const NotePatch& patch)
+{
+    using R = Result<protocol::Note>;
+    std::optional<protocol::Note> current = m_store->loadNote(noteId);
+    if (!current) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
+    }
+    protocol::Note note = *current;
+    if (patch.title) {
+        note.title = patch.title->trimmed();
+    }
+    if (patch.body) {
+        note.body = *patch.body;
+    }
+    if (patch.color) {
+        note.color = *patch.color;
+    }
+    if (patch.assignee) {
+        note.assignee = patch.assignee->trimmed();
+    }
+    if (patch.tags) {
+        note.tags = cleanList(*patch.tags);
+    }
+    if (patch.links) {
+        note.links = cleanList(*patch.links);
+    }
+    if (const QString problem = noteProblem(note); !problem.isEmpty()) {
+        return R::failure(QStringLiteral("bad_request"), problem);
+    }
+    note.updatedAt = nowIso();
+    if (!m_store->saveNote(note)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit noteUpdated(protocol::toJson(note));
+    return R::success(note);
+}
+
+Result<protocol::Note> ServerState::moveNote(const QString& noteId, int x, int y)
+{
+    using R = Result<protocol::Note>;
+    std::optional<protocol::Note> current = m_store->loadNote(noteId);
+    if (!current) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
+    }
+    protocol::Note note = *current;
+    note.x = x;
+    note.y = y;
+    note.updatedAt = nowIso();
+    if (!m_store->saveNote(note)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit noteUpdated(protocol::toJson(note));
+    return R::success(note);
+}
+
+Result<QString> ServerState::doneNote(const QString& noteId, const QString& actorTerminalId)
+{
+    using R = Result<QString>;
+    std::optional<protocol::Note> current = m_store->loadNote(noteId);
+    if (!current) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
+    }
+    if (!m_store->deleteNote(noteId)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    forgetExpiredUndos();
+    const QString token = QString::fromLatin1(newToken());
+    m_undos.insert(token, PendingUndo {*current, QDeadlineTimer(m_undoWindowMs)});
+    emit noteDone(QJsonObject {{QStringLiteral("noteId"), current->id},
+                               {QStringLiteral("boardId"), current->boardId},
+                               {QStringLiteral("title"), current->title},
+                               {QStringLiteral("byTerminalId"), actorTerminalId}});
+    return R::success(token);
+}
+
+Result<protocol::Note> ServerState::undoNote(const QString& undoToken)
+{
+    using R = Result<protocol::Note>;
+    forgetExpiredUndos();
+    const auto it = m_undos.constFind(undoToken);
+    if (it == m_undos.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("desfazer vencido ou inexistente"));
+    }
+    const protocol::Note note = it->note;
+    m_undos.remove(undoToken);
+    if (!m_store->saveNote(note)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit noteCreated(protocol::toJson(note));
+    return R::success(note);
+}
+
+QString ServerState::noteBoard(const QString& noteId) const
+{
+    const std::optional<protocol::Note> note = m_store->loadNote(noteId);
+    return note ? note->boardId : QString();
+}
+
+QString ServerState::undoBoard(const QString& undoToken) const
+{
+    const auto it = m_undos.constFind(undoToken);
+    if (it == m_undos.constEnd() || it->deadline.hasExpired()) {
+        return {};
+    }
+    return it->note.boardId;
+}
+
+void ServerState::forgetExpiredUndos()
+{
+    for (auto it = m_undos.begin(); it != m_undos.end();) {
+        if (it->deadline.hasExpired()) {
+            it = m_undos.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+Result<protocol::Terminal> ServerState::setTerminalPermissions(const QString& terminalId, bool canWriteGeneral)
+{
+    using R = Result<protocol::Terminal>;
+    const auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    it->terminal.canWriteGeneral = canWriteGeneral;
+    if (!persist(*it)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit terminalUpdated(protocol::toJson(it->terminal));
+    return R::success(it->terminal);
 }
 
 Result<protocol::Terminal> ServerState::findTerminal(const QString& terminalId) const

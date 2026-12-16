@@ -39,7 +39,8 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
            "foregroundCwd": "/home/user/src/demo-app/sub" | null,
            "cols": 120, "rows": 40, "alive": true, "exitCode": null,
            "agent": "claude" | null, "status": "idle" | "working" | "blocked" | "done" | "unknown",
-           "agentSession": "uuid" | null, "title": "texto da janela do terminal", "order": 0 }
+           "agentSession": "uuid" | null, "title": "texto da janela do terminal", "order": 0,
+           "canWriteGeneral": false }
 ```
 
 - Ids são gerados pelo servidor (`s<n>`, `t<n>`) e nunca reaproveitados, mesmo depois de reiniciar (o contador fica no banco).
@@ -69,6 +70,13 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `terminal.read` | `{ "terminalId", "lines"?: 50 }` | `{ "text": "..." }`; texto da tela, sem cor |
 | `agent.prompt` | `{ "terminalId", "text" }` | `{}`; escreve o texto e Enter; `agent_blocked` se o status for `blocked`; `bad_request` se não for agente |
 | `agent.report` | `{ "terminalId", "status", "agentSession"? }` | `{}`; usado pelos hooks (ver *Hooks*) |
+| `terminal.setPermissions` | `{ "terminalId", "canWriteGeneral" }` | `Terminal`; só a janela; grava a permissão do quadro Geral (ver *Post-its*) |
+| `note.list` | `{ "boardId" }` | `{ "notes": [Note] }` |
+| `note.create` | `{ "boardId", "title", "body"?, "color"?, "tags"?, "assignee"?, "links"?, "x"?, "y"? }` | `Note` |
+| `note.update` | `{ "noteId", ...campos presentes }` | `Note` |
+| `note.move` | `{ "noteId", "x", "y" }` | `Note` |
+| `note.done` | `{ "noteId" }` | `{ "undoToken" }`; remove o post-it |
+| `note.undo` | `{ "undoToken" }` | `Note`; recria com o mesmo id, até 10 s depois do `note.done` |
 
 ## Eventos
 
@@ -79,6 +87,8 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `terminal.created`, `terminal.updated` | `Terminal` (nome, título, agente, `alive`, `exitCode`) |
 | `terminal.closed` | `{ "terminalId", "spaceId" }` |
 | `terminal.status_changed` | `{ "terminalId", "status", "agent" }` |
+| `note.created`, `note.updated` | `Note` (também o `note.created` do desfazer) |
+| `note.done` | `{ "noteId", "boardId", "title", "byTerminalId" }`; `byTerminalId` vazio quando foi a janela |
 
 O cliente faz um `state.snapshot` ao conectar e depois aplica os eventos.
 
@@ -109,6 +119,25 @@ Decidido em 16/12/2026: um agente só fala com agentes do próprio space. É uma
 - Exceção futura, se precisar: opção por space "pode falar com: X", desligada por padrão.
 - O MCP da V3 segue a mesma regra.
 
+## Post-its
+
+Decidido em 16/12/2026 (ver `plano-v3.md`). Um quadro por space, mais o quadro `general` (id fixo `"general"`).
+
+```json
+Note { "id": "n1", "boardId": "s1" | "general", "title": "texto", "body": "",
+       "color": "yellow" | "blue" | "green" | "pink" | "gray", "tags": ["feature"],
+       "author": "user" | "t3", "assignee": null | "t3", "links": ["docs/plano-v3.md"],
+       "x": 0, "y": 0, "createdAt": "2026-12-16T10:00:00.000Z", "updatedAt": "..." }
+```
+
+- Ids `n<n>`, contador no `meta`, como os outros. Datas ISO 8601 em UTC.
+- `author` é `user` quando a janela cria, e o id do terminal quando a conexão está identificada.
+- `title` não pode ficar vazio (`bad_request`); cor fora da paleta é `bad_request`; `boardId` que não é space nem `general` é `not_found`.
+- `note.done` apaga o post-it do banco e guarda uma cópia em memória por 10 s sob `undoToken` (aleatório). Depois disso, ou com token desconhecido, `note.undo` responde `not_found`. Sem histórico.
+- Reinício mantém os post-its (tabela `notes`).
+
+Escopo, para conexão identificada: `note.list`, `note.create`, `note.update`, `note.move`, `note.done` e `note.undo` só valem para o próprio space. O `general` só vale com `canWriteGeneral` do terminal. Outro quadro → `forbidden`. Eventos `note.*` seguem a mesma regra pelo `boardId`. `terminal.setPermissions` é só da janela (identificada → `forbidden`).
+
 ## Hooks
 
 - Todo terminal recebe no ambiente `BELKA_TERMINAL_ID=t3`, `BELKA_TERMINAL_TOKEN` e `BELKA_SOCKET_PATH`.
@@ -117,4 +146,4 @@ Decidido em 16/12/2026: um agente só fala com agentes do próprio space. É uma
 
 ## Persistência
 
-SQLite em `~/.local/share/belka/belka.db` (macOS: `~/Library/Application Support/belka/belka.db`), modo WAL. `BELKA_DATA_DIR` sobrepõe (testes). Tabelas: `meta(key, value)` com `schema_version` e contadores de id; `spaces(id, name, cwd, worktree_patterns_json, ord)`; `terminals(id, space_id, name, cwd, command_json, agent, agent_session, ord)`. Ao subir, o servidor recria os spaces e lista os terminais do banco como `alive: false`; a janela oferece reabrir e, para agente com `agentSession`, retomar com `claude --resume <sessão>`.
+SQLite em `~/.local/share/belka/belka.db` (macOS: `~/Library/Application Support/belka/belka.db`), modo WAL. `BELKA_DATA_DIR` sobrepõe (testes). Tabelas: `meta(key, value)` com `schema_version` e contadores de id; `spaces(id, name, cwd, worktree_patterns_json, ord)`; `terminals(id, space_id, name, cwd, command_json, agent, agent_session, ord, can_write_general)`; `notes(id, board_id, title, body, color, tags_json, author, assignee, links_json, x, y, created_at, updated_at)`. A coluna `can_write_general` entra por migração ao subir (padrão 0). Ao subir, o servidor recria os spaces e lista os terminais do banco como `alive: false`; a janela oferece reabrir e, para agente com `agentSession`, retomar com `claude --resume <sessão>`.

@@ -216,6 +216,12 @@ QJsonObject identify(TestClient& client, const QString& token)
     return client.request(QStringLiteral("session.identify"), {{QStringLiteral("token"), token}});
 }
 
+QJsonObject createNoteOn(TestClient& client, const QString& boardId, const QString& title)
+{
+    return resultOf(client.request(QStringLiteral("note.create"),
+                                   {{QStringLiteral("boardId"), boardId}, {QStringLiteral("title"), title}}));
+}
+
 bool sawEvent(const TestClient& client, const QString& name, const QString& key, const QString& id)
 {
     for (const QJsonObject& event : client.events()) {
@@ -243,6 +249,13 @@ private slots:
     void identifiedClientIsRefusedOutsideItsSpace();
     void identifiedClientReceivesOnlyItsEvents();
     void spaceConfigureStoresPatternsAndRefusesAgents();
+    void noteCreateListUpdateMove();
+    void noteRejectsBadInput();
+    void noteDoneThenUndoRestoresSameId();
+    void noteUndoExpires();
+    void notesSurviveRestart();
+    void identifiedAgentWritesOnlyItsBoardAndGeneralWhenAllowed();
+    void identifiedAgentReceivesOnlyItsBoardNoteEvents();
 };
 
 void TstServer::controlProtocolAndSpaceEvents()
@@ -546,6 +559,211 @@ void TstServer::identifiedClientReceivesOnlyItsEvents()
         return sawEvent(agent, QStringLiteral("terminal.closed"), QStringLiteral("terminalId"), aTerminal);
     }));
     QVERIFY(!sawEvent(agent, QStringLiteral("terminal.closed"), QStringLiteral("terminalId"), bTerminal));
+}
+
+void TstServer::noteCreateListUpdateMove()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+
+    const QJsonObject created = createNoteOn(client, space, QStringLiteral("Revisar PR"));
+    QCOMPARE(created.value(QStringLiteral("id")).toString(), QStringLiteral("n1"));
+    QCOMPARE(created.value(QStringLiteral("boardId")).toString(), space);
+    QCOMPARE(created.value(QStringLiteral("author")).toString(), QStringLiteral("user"));
+    QCOMPARE(created.value(QStringLiteral("color")).toString(), QStringLiteral("yellow"));
+    QVERIFY(created.value(QStringLiteral("createdAt")).toString().endsWith(QLatin1Char('Z')));
+
+    const QJsonArray listed = resultOf(client.request(QStringLiteral("note.list"),
+                                                      {{QStringLiteral("boardId"), space}}))
+                                  .value(QStringLiteral("notes"))
+                                  .toArray();
+    QCOMPARE(listed.size(), 1);
+
+    const QJsonObject updated = resultOf(client.request(
+        QStringLiteral("note.update"),
+        {{QStringLiteral("noteId"), QStringLiteral("n1")},
+         {QStringLiteral("title"), QStringLiteral("Revisar PR 2")},
+         {QStringLiteral("tags"), QJsonArray {QStringLiteral("feature")}}}));
+    QCOMPARE(updated.value(QStringLiteral("title")).toString(), QStringLiteral("Revisar PR 2"));
+    QCOMPARE(updated.value(QStringLiteral("tags")).toArray().size(), 1);
+
+    const QJsonObject moved = resultOf(client.request(QStringLiteral("note.move"),
+                                                      {{QStringLiteral("noteId"), QStringLiteral("n1")},
+                                                       {QStringLiteral("x"), 40},
+                                                       {QStringLiteral("y"), 12}}));
+    QCOMPARE(moved.value(QStringLiteral("x")).toInt(), 40);
+    QCOMPARE(moved.value(QStringLiteral("y")).toInt(), 12);
+    QCOMPARE(moved.value(QStringLiteral("title")).toString(), QStringLiteral("Revisar PR 2"));
+}
+
+void TstServer::noteRejectsBadInput()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.create"),
+                                        {{QStringLiteral("boardId"), space}, {QStringLiteral("title"), QStringLiteral("  ")}})),
+             QStringLiteral("bad_request"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.create"),
+                                        {{QStringLiteral("boardId"), space},
+                                         {QStringLiteral("title"), QStringLiteral("x")},
+                                         {QStringLiteral("color"), QStringLiteral("roxo")}})),
+             QStringLiteral("bad_request"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.create"),
+                                        {{QStringLiteral("boardId"), QStringLiteral("s999")},
+                                         {QStringLiteral("title"), QStringLiteral("x")}})),
+             QStringLiteral("not_found"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.move"),
+                                        {{QStringLiteral("noteId"), QStringLiteral("n404")},
+                                         {QStringLiteral("x"), 1},
+                                         {QStringLiteral("y"), 1}})),
+             QStringLiteral("not_found"));
+}
+
+void TstServer::noteDoneThenUndoRestoresSameId()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    QVERIFY(client.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+    createNoteOn(client, space, QStringLiteral("apagar"));
+
+    const QJsonObject done = resultOf(client.request(QStringLiteral("note.done"),
+                                                     {{QStringLiteral("noteId"), QStringLiteral("n1")}}));
+    const QString token = done.value(QStringLiteral("undoToken")).toString();
+    QVERIFY(!token.isEmpty());
+    QCOMPARE(resultOf(client.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), space}}))
+                 .value(QStringLiteral("notes"))
+                 .toArray()
+                 .size(),
+             0);
+    QVERIFY(waitUntil([&] { return sawEvent(client, QStringLiteral("note.done"), QStringLiteral("noteId"), QStringLiteral("n1")); }));
+
+    const QJsonObject back = resultOf(client.request(QStringLiteral("note.undo"),
+                                                     {{QStringLiteral("undoToken"), token}}));
+    QCOMPARE(back.value(QStringLiteral("id")).toString(), QStringLiteral("n1"));
+    QCOMPARE(back.value(QStringLiteral("title")).toString(), QStringLiteral("apagar"));
+    QCOMPARE(resultOf(client.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), space}}))
+                 .value(QStringLiteral("notes"))
+                 .toArray()
+                 .size(),
+             1);
+}
+
+void TstServer::noteUndoExpires()
+{
+    Harness harness;
+    harness.state->setUndoWindowMs(200);
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    createNoteOn(client, space, QStringLiteral("vencido"));
+
+    const QString token = resultOf(client.request(QStringLiteral("note.done"),
+                                                  {{QStringLiteral("noteId"), QStringLiteral("n1")}}))
+                              .value(QStringLiteral("undoToken"))
+                              .toString();
+    QTest::qWait(400);
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.undo"), {{QStringLiteral("undoToken"), token}})),
+             QStringLiteral("not_found"));
+}
+
+void TstServer::notesSurviveRestart()
+{
+    Harness harness;
+    QString space;
+    {
+        TestClient client(harness.socketPath);
+        space = createSpace(client, harness);
+        createNoteOn(client, space, QStringLiteral("guardado"));
+    }
+    harness.stop();
+    harness.start();
+    QVERIFY(harness.started);
+
+    TestClient client(harness.socketPath);
+    const QJsonArray notes = resultOf(client.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), space}}))
+                                 .value(QStringLiteral("notes"))
+                                 .toArray();
+    QCOMPARE(notes.size(), 1);
+    QCOMPARE(notes.first().toObject().value(QStringLiteral("title")).toString(), QStringLiteral("guardado"));
+    QCOMPARE(createNoteOn(client, space, QStringLiteral("depois")).value(QStringLiteral("id")).toString(),
+             QStringLiteral("n2"));
+}
+
+void TstServer::identifiedAgentWritesOnlyItsBoardAndGeneralWhenAllowed()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceA = createSpace(control, harness);
+    const QString spaceB = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, spaceA, QStringLiteral("a"));
+    const QString foreignNote = createNoteOn(control, spaceB, QStringLiteral("de outro space"))
+                                    .value(QStringLiteral("id"))
+                                    .toString();
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+
+    const QJsonObject own = createNoteOn(agent, spaceA, QStringLiteral("do agente"));
+    QCOMPARE(own.value(QStringLiteral("author")).toString(), a.terminalId);
+    const QString ownNote = own.value(QStringLiteral("id")).toString();
+
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.create"),
+                                       {{QStringLiteral("boardId"), spaceB}, {QStringLiteral("title"), QStringLiteral("invasao")}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), spaceB}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.update"),
+                                       {{QStringLiteral("noteId"), foreignNote}, {QStringLiteral("title"), QStringLiteral("x")}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.done"), {{QStringLiteral("noteId"), foreignNote}})),
+             QStringLiteral("forbidden"));
+
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.create"),
+                                       {{QStringLiteral("boardId"), QStringLiteral("general")},
+                                        {QStringLiteral("title"), QStringLiteral("geral")}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), QStringLiteral("general")}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("terminal.setPermissions"),
+                                       {{QStringLiteral("terminalId"), a.terminalId},
+                                        {QStringLiteral("canWriteGeneral"), true}})),
+             QStringLiteral("forbidden"));
+
+    QVERIFY(control.request(QStringLiteral("terminal.setPermissions"),
+                            {{QStringLiteral("terminalId"), a.terminalId}, {QStringLiteral("canWriteGeneral"), true}})
+                .contains(QStringLiteral("result")));
+    QVERIFY(!createNoteOn(agent, QStringLiteral("general"), QStringLiteral("geral")).value(QStringLiteral("id")).toString().isEmpty());
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.update"),
+                                       {{QStringLiteral("noteId"), foreignNote}, {QStringLiteral("title"), QStringLiteral("x")}})),
+             QStringLiteral("forbidden"));
+
+    QVERIFY(!ownNote.isEmpty());
+}
+
+void TstServer::identifiedAgentReceivesOnlyItsBoardNoteEvents()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceA = createSpace(control, harness);
+    const QString spaceB = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, spaceA, QStringLiteral("a"));
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+    QVERIFY(agent.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+
+    const QString noteB = createNoteOn(control, spaceB, QStringLiteral("so do B")).value(QStringLiteral("id")).toString();
+    const QString noteA = createNoteOn(control, spaceA, QStringLiteral("do A")).value(QStringLiteral("id")).toString();
+    QVERIFY(waitUntil([&] { return sawEvent(agent, QStringLiteral("note.created"), QStringLiteral("id"), noteA); }));
+    QVERIFY(!sawEvent(agent, QStringLiteral("note.created"), QStringLiteral("id"), noteB));
+
+    QVERIFY(control.request(QStringLiteral("note.done"), {{QStringLiteral("noteId"), noteB}}).contains(QStringLiteral("result")));
+    QVERIFY(control.request(QStringLiteral("note.done"), {{QStringLiteral("noteId"), noteA}}).contains(QStringLiteral("result")));
+    QVERIFY(waitUntil([&] { return sawEvent(agent, QStringLiteral("note.done"), QStringLiteral("noteId"), noteA); }));
+    QVERIFY(!sawEvent(agent, QStringLiteral("note.done"), QStringLiteral("noteId"), noteB));
 }
 
 QTEST_GUILESS_MAIN(TstServer)

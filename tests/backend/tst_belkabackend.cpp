@@ -1,4 +1,5 @@
 #include "backend/belkabackend.h"
+#include "protocol/protocol.h"
 #include "server/controlserver.h"
 #include "server/serverstate.h"
 #include "terminal/pty.h"
@@ -84,6 +85,7 @@ private slots:
     void restartTerminalRevivesDeadTerminal();
     void agentCwdFollowsForegroundDirectory();
     void configureSpaceUpdatesWorkspacePatterns();
+    void notesRoundTripThroughServer();
 };
 
 void TstBelkaBackend::connectsWithEmptySnapshot()
@@ -293,6 +295,85 @@ void TstBelkaBackend::configureSpaceUpdatesWorkspacePatterns()
     const herdr::Workspace& workspace = fixture.agentBackend->snapshot().workspaces.first();
     QCOMPARE(workspace.worktreePatterns.first(), QStringLiteral(".worktrees/*/*"));
     QCOMPARE(workspace.cwd, fixture.workDir);
+}
+
+void TstBelkaBackend::notesRoundTripThroughServer()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+    QVERIFY(fixture.agentBackend->supportsNotes());
+
+    int changes = 0;
+    QStringList doneTitles;
+    connect(fixture.agentBackend.get(), &backend::AgentBackend::noteChanged, this,
+            [&changes](const protocol::Note&) { ++changes; });
+    connect(fixture.agentBackend.get(), &backend::AgentBackend::noteDone, this,
+            [&doneTitles](const QString&, const QString&, const QString& title, const QString&) {
+                doneTitles.append(title);
+            });
+
+    protocol::Note draft;
+    draft.boardId = spaceId;
+    draft.title = QStringLiteral("Revisar");
+    draft.tags = {QStringLiteral("bug")};
+    protocol::Note created;
+    bool createdOk = false;
+    fixture.agentBackend->createNote(draft, [&](bool ok, const protocol::Note& note, const QString&) {
+        createdOk = ok;
+        created = note;
+    });
+    QVERIFY(QTest::qWaitFor([&createdOk] { return createdOk; }, 5000));
+    QVERIFY(!created.id.isEmpty());
+    QCOMPARE(created.author, QStringLiteral("user"));
+    QCOMPARE(created.tags, (QStringList {QStringLiteral("bug")}));
+
+    QList<protocol::Note> listed;
+    bool listed_ok = false;
+    fixture.agentBackend->listNotes(spaceId, [&](bool ok, const QList<protocol::Note>& notes, const QString&) {
+        listed_ok = ok;
+        listed = notes;
+    });
+    QVERIFY(QTest::qWaitFor([&listed_ok] { return listed_ok; }, 5000));
+    QCOMPARE(listed.size(), 1);
+
+    bool moved = false;
+    fixture.agentBackend->moveNote(created.id, 15, 25, [&](bool ok, const protocol::Note& note, const QString&) {
+        moved = ok && note.x == 15 && note.y == 25;
+    });
+    QVERIFY(QTest::qWaitFor([&moved] { return moved; }, 5000));
+
+    bool updated = false;
+    protocol::Note edited = created;
+    edited.title = QStringLiteral("Revisar tudo");
+    fixture.agentBackend->updateNote(edited, [&](bool ok, const protocol::Note& note, const QString&) {
+        updated = ok && note.title == QLatin1String("Revisar tudo");
+    });
+    QVERIFY(QTest::qWaitFor([&updated] { return updated; }, 5000));
+
+    QString undoToken;
+    bool doneOk = false;
+    fixture.agentBackend->doneNote(created.id, [&](bool ok, const QString& id, const QString&) {
+        doneOk = ok;
+        undoToken = id;
+    });
+    QVERIFY(QTest::qWaitFor([&doneOk] { return doneOk; }, 5000));
+    QVERIFY(!undoToken.isEmpty());
+
+    protocol::Note restored;
+    bool undone = false;
+    fixture.agentBackend->undoNote(undoToken, [&](bool ok, const protocol::Note& note, const QString&) {
+        undone = ok;
+        restored = note;
+    });
+    QVERIFY(QTest::qWaitFor([&undone] { return undone; }, 5000));
+    QCOMPARE(restored.id, created.id);
+    QCOMPARE(restored.title, QStringLiteral("Revisar tudo"));
+
+    QTRY_COMPARE(doneTitles, QStringList {QStringLiteral("Revisar tudo")});
+    QTRY_VERIFY(changes >= 3);
 }
 
 QTEST_MAIN(TstBelkaBackend)

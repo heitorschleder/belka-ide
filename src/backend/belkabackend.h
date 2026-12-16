@@ -45,6 +45,14 @@ public:
     void closeSpace(const QString& workspaceId, Done done) override;
     void shutdownServer(Done done) override;
 
+    bool supportsNotes() const override;
+    void listNotes(const QString& boardId, NotesDone done) override;
+    void createNote(const protocol::Note& note, NoteDone done) override;
+    void updateNote(const protocol::Note& note, NoteDone done) override;
+    void moveNote(const QString& noteId, int x, int y, NoteDone done) override;
+    void doneNote(const QString& noteId, Done done) override;
+    void undoNote(const QString& undoToken, NoteDone done) override;
+
 private:
     using Reply = std::function<void(const QJsonObject& response)>;
 

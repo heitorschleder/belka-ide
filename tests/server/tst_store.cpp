@@ -15,6 +15,7 @@ private slots:
     void savesAndLoadsSpacesAndTerminals();
     void nextIdNeverRepeatsAfterReopen();
     void keepsWorktreePatternsAcrossReopen();
+    void keepsNotesAndWriteGeneralPermissionAcrossReopen();
 };
 
 void TstStore::savesAndLoadsSpacesAndTerminals()
@@ -100,6 +101,50 @@ void TstStore::keepsWorktreePatternsAcrossReopen()
     QCOMPARE(spaces.size(), 1);
     QCOMPARE(spaces.first().worktreePatterns,
              (QStringList {QStringLiteral(".worktrees/*/*"), QStringLiteral("../demo-wt/*")}));
+}
+
+void TstStore::keepsNotesAndWriteGeneralPermissionAcrossReopen()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    {
+        Store store(dir.path());
+        QVERIFY(store.isOpen());
+        StoredTerminal stored;
+        stored.terminal.id = QStringLiteral("t1");
+        stored.terminal.spaceId = QStringLiteral("s1");
+        stored.terminal.name = QStringLiteral("manager");
+        stored.terminal.cwd = QStringLiteral("/tmp/demo");
+        stored.terminal.canWriteGeneral = true;
+        QVERIFY(store.saveTerminal(stored));
+
+        belka::protocol::Note note;
+        note.id = QStringLiteral("n1");
+        note.boardId = QStringLiteral("general");
+        note.title = QStringLiteral("ideia");
+        note.tags = {QStringLiteral("feature")};
+        note.links = {QStringLiteral("docs/plano-v3.md")};
+        note.author = QStringLiteral("user");
+        note.x = 30;
+        note.y = 60;
+        note.createdAt = QStringLiteral("2026-12-16T10:00:00.000Z");
+        note.updatedAt = note.createdAt;
+        QVERIFY(store.saveNote(note));
+    }
+    Store reopened(dir.path());
+    QVERIFY(reopened.isOpen());
+    QVERIFY(reopened.loadTerminals().first().terminal.canWriteGeneral);
+
+    const QList<belka::protocol::Note> notes = reopened.loadNotes(QStringLiteral("general"));
+    QCOMPARE(notes.size(), 1);
+    QCOMPARE(notes.first().title, QStringLiteral("ideia"));
+    QCOMPARE(notes.first().tags, (QStringList {QStringLiteral("feature")}));
+    QCOMPARE(notes.first().links, (QStringList {QStringLiteral("docs/plano-v3.md")}));
+    QCOMPARE(notes.first().x, 30);
+    QVERIFY(reopened.loadNotes(QStringLiteral("s1")).isEmpty());
+
+    QVERIFY(reopened.deleteNote(QStringLiteral("n1")));
+    QVERIFY(!reopened.loadNote(QStringLiteral("n1")).has_value());
 }
 
 QTEST_GUILESS_MAIN(TstStore)

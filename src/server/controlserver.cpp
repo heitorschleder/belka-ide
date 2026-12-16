@@ -88,6 +88,31 @@ bool inOwnSpace(const ServerState& state, const ClientScope& scope, const QStrin
     return terminal.ok() && terminal.value.spaceId == scope.spaceId;
 }
 
+bool boardAllowed(const ServerState& state, const ClientScope& scope, const QString& boardId)
+{
+    if (!scope.identified || boardId == scope.spaceId) {
+        return true;
+    }
+    if (boardId != QLatin1String(protocol::kGeneralBoard)) {
+        return false;
+    }
+    const Result<protocol::Terminal> terminal = state.findTerminal(scope.terminalId);
+    return terminal.ok() && terminal.value.canWriteGeneral;
+}
+
+QString noteDenial(const ServerState& state, const ClientScope& scope, const QString& method,
+                   const QJsonObject& params)
+{
+    const QString denied = QStringLiteral("fora do quadro deste terminal");
+    if (method == QLatin1String("note.list") || method == QLatin1String("note.create")) {
+        return boardAllowed(state, scope, text(params, QStringLiteral("boardId"))) ? QString() : denied;
+    }
+    const QString board = method == QLatin1String("note.undo")
+                              ? state.undoBoard(text(params, QStringLiteral("undoToken")))
+                              : state.noteBoard(text(params, QStringLiteral("noteId")));
+    return board.isEmpty() || boardAllowed(state, scope, board) ? QString() : denied;
+}
+
 QString forbiddenReason(const ServerState& state, const ClientScope& scope, const QString& method,
                         const QJsonObject& params)
 {
@@ -97,7 +122,7 @@ QString forbiddenReason(const ServerState& state, const ClientScope& scope, cons
     static const QStringList windowOnly {
         QStringLiteral("space.create"),     QStringLiteral("space.rename"),    QStringLiteral("space.close"),
         QStringLiteral("terminal.create"),  QStringLiteral("terminal.close"),  QStringLiteral("terminal.restart"),
-        QStringLiteral("server.shutdown"),  QStringLiteral("space.configure"),
+        QStringLiteral("server.shutdown"),  QStringLiteral("space.configure"), QStringLiteral("terminal.setPermissions"),
     };
     if (windowOnly.contains(method)) {
         return QStringLiteral("só a janela pode fazer isso");
@@ -113,6 +138,9 @@ QString forbiddenReason(const ServerState& state, const ClientScope& scope, cons
     }
     if (method == QLatin1String("agent.report") && text(params, QStringLiteral("terminalId")) != scope.terminalId) {
         return QStringLiteral("só vale para o próprio terminal");
+    }
+    if (method.startsWith(QLatin1String("note."))) {
+        return noteDenial(state, scope, method, params);
     }
     return {};
 }
@@ -151,7 +179,69 @@ QString eventSpaceId(const ServerState& state, const QString& event, const QJson
 
 bool visibleTo(const ServerState& state, const ClientScope& scope, const QString& event, const QJsonObject& data)
 {
-    return !scope.identified || eventSpaceId(state, event, data) == scope.spaceId;
+    if (!scope.identified) {
+        return true;
+    }
+    if (event.startsWith(QLatin1String("note."))) {
+        return boardAllowed(state, scope, text(data, QStringLiteral("boardId")));
+    }
+    return eventSpaceId(state, event, data) == scope.spaceId;
+}
+
+QJsonObject noteObject(const protocol::Note& note)
+{
+    return protocol::toJson(note);
+}
+
+QJsonObject notesObject(const QList<protocol::Note>& notes)
+{
+    QJsonArray array;
+    for (const protocol::Note& note : notes) {
+        array.append(protocol::toJson(note));
+    }
+    return {{QStringLiteral("notes"), array}};
+}
+
+protocol::Note draftFromParams(const QJsonObject& params, const QString& author)
+{
+    protocol::Note note;
+    note.boardId = text(params, QStringLiteral("boardId"));
+    note.title = text(params, QStringLiteral("title"));
+    note.body = text(params, QStringLiteral("body"));
+    if (params.contains(QStringLiteral("color"))) {
+        note.color = text(params, QStringLiteral("color"));
+    }
+    note.tags = stringList(params, QStringLiteral("tags"));
+    note.assignee = text(params, QStringLiteral("assignee"));
+    note.links = stringList(params, QStringLiteral("links"));
+    note.x = integer(params, QStringLiteral("x"));
+    note.y = integer(params, QStringLiteral("y"));
+    note.author = author;
+    return note;
+}
+
+NotePatch patchFromParams(const QJsonObject& params)
+{
+    NotePatch patch;
+    if (params.contains(QStringLiteral("title"))) {
+        patch.title = text(params, QStringLiteral("title"));
+    }
+    if (params.contains(QStringLiteral("body"))) {
+        patch.body = text(params, QStringLiteral("body"));
+    }
+    if (params.contains(QStringLiteral("color"))) {
+        patch.color = text(params, QStringLiteral("color"));
+    }
+    if (params.contains(QStringLiteral("assignee"))) {
+        patch.assignee = text(params, QStringLiteral("assignee"));
+    }
+    if (params.contains(QStringLiteral("tags"))) {
+        patch.tags = stringList(params, QStringLiteral("tags"));
+    }
+    if (params.contains(QStringLiteral("links"))) {
+        patch.links = stringList(params, QStringLiteral("links"));
+    }
+    return patch;
 }
 
 Response dispatch(ServerState& state, const ClientScope& scope, const QString& method, const QJsonObject& params)
@@ -191,6 +281,11 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
                                            integer(params, QStringLiteral("rows"))),
                       terminalObject);
     }
+    if (method == QLatin1String("terminal.setPermissions")) {
+        return mapped(state.setTerminalPermissions(text(params, QStringLiteral("terminalId")),
+                                                   params.value(QStringLiteral("canWriteGeneral")).toBool(false)),
+                      terminalObject);
+    }
     if (method == QLatin1String("terminal.rename")) {
         return mapped(state.renameTerminal(text(params, QStringLiteral("terminalId")), text(params, QStringLiteral("name"))),
                       terminalObject);
@@ -215,6 +310,30 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
         return mapped(state.readTerminal(text(params, QStringLiteral("terminalId")),
                                          integer(params, QStringLiteral("lines"), 50)),
                       [](const QString& screen) { return QJsonObject {{QStringLiteral("text"), screen}}; });
+    }
+    const QString author = scope.identified ? scope.terminalId : QStringLiteral("user");
+    if (method == QLatin1String("note.list")) {
+        return mapped(state.listNotes(text(params, QStringLiteral("boardId"))), notesObject);
+    }
+    if (method == QLatin1String("note.create")) {
+        return mapped(state.createNote(draftFromParams(params, author)), noteObject);
+    }
+    if (method == QLatin1String("note.update")) {
+        return mapped(state.updateNote(text(params, QStringLiteral("noteId")), patchFromParams(params)), noteObject);
+    }
+    if (method == QLatin1String("note.move")) {
+        return mapped(state.moveNote(text(params, QStringLiteral("noteId")), integer(params, QStringLiteral("x")),
+                                     integer(params, QStringLiteral("y"))),
+                      noteObject);
+    }
+    if (method == QLatin1String("note.done")) {
+        const QString actor = scope.identified ? scope.terminalId : QString();
+        return mapped(state.doneNote(text(params, QStringLiteral("noteId")), actor), [](const QString& token) {
+            return QJsonObject {{QStringLiteral("undoToken"), token}};
+        });
+    }
+    if (method == QLatin1String("note.undo")) {
+        return mapped(state.undoNote(text(params, QStringLiteral("undoToken"))), noteObject);
     }
     if (method == QLatin1String("agent.prompt")) {
         return mapped(state.prompt(text(params, QStringLiteral("terminalId")), text(params, QStringLiteral("text"))),
@@ -247,6 +366,12 @@ ControlServer::ControlServer(ServerState* state, QObject* parent) : QObject(pare
             [this](const QJsonObject& data) { broadcast(QStringLiteral("terminal.closed"), data); });
     connect(m_state, &ServerState::terminalStatusChanged, this,
             [this](const QJsonObject& data) { broadcast(QStringLiteral("terminal.status_changed"), data); });
+    connect(m_state, &ServerState::noteCreated, this,
+            [this](const QJsonObject& data) { broadcast(QStringLiteral("note.created"), data); });
+    connect(m_state, &ServerState::noteUpdated, this,
+            [this](const QJsonObject& data) { broadcast(QStringLiteral("note.updated"), data); });
+    connect(m_state, &ServerState::noteDone, this,
+            [this](const QJsonObject& data) { broadcast(QStringLiteral("note.done"), data); });
 }
 
 ControlServer::~ControlServer()

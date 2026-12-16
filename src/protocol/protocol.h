@@ -39,6 +39,7 @@ struct Terminal {
     QString agentSession;
     QString title;
     int order = 0;
+    bool canWriteGeneral = false;
 };
 
 inline constexpr auto kGeneralBoard = "general";

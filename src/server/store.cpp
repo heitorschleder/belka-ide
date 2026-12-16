@@ -23,6 +23,11 @@ QString commandToJson(const QStringList& command)
     return QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
 }
 
+QString nonNull(const QString& value)
+{
+    return value.isNull() ? QStringLiteral("") : value;
+}
+
 QStringList commandFromJson(const QString& json)
 {
     QStringList command;
@@ -119,8 +124,8 @@ QList<StoredTerminal> Store::loadTerminals() const
 {
     QList<StoredTerminal> terminals;
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
-    query.exec(QStringLiteral("SELECT id, space_id, name, cwd, command_json, agent, agent_session, ord "
-                              "FROM terminals ORDER BY ord, id"));
+    query.exec(QStringLiteral("SELECT id, space_id, name, cwd, command_json, agent, agent_session, ord, "
+                              "can_write_general FROM terminals ORDER BY ord, id"));
     while (query.next()) {
         StoredTerminal stored;
         stored.terminal.id = query.value(0).toString();
@@ -132,6 +137,7 @@ QList<StoredTerminal> Store::loadTerminals() const
         stored.terminal.agent = query.value(5).toString();
         stored.terminal.agentSession = query.value(6).toString();
         stored.terminal.order = query.value(7).toInt();
+        stored.terminal.canWriteGeneral = query.value(8).toInt() != 0;
         terminals.append(stored);
     }
     return terminals;
@@ -168,8 +174,8 @@ bool Store::saveTerminal(const StoredTerminal& stored)
     const protocol::Terminal& terminal = stored.terminal;
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral("INSERT OR REPLACE INTO terminals "
-                                 "(id, space_id, name, cwd, command_json, agent, agent_session, ord) "
-                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"));
+                                 "(id, space_id, name, cwd, command_json, agent, agent_session, ord, can_write_general) "
+                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     query.addBindValue(terminal.id);
     query.addBindValue(terminal.spaceId);
     query.addBindValue(terminal.name);
@@ -178,6 +184,7 @@ bool Store::saveTerminal(const StoredTerminal& stored)
     query.addBindValue(terminal.agent);
     query.addBindValue(terminal.agentSession);
     query.addBindValue(terminal.order);
+    query.addBindValue(terminal.canWriteGeneral ? 1 : 0);
     return query.exec();
 }
 
@@ -186,6 +193,79 @@ bool Store::deleteTerminal(const QString& terminalId)
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral("DELETE FROM terminals WHERE id = ?"));
     query.addBindValue(terminalId);
+    return query.exec();
+}
+
+QList<protocol::Note> Store::loadNotes(const QString& boardId) const
+{
+    QList<protocol::Note> notes;
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT id FROM notes WHERE board_id = ? ORDER BY created_at, id"));
+    query.addBindValue(boardId);
+    if (!query.exec()) {
+        return notes;
+    }
+    while (query.next()) {
+        if (auto note = loadNote(query.value(0).toString())) {
+            notes.append(*note);
+        }
+    }
+    return notes;
+}
+
+std::optional<protocol::Note> Store::loadNote(const QString& noteId) const
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT id, board_id, title, body, color, tags_json, author, assignee, links_json, "
+                                 "x, y, created_at, updated_at FROM notes WHERE id = ?"));
+    query.addBindValue(noteId);
+    if (!query.exec() || !query.next()) {
+        return std::nullopt;
+    }
+    protocol::Note note;
+    note.id = query.value(0).toString();
+    note.boardId = query.value(1).toString();
+    note.title = query.value(2).toString();
+    note.body = query.value(3).toString();
+    note.color = query.value(4).toString();
+    note.tags = patternsFromJson(query.value(5).toString());
+    note.author = query.value(6).toString();
+    note.assignee = query.value(7).toString();
+    note.links = patternsFromJson(query.value(8).toString());
+    note.x = query.value(9).toInt();
+    note.y = query.value(10).toInt();
+    note.createdAt = query.value(11).toString();
+    note.updatedAt = query.value(12).toString();
+    return note;
+}
+
+bool Store::saveNote(const protocol::Note& note)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("INSERT OR REPLACE INTO notes (id, board_id, title, body, color, tags_json, author, "
+                                 "assignee, links_json, x, y, created_at, updated_at) "
+                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+    query.addBindValue(note.id);
+    query.addBindValue(note.boardId);
+    query.addBindValue(nonNull(note.title));
+    query.addBindValue(nonNull(note.body));
+    query.addBindValue(nonNull(note.color));
+    query.addBindValue(patternsToJson(note.tags));
+    query.addBindValue(nonNull(note.author));
+    query.addBindValue(nonNull(note.assignee));
+    query.addBindValue(patternsToJson(note.links));
+    query.addBindValue(note.x);
+    query.addBindValue(note.y);
+    query.addBindValue(nonNull(note.createdAt));
+    query.addBindValue(nonNull(note.updatedAt));
+    return query.exec();
+}
+
+bool Store::deleteNote(const QString& noteId)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM notes WHERE id = ?"));
+    query.addBindValue(noteId);
     return query.exec();
 }
 
@@ -216,6 +296,11 @@ bool Store::createSchema()
         QStringLiteral("CREATE TABLE IF NOT EXISTS terminals (id TEXT PRIMARY KEY, space_id TEXT NOT NULL, "
                        "name TEXT NOT NULL, cwd TEXT NOT NULL, command_json TEXT NOT NULL, agent TEXT, "
                        "agent_session TEXT, ord INTEGER NOT NULL)"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, board_id TEXT NOT NULL, "
+                       "title TEXT NOT NULL, body TEXT NOT NULL, color TEXT NOT NULL, tags_json TEXT NOT NULL, "
+                       "author TEXT NOT NULL, assignee TEXT NOT NULL, links_json TEXT NOT NULL, x INTEGER NOT NULL, "
+                       "y INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS notes_board ON notes (board_id)"),
     };
     for (const QString& statement : statements) {
         if (!query.exec(statement)) {
@@ -224,6 +309,9 @@ bool Store::createSchema()
         }
     }
     if (!addColumnIfMissing("spaces", "worktree_patterns_json", "TEXT NOT NULL DEFAULT '[]'")) {
+        return false;
+    }
+    if (!addColumnIfMissing("terminals", "can_write_general", "INTEGER NOT NULL DEFAULT 0")) {
         return false;
     }
     query.prepare(QStringLiteral("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)"));
