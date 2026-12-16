@@ -1,0 +1,368 @@
+#include "mcp/mcpserver.h"
+
+#include "mcp/boardclient.h"
+#include "protocol/protocol.h"
+
+#include <QJsonDocument>
+#include <QStringList>
+
+namespace belka::mcp {
+
+namespace {
+
+const QString kDefaultProtocolVersion = QStringLiteral("2025-06-18");
+const QStringList kKnownProtocolVersions {QStringLiteral("2025-06-18"), QStringLiteral("2025-03-26")};
+const QString kNotInTerminal = QStringLiteral("O MCP da Belka só funciona dentro de um terminal da Belka.");
+const QStringList kColors {QStringLiteral("yellow"), QStringLiteral("blue"), QStringLiteral("green"),
+                           QStringLiteral("pink"), QStringLiteral("gray")};
+
+QJsonObject response(const QJsonValue& id, const QJsonObject& result)
+{
+    return {{QStringLiteral("jsonrpc"), QStringLiteral("2.0")}, {QStringLiteral("id"), id}, {QStringLiteral("result"), result}};
+}
+
+QJsonObject rpcError(const QJsonValue& id, int code, const QString& message)
+{
+    return {{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+            {QStringLiteral("id"), id},
+            {QStringLiteral("error"), QJsonObject {{QStringLiteral("code"), code}, {QStringLiteral("message"), message}}}};
+}
+
+QJsonObject toolResult(const QString& text, bool isError)
+{
+    return {{QStringLiteral("content"), QJsonArray {QJsonObject {{QStringLiteral("type"), QStringLiteral("text")},
+                                                                 {QStringLiteral("text"), text}}}},
+            {QStringLiteral("isError"), isError}};
+}
+
+QJsonObject stringProp(const QString& description)
+{
+    return {{QStringLiteral("type"), QStringLiteral("string")}, {QStringLiteral("description"), description}};
+}
+
+QJsonObject stringArrayProp(const QString& description)
+{
+    return {{QStringLiteral("type"), QStringLiteral("array")},
+            {QStringLiteral("items"), QJsonObject {{QStringLiteral("type"), QStringLiteral("string")}}},
+            {QStringLiteral("description"), description}};
+}
+
+QJsonObject boardProp()
+{
+    return {{QStringLiteral("type"), QStringLiteral("string")},
+            {QStringLiteral("enum"), QJsonArray {QStringLiteral("space"), QStringLiteral("general")}},
+            {QStringLiteral("description"), QStringLiteral("Quadro: \"space\" (padrão, o quadro do próprio space) ou \"general\" (o quadro Geral, só se o terminal tiver permissão).")}};
+}
+
+QJsonObject colorProp()
+{
+    QJsonArray values;
+    for (const QString& color : kColors) {
+        values.append(color);
+    }
+    return {{QStringLiteral("type"), QStringLiteral("string")},
+            {QStringLiteral("enum"), values},
+            {QStringLiteral("description"), QStringLiteral("Cor do post-it.")}};
+}
+
+QJsonObject tool(const QString& name, const QString& description, QJsonObject properties, const QJsonArray& required)
+{
+    return {{QStringLiteral("name"), name},
+            {QStringLiteral("description"), description},
+            {QStringLiteral("inputSchema"), QJsonObject {{QStringLiteral("type"), QStringLiteral("object")},
+                                                         {QStringLiteral("properties"), properties},
+                                                         {QStringLiteral("required"), required}}}};
+}
+
+QString noteLine(const protocol::Note& note)
+{
+    const QString tags = note.tags.isEmpty() ? QStringLiteral("sem tags") : note.tags.join(QStringLiteral(", "));
+    const QString assignee = note.assignee.isEmpty() ? QStringLiteral("sem responsável") : note.assignee;
+    return QStringLiteral("[%1] %2 · %3 · %4").arg(note.id, note.title, tags, assignee);
+}
+
+QString requiredString(const QJsonObject& args, const QString& key, QString* error)
+{
+    const QString value = args.value(key).toString().trimmed();
+    if (value.isEmpty()) {
+        *error = QStringLiteral("%1 é obrigatório").arg(key);
+    }
+    return value;
+}
+
+QStringList stringList(const QJsonObject& args, const QString& key)
+{
+    QStringList values;
+    for (const QJsonValue& item : args.value(key).toArray()) {
+        if (item.isString()) {
+            values.append(item.toString());
+        }
+    }
+    return values;
+}
+
+void copyOptional(const QJsonObject& args, const QString& key, QJsonObject* params)
+{
+    if (args.contains(key)) {
+        params->insert(key, args.value(key));
+    }
+}
+
+QJsonObject notePatch(const QJsonObject& args)
+{
+    QJsonObject params;
+    for (const QString& key : {QStringLiteral("title"), QStringLiteral("body"), QStringLiteral("color")}) {
+        copyOptional(args, key, &params);
+    }
+    for (const QString& key : {QStringLiteral("tags"), QStringLiteral("links")}) {
+        if (args.contains(key)) {
+            params.insert(key, QJsonArray::fromStringList(stringList(args, key)));
+        }
+    }
+    return params;
+}
+
+}
+
+McpServer::McpServer(BoardClient* board, QString version)
+    : m_board(board)
+    , m_version(std::move(version))
+{
+}
+
+std::optional<QJsonObject> McpServer::handleLine(const QByteArray& line)
+{
+    const QJsonDocument document = QJsonDocument::fromJson(line);
+    if (!document.isObject()) {
+        return rpcError(QJsonValue(), -32700, QStringLiteral("JSON inválido"));
+    }
+    const QJsonObject message = document.object();
+    const QString method = message.value(QStringLiteral("method")).toString();
+    const bool isNotification = !message.contains(QStringLiteral("id"));
+    const QJsonValue id = message.value(QStringLiteral("id"));
+    const QJsonObject params = message.value(QStringLiteral("params")).toObject();
+
+    if (isNotification) {
+        return std::nullopt;
+    }
+    if (method == QLatin1String("initialize")) {
+        return initialize(id, params);
+    }
+    if (method == QLatin1String("ping")) {
+        return response(id, {});
+    }
+    if (method == QLatin1String("tools/list")) {
+        return toolsList(id);
+    }
+    if (method == QLatin1String("tools/call")) {
+        return callTool(id, params);
+    }
+    return rpcError(id, -32601, QStringLiteral("método desconhecido: %1").arg(method));
+}
+
+QJsonObject McpServer::initialize(const QJsonValue& id, const QJsonObject& params) const
+{
+    const QString requested = params.value(QStringLiteral("protocolVersion")).toString();
+    const QString version = kKnownProtocolVersions.contains(requested) ? requested : kDefaultProtocolVersion;
+    return response(id, {
+        {QStringLiteral("protocolVersion"), version},
+        {QStringLiteral("capabilities"), QJsonObject {{QStringLiteral("tools"), QJsonObject()}}},
+        {QStringLiteral("serverInfo"), QJsonObject {{QStringLiteral("name"), QStringLiteral("belka")},
+                                                    {QStringLiteral("version"), m_version}}},
+        {QStringLiteral("instructions"), QStringLiteral(
+            "Quadro de post-its da Belka IDE. Use para anotar pendências, ideias e decisões em vez de "
+            "listá-las no chat. Assuma um post-it (assign_to_me) ao começar a trabalhar nele e marque-o "
+            "como feito (done_note) ao entregar: ele some do quadro.")},
+    });
+}
+
+QJsonObject McpServer::toolsList(const QJsonValue& id) const
+{
+    QJsonObject listProps {{QStringLiteral("board"), boardProp()},
+                           {QStringLiteral("tag"), stringProp(QStringLiteral("Mostra só os post-its com esta tag."))}};
+    QJsonObject addProps {{QStringLiteral("title"), stringProp(QStringLiteral("Título curto, uma linha."))},
+                          {QStringLiteral("body"), stringProp(QStringLiteral("Texto curto, markdown simples."))},
+                          {QStringLiteral("color"), colorProp()},
+                          {QStringLiteral("tags"), stringArrayProp(QStringLiteral("Tags livres, como feature, bug, decisão."))},
+                          {QStringLiteral("board"), boardProp()}};
+    QJsonObject updateProps {{QStringLiteral("id"), stringProp(QStringLiteral("Id do post-it, como n3."))},
+                             {QStringLiteral("title"), stringProp(QStringLiteral("Novo título."))},
+                             {QStringLiteral("body"), stringProp(QStringLiteral("Novo texto."))},
+                             {QStringLiteral("color"), colorProp()},
+                             {QStringLiteral("tags"), stringArrayProp(QStringLiteral("Substitui as tags."))},
+                             {QStringLiteral("links"), stringArrayProp(QStringLiteral("Substitui os links: caminho de doc, worktree ou URL de PR."))},
+                             {QStringLiteral("board"), boardProp()}};
+    QJsonObject idProps {{QStringLiteral("id"), stringProp(QStringLiteral("Id do post-it, como n3."))},
+                         {QStringLiteral("board"), boardProp()}};
+
+    QJsonArray tools;
+    tools.append(tool(QStringLiteral("list_notes"),
+        QStringLiteral("Lista os post-its do quadro, um por linha: [id] título · tags · responsável. Use para ver o que já está anotado antes de criar um post-it repetido."),
+        listProps, {}));
+    tools.append(tool(QStringLiteral("add_note"),
+        QStringLiteral("Cria um post-it. Use para anotar uma pendência, ideia ou decisão que não cabe agora, em vez de listá-la no chat."),
+        addProps, QJsonArray {QStringLiteral("title")}));
+    tools.append(tool(QStringLiteral("update_note"),
+        QStringLiteral("Altera título, texto, cor, tags ou links de um post-it existente."),
+        updateProps, QJsonArray {QStringLiteral("id")}));
+    tools.append(tool(QStringLiteral("done_note"),
+        QStringLiteral("Marca o post-it como feito. Ele é removido do quadro; use ao entregar o que o post-it descrevia."),
+        idProps, QJsonArray {QStringLiteral("id")}));
+    tools.append(tool(QStringLiteral("assign_to_me"),
+        QStringLiteral("Assume o post-it como responsável. Use ao começar a trabalhar nele, para que a pessoa veja quem está nele."),
+        idProps, QJsonArray {QStringLiteral("id")}));
+    return response(id, {{QStringLiteral("tools"), tools}});
+}
+
+QJsonObject McpServer::callTool(const QJsonValue& id, const QJsonObject& params)
+{
+    if (!m_board->identified()) {
+        return response(id, toolResult(kNotInTerminal, true));
+    }
+    const QString name = params.value(QStringLiteral("name")).toString();
+    const QJsonObject args = params.value(QStringLiteral("arguments")).toObject();
+    QString text;
+    bool isError = false;
+    dispatchTool(name, args, &text, &isError);
+    return response(id, toolResult(text, isError));
+}
+
+void McpServer::dispatchTool(const QString& name, const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString board = boardFor(args, &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    if (name == QLatin1String("list_notes")) {
+        listNotes(board, args, text, isError);
+    } else if (name == QLatin1String("add_note")) {
+        addNote(board, args, text, isError);
+    } else if (name == QLatin1String("update_note")) {
+        updateNote(args, text, isError);
+    } else if (name == QLatin1String("done_note")) {
+        doneNote(args, text, isError);
+    } else if (name == QLatin1String("assign_to_me")) {
+        assignToMe(args, text, isError);
+    } else {
+        fail(text, isError, QStringLiteral("ferramenta desconhecida: %1").arg(name));
+    }
+}
+
+void McpServer::listNotes(const QString& board, const QJsonObject& args, QString* text, bool* isError) const
+{
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), board}});
+    if (!reply.ok) {
+        fail(text, isError, reply.errorMessage);
+        return;
+    }
+    const QString tag = args.value(QStringLiteral("tag")).toString();
+    QStringList lines;
+    for (const QJsonValue& value : reply.result.value(QStringLiteral("notes")).toArray()) {
+        const std::optional<protocol::Note> note = protocol::noteFromJson(value.toObject());
+        if (note && (tag.isEmpty() || note->tags.contains(tag))) {
+            lines.append(noteLine(*note));
+        }
+    }
+    *text = lines.isEmpty() ? QStringLiteral("Nenhum post-it.") : lines.join(QLatin1Char('\n'));
+}
+
+void McpServer::addNote(const QString& board, const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString title = requiredString(args, QStringLiteral("title"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    QJsonObject params {{QStringLiteral("boardId"), board}, {QStringLiteral("title"), title},
+                        {QStringLiteral("tags"), QJsonArray::fromStringList(stringList(args, QStringLiteral("tags")))}};
+    copyOptional(args, QStringLiteral("body"), &params);
+    copyOptional(args, QStringLiteral("color"), &params);
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("note.create"), params);
+    if (!reply.ok) {
+        fail(text, isError, reply.errorMessage);
+        return;
+    }
+    const std::optional<protocol::Note> note = protocol::noteFromJson(reply.result);
+    *text = note ? QStringLiteral("Post-it criado: %1").arg(noteLine(*note)) : QStringLiteral("Post-it criado.");
+}
+
+void McpServer::updateNote(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString noteId = requiredString(args, QStringLiteral("id"), &error);
+    QJsonObject params = notePatch(args);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    if (params.isEmpty()) {
+        fail(text, isError, QStringLiteral("Informe ao menos um campo para alterar."));
+        return;
+    }
+    params.insert(QStringLiteral("noteId"), noteId);
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("note.update"), params);
+    if (!reply.ok) {
+        fail(text, isError, reply.errorMessage);
+        return;
+    }
+    const std::optional<protocol::Note> note = protocol::noteFromJson(reply.result);
+    *text = note ? QStringLiteral("Post-it atualizado: %1").arg(noteLine(*note)) : QStringLiteral("Post-it atualizado.");
+}
+
+void McpServer::doneNote(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString noteId = requiredString(args, QStringLiteral("id"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("note.done"), {{QStringLiteral("noteId"), noteId}});
+    if (!reply.ok) {
+        fail(text, isError, reply.errorMessage);
+        return;
+    }
+    *text = QStringLiteral("Post-it %1 marcado como feito e removido do quadro.").arg(noteId);
+}
+
+void McpServer::assignToMe(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString noteId = requiredString(args, QStringLiteral("id"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    const BoardClient::Reply reply = m_board->request(
+        QStringLiteral("note.update"),
+        {{QStringLiteral("noteId"), noteId}, {QStringLiteral("assignee"), m_board->terminalId()}});
+    if (!reply.ok) {
+        fail(text, isError, reply.errorMessage);
+        return;
+    }
+    *text = QStringLiteral("Post-it %1 é seu agora (%2).").arg(noteId, m_board->terminalId());
+}
+
+void McpServer::fail(QString* text, bool* isError, const QString& message)
+{
+    *text = message;
+    *isError = true;
+}
+
+QString McpServer::boardFor(const QJsonObject& args, QString* error) const
+{
+    const QString board = args.value(QStringLiteral("board")).toString(QStringLiteral("space"));
+    if (board == QLatin1String("general")) {
+        return QString::fromLatin1(protocol::kGeneralBoard);
+    }
+    if (board == QLatin1String("space")) {
+        return m_board->spaceId();
+    }
+    *error = QStringLiteral("board deve ser \"space\" ou \"general\"");
+    return {};
+}
+
+}
