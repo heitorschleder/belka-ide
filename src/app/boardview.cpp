@@ -8,9 +8,11 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QEvent>
 #include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -90,11 +92,8 @@ QToolButton* makeChip(const QString& text, const QString& objectName, QWidget* p
     auto* chip = new QToolButton(parent);
     chip->setText(text);
     chip->setObjectName(objectName);
+    chip->setProperty("chip", true);
     chip->setCheckable(true);
-    chip->setStyleSheet(QStringLiteral(
-        "QToolButton { border: 1px solid #4A5466; border-radius: 10px; padding: 2px 8px; color: #C8CCD4; }"
-        "QToolButton:checked { background: #3574F0; border-color: #3574F0; color: #FFFFFF; }"
-        "QToolButton:hover:!checked { background: #393B40; }"));
     return chip;
 }
 
@@ -103,10 +102,105 @@ QToolButton* makeTextButton(const QString& text, const QString& objectName, QWid
     auto* button = new QToolButton(parent);
     button->setText(text);
     button->setObjectName(objectName);
-    button->setStyleSheet(QStringLiteral(
-        "QToolButton { border: none; background: transparent; color: #C8CCD4; padding: 4px 6px; text-align: left; }"
-        "QToolButton:hover { background: #393B40; border-radius: 4px; }"));
+    button->setProperty("textButton", true);
     return button;
+}
+
+QFrame* makeCapsule(const QString& objectName, const QList<QWidget*>& parts, QWidget* parent)
+{
+    auto* capsule = new QFrame(parent);
+    capsule->setObjectName(objectName);
+    auto* layout = new QHBoxLayout(capsule);
+    layout->setContentsMargins(12, 7, 12, 7);
+    layout->setSpacing(10);
+    for (QWidget* part : parts)
+        layout->addWidget(part);
+    auto* shadow = new QGraphicsDropShadowEffect(capsule);
+    shadow->setBlurRadius(16);
+    shadow->setOffset(0, 6);
+    shadow->setColor(QColor(0, 0, 0, 110));
+    capsule->setGraphicsEffect(shadow);
+    return capsule;
+}
+
+QString authorFilterText(const QString& filter)
+{
+    if (filter == QLatin1String("agents"))
+        return QStringLiteral("autor: agentes");
+    if (filter == QLatin1String(kUserAuthor))
+        return QStringLiteral("autor: pessoa");
+    return QStringLiteral("autor: todos");
+}
+
+QString formatStamp(const QString& iso)
+{
+    const QDateTime when = QDateTime::fromString(iso, Qt::ISODate);
+    return when.isValid() ? when.toLocalTime().toString(QStringLiteral("dd/MM HH:mm")) : iso;
+}
+
+QString datesText(const protocol::Note& note)
+{
+    QStringList parts;
+    if (!note.createdAt.isEmpty())
+        parts << QStringLiteral("criado %1").arg(formatStamp(note.createdAt));
+    if (!note.updatedAt.isEmpty() && note.updatedAt != note.createdAt)
+        parts << QStringLiteral("editado %1").arg(formatStamp(note.updatedAt));
+    return parts.join(QStringLiteral(" · "));
+}
+
+QString boardStyleSheet()
+{
+    return QStringLiteral(R"(
+        #boardBar { background: #2B2D30; border-bottom: 1px solid #393B40; }
+        #chipsScroll, #chipsScroll > QWidget#qt_scrollarea_viewport, #chipRow,
+        #tagScroll, #tagScroll > QWidget#qt_scrollarea_viewport, #tagRow { background: transparent; border: none; }
+        QComboBox, QLineEdit, QPlainTextEdit {
+            background: #1E1F22; color: #C8CCD4; border: 1px solid #393B40; border-radius: 4px;
+            padding: 4px 8px; selection-background-color: #3574F0; selection-color: #FFFFFF;
+        }
+        QComboBox::drop-down { border: none; width: 18px; }
+        QComboBox::down-arrow { width: 0px; height: 0px; border-left: 4px solid transparent;
+                                border-right: 4px solid transparent; border-top: 5px solid #7F8691; }
+        QComboBox QAbstractItemView {
+            background: #1E1F22; color: #C8CCD4; border: 1px solid #393B40; outline: none;
+            selection-background-color: #3574F0; selection-color: #FFFFFF;
+        }
+        QLabel, QCheckBox { color: #C8CCD4; background: transparent; }
+        QToolButton[chip="true"] {
+            border: 1px solid #393B40; border-radius: 10px; padding: 2px 9px; color: #7F8691;
+            background: transparent; font-size: 12px;
+        }
+        QToolButton[chip="true"]:hover { color: #C8CCD4; }
+        QToolButton[chip="true"]:checked { border-color: #3574F0; color: #C8CCD4; }
+        QToolButton[textButton="true"] {
+            border: none; background: transparent; color: #C8CCD4; padding: 4px 6px; text-align: left;
+        }
+        QToolButton[textButton="true"]:hover { background: #393B40; border-radius: 4px; }
+        #linkRows QToolButton[textButton="true"] { color: #8DB7F0; }
+        #addNote { background: #3574F0; color: #FFFFFF; border: none; border-radius: 4px; padding: 5px 12px;
+                   font-weight: bold; }
+        #addNote:disabled { background: #343B47; color: #7F8691; }
+        #boardScroll { background: #1E1F22; border: none; }
+        #boardUnsupported { color: #7F8691; background: #1E1F22; padding: 24px; }
+        #boardFooter { background: #2B2D30; border-top: 1px solid #393B40; }
+        #undoCapsule, #toastCapsule { background: #3A3E46; border-radius: 6px; }
+        #undoCapsule QLabel, #toastCapsule QLabel { color: #C8CCD4; background: transparent; }
+        #toastDot { background: #73BD79; border-radius: 4px; }
+        #undoButton { color: #8DB7F0; font-weight: bold; background: transparent; border: none; padding: 0 2px; }
+        #notePanel { background: #2B2D30; border-left: 1px solid #393B40; }
+        QLabel#fieldLabel, QLabel#noteAuthor, QLabel#noteDates { color: #7F8691; font-size: 11.5px; }
+        #noteTitle { font-weight: bold; font-size: 14px; }
+        #noteDone { color: #C8CCD4; spacing: 8px; }
+        #noteDone::indicator { width: 14px; height: 14px; border: 1px solid #7F8691; border-radius: 3px;
+                               background: #1E1F22; }
+        #noteDone::indicator:hover { border-color: #C8CCD4; }
+        QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
+        QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }
+        QScrollBar::handle:vertical { background: #4A4D52; border-radius: 4px; min-height: 24px; }
+        QScrollBar::handle:horizontal { background: #4A4D52; border-radius: 4px; min-width: 24px; }
+        QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; border: none; background: none; }
+        QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+    )");
 }
 
 }
@@ -129,7 +223,7 @@ struct BoardView::Private {
     QComboBox* boardBox = nullptr;
     QWidget* chips = nullptr;
     QButtonGroup* chipGroup = nullptr;
-    QComboBox* authorBox = nullptr;
+    QToolButton* authorChip = nullptr;
     QLineEdit* search = nullptr;
     QPushButton* addButton = nullptr;
     QScrollArea* chipsScroll = nullptr;
@@ -137,8 +231,11 @@ struct BoardView::Private {
     QWidget* mural = nullptr;
     QLabel* unsupported = nullptr;
     QFrame* footer = nullptr;
+    QFrame* undoCapsule = nullptr;
     QLabel* undoLabel = nullptr;
     QPushButton* undoButton = nullptr;
+    QFrame* toastCapsule = nullptr;
+    QLabel* toastDot = nullptr;
     QLabel* toast = nullptr;
     QTimer* undoTimer = nullptr;
     QTimer* toastTimer = nullptr;
@@ -154,6 +251,7 @@ struct BoardView::Private {
     QLineEdit* linkInput = nullptr;
     QComboBox* assigneeBox = nullptr;
     QLabel* authorLabel = nullptr;
+    QLabel* datesLabel = nullptr;
 };
 
 BoardView::BoardView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
@@ -183,6 +281,7 @@ void BoardView::buildUi()
 {
     setObjectName(QStringLiteral("boardView"));
     setFocusPolicy(Qt::StrongFocus);
+    setStyleSheet(boardStyleSheet());
 
     auto* root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
@@ -195,7 +294,6 @@ void BoardView::buildUi()
 
     auto* bar = new QWidget;
     bar->setObjectName(QStringLiteral("boardBar"));
-    bar->setStyleSheet(QStringLiteral("#boardBar { background: #26282C; }"));
     auto* barLayout = new QHBoxLayout(bar);
     barLayout->setContentsMargins(10, 6, 10, 6);
     barLayout->setSpacing(8);
@@ -215,12 +313,14 @@ void BoardView::buildUi()
     });
 
     d->chipsScroll = new QScrollArea;
+    d->chipsScroll->setObjectName(QStringLiteral("chipsScroll"));
     d->chipsScroll->setWidgetResizable(true);
     d->chipsScroll->setFrameShape(QFrame::NoFrame);
     d->chipsScroll->setFixedHeight(kChipsHeight);
     d->chipsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     d->chipsScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     d->chips = new QWidget;
+    d->chips->setObjectName(QStringLiteral("chipRow"));
     auto* chipsLayout = new QHBoxLayout(d->chips);
     chipsLayout->setContentsMargins(0, 0, 0, 0);
     chipsLayout->setSpacing(4);
@@ -229,14 +329,13 @@ void BoardView::buildUi()
     d->chipsScroll->setWidget(d->chips);
     barLayout->addWidget(d->chipsScroll, 1);
 
-    d->authorBox = new QComboBox;
-    d->authorBox->setObjectName(QStringLiteral("authorFilter"));
-    d->authorBox->addItem(QStringLiteral("autor: todos"), QString());
-    d->authorBox->addItem(QStringLiteral("autor: pessoa"), QString::fromLatin1(kUserAuthor));
-    d->authorBox->addItem(QStringLiteral("autor: agentes"), QStringLiteral("agents"));
-    barLayout->addWidget(d->authorBox);
-    connect(d->authorBox, &QComboBox::currentIndexChanged, this, [this](int) {
-        d->filterAuthor = d->authorBox->currentData().toString();
+    d->authorChip = makeChip(authorFilterText(QString()), QStringLiteral("authorFilter"), bar);
+    barLayout->addWidget(d->authorChip);
+    connect(d->authorChip, &QToolButton::clicked, this, [this] {
+        const QStringList filters{QString(), QStringLiteral("agents"), QString::fromLatin1(kUserAuthor)};
+        d->filterAuthor = filters.at((filters.indexOf(d->filterAuthor) + 1) % filters.size());
+        d->authorChip->setText(authorFilterText(d->filterAuthor));
+        d->authorChip->setChecked(!d->filterAuthor.isEmpty());
         applyFilters();
     });
 
@@ -253,9 +352,6 @@ void BoardView::buildUi()
 
     d->addButton = new QPushButton(QStringLiteral("+ Post-it"));
     d->addButton->setObjectName(QStringLiteral("addNote"));
-    d->addButton->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #3574F0; color: #FFFFFF; border: none; border-radius: 4px; padding: 5px 12px; }"
-        "QPushButton:disabled { background: #343B47; color: #7F8691; }"));
     barLayout->addWidget(d->addButton);
     connect(d->addButton, &QPushButton::clicked, this, [this] { addNote(); });
     columnLayout->addWidget(bar);
@@ -269,39 +365,51 @@ void BoardView::buildUi()
     d->scroll->setWidgetResizable(false);
     d->scroll->setFrameShape(QFrame::NoFrame);
     d->scroll->setWidget(d->mural);
-    d->scroll->setStyleSheet(QStringLiteral("QScrollArea { background: #1E1F22; }"));
+    d->scroll->viewport()->installEventFilter(this);
     columnLayout->addWidget(d->scroll, 1);
 
     d->unsupported = new QLabel(QStringLiteral("O quadro precisa do servidor da Belka (Configurações → Servidor de terminais)."));
     d->unsupported->setObjectName(QStringLiteral("boardUnsupported"));
     d->unsupported->setAlignment(Qt::AlignCenter);
     d->unsupported->setWordWrap(true);
-    d->unsupported->setStyleSheet(QStringLiteral("color: #7F8691; background: #1E1F22; padding: 24px;"));
     columnLayout->addWidget(d->unsupported, 1);
 
     d->footer = new QFrame;
     d->footer->setObjectName(QStringLiteral("boardFooter"));
-    d->footer->setStyleSheet(QStringLiteral("#boardFooter { background: #26282C; }"));
-    auto* footerLayout = new QHBoxLayout(d->footer);
-    footerLayout->setContentsMargins(12, 6, 12, 6);
-    footerLayout->setSpacing(10);
+    auto* footerLayout = new QVBoxLayout(d->footer);
+    footerLayout->setContentsMargins(0, 10, 0, 10);
+    footerLayout->setSpacing(0);
+    auto addCentered = [footerLayout](QWidget* capsule) {
+        auto* row = new QHBoxLayout;
+        row->addStretch(1);
+        row->addWidget(capsule);
+        row->addStretch(1);
+        footerLayout->addLayout(row);
+    };
+
     d->undoLabel = new QLabel;
     d->undoLabel->setObjectName(QStringLiteral("undoLabel"));
+    d->undoLabel->setTextFormat(Qt::RichText);
     d->undoButton = new QPushButton(QStringLiteral("Desfazer"));
     d->undoButton->setObjectName(QStringLiteral("undoButton"));
     d->undoButton->setFlat(true);
-    d->undoButton->setStyleSheet(QStringLiteral("QPushButton { color: #3574F0; border: none; }"));
     connect(d->undoButton, &QPushButton::clicked, this, [this] { undoDone(); });
+    d->undoCapsule = makeCapsule(QStringLiteral("undoCapsule"), {d->undoLabel, d->undoButton}, d->footer);
+    addCentered(d->undoCapsule);
+
+    d->toastDot = new QLabel;
+    d->toastDot->setObjectName(QStringLiteral("toastDot"));
+    d->toastDot->setFixedSize(8, 8);
     d->toast = new QLabel;
     d->toast->setObjectName(QStringLiteral("agentToast"));
-    d->toast->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
-    footerLayout->addWidget(d->undoLabel);
-    footerLayout->addWidget(d->undoButton);
-    footerLayout->addStretch(1);
-    footerLayout->addWidget(d->toast);
+    d->toastCapsule = makeCapsule(QStringLiteral("toastCapsule"), {d->toastDot, d->toast}, d->footer);
+    addCentered(d->toastCapsule);
+
     d->undoLabel->hide();
     d->undoButton->hide();
     d->toast->hide();
+    d->undoCapsule->hide();
+    d->toastCapsule->hide();
     d->footer->hide();
     columnLayout->addWidget(d->footer);
 
@@ -316,22 +424,20 @@ void BoardView::buildPanel()
     d->panel = new QFrame;
     d->panel->setObjectName(QStringLiteral("notePanel"));
     d->panel->setFixedWidth(kPanelWidth);
-    d->panel->setStyleSheet(QStringLiteral("#notePanel { background: #2B2D30; border-left: 1px solid #393B40; }"));
 
     auto* layout = new QVBoxLayout(d->panel);
-    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setContentsMargins(16, 16, 16, 16);
     layout->setSpacing(8);
 
-    const QString labelStyle = QStringLiteral("color: #7F8691;");
     auto addLabel = [&](const QString& text) {
         auto* label = new QLabel(text);
-        label->setStyleSheet(labelStyle);
+        label->setObjectName(QStringLiteral("fieldLabel"));
         layout->addWidget(label);
     };
 
+    addLabel(QStringLiteral("Título"));
     d->titleEdit = new QLineEdit;
     d->titleEdit->setObjectName(QStringLiteral("noteTitle"));
-    d->titleEdit->setStyleSheet(QStringLiteral("QLineEdit { font-weight: bold; font-size: 14px; }"));
     layout->addWidget(d->titleEdit);
     connect(d->titleEdit, &QLineEdit::editingFinished, this, [this] { commitPanel(); });
 
@@ -370,7 +476,8 @@ void BoardView::buildPanel()
     colorRow->addStretch(1);
     layout->addLayout(colorRow);
 
-    d->doneBox = new QCheckBox(QStringLiteral("Concluir (remove o post-it)"));
+    addLabel(QStringLiteral("Concluir"));
+    d->doneBox = new QCheckBox(QStringLiteral("marcar como feito (remove o post-it)"));
     d->doneBox->setObjectName(QStringLiteral("noteDone"));
     layout->addWidget(d->doneBox);
     connect(d->doneBox, &QCheckBox::clicked, this, [this](bool) {
@@ -385,8 +492,10 @@ void BoardView::buildPanel()
     tagScroll->setWidgetResizable(true);
     tagScroll->setFrameShape(QFrame::NoFrame);
     tagScroll->setFixedHeight(kChipsHeight);
+    tagScroll->setObjectName(QStringLiteral("tagScroll"));
     tagScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     d->tagChips = new QWidget;
+    d->tagChips->setObjectName(QStringLiteral("tagRow"));
     auto* tagChipsLayout = new QHBoxLayout(d->tagChips);
     tagChipsLayout->setContentsMargins(0, 0, 0, 0);
     tagChipsLayout->setSpacing(4);
@@ -437,11 +546,13 @@ void BoardView::buildPanel()
         setLinks(note->links + QStringList{text});
     });
 
+    layout->addStretch(1);
     d->authorLabel = new QLabel;
     d->authorLabel->setObjectName(QStringLiteral("noteAuthor"));
-    d->authorLabel->setStyleSheet(labelStyle);
     layout->addWidget(d->authorLabel);
-    layout->addStretch(1);
+    d->datesLabel = new QLabel;
+    d->datesLabel->setObjectName(QStringLiteral("noteDates"));
+    layout->addWidget(d->datesLabel);
 
     d->panel->hide();
 }
@@ -563,7 +674,7 @@ void BoardView::setUnsupported(bool unsupported)
     d->addButton->setEnabled(!unsupported);
     d->boardBox->setEnabled(!unsupported);
     d->search->setEnabled(!unsupported);
-    d->authorBox->setEnabled(!unsupported);
+    d->authorChip->setEnabled(!unsupported);
     d->chipsScroll->setEnabled(!unsupported);
     if (unsupported) {
         d->footer->hide();
@@ -745,8 +856,11 @@ void BoardView::updateStatus()
 
 void BoardView::updateFooter()
 {
-    const bool showing = !d->undoLabel->isHidden() || !d->toast->isHidden();
-    d->footer->setVisible(showing);
+    const bool undoShowing = !d->undoLabel->isHidden();
+    const bool toastShowing = !d->toast->isHidden();
+    d->undoCapsule->setVisible(undoShowing);
+    d->toastCapsule->setVisible(toastShowing);
+    d->footer->setVisible(undoShowing || toastShowing);
 }
 
 QString BoardView::terminalName(const QString& paneId) const
@@ -872,6 +986,7 @@ void BoardView::refreshPanel()
     }
 
     d->authorLabel->setText(QStringLiteral("autor: %1").arg(ownerText(*note, nullptr)));
+    d->datesLabel->setText(datesText(*note));
 }
 
 void BoardView::commitPanel()
@@ -1006,7 +1121,7 @@ void BoardView::doneNote(const QString& noteId)
 void BoardView::showUndo(const QString& title)
 {
     d->undoTitle = title;
-    d->undoLabel->setText(QStringLiteral("Post-it removido: %1").arg(title));
+    d->undoLabel->setText(QStringLiteral("Post-it removido: <b>%1</b>").arg(title.toHtmlEscaped()));
     d->undoLabel->show();
     d->undoButton->show();
     d->undoTimer->start();
@@ -1108,6 +1223,10 @@ bool BoardView::eventFilter(QObject* watched, QEvent* event)
             closePanel();
             return false;
         }
+    }
+    if (watched == d->scroll->viewport() && event->type() == QEvent::Resize) {
+        resizeMural();
+        return false;
     }
     if (watched == d->bodyEdit && event->type() == QEvent::FocusOut) {
         commitPanel();
