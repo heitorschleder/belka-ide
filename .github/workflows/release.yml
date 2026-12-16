@@ -65,7 +65,11 @@ jobs:
         run: scripts/build.sh --release
       - name: Build DMG
         run: |
-          "$(brew --prefix qt)/bin/macdeployqt" build/src/app/belka-ide.app -dmg -extra-plugins=sqldrivers
+          app=build/src/app/belka-ide.app
+          "$(brew --prefix qt)/bin/macdeployqt" "$app" -dmg \
+            -executable="$app/Contents/MacOS/belka-server" \
+            -executable="$app/Contents/MacOS/belka-mcp"
+          test -e "$app/Contents/PlugIns/sqldrivers/libqsqlite.dylib"
           dmg="$(find build -name '*.dmg' -print -quit)"
           mv "$dmg" Belka_IDE-macos-arm64.dmg
       - name: Upload artifact
