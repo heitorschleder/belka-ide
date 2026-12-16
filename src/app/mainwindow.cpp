@@ -58,6 +58,7 @@ namespace belka::app {
 namespace {
 
 constexpr int kScanIntervalMs = 15000;
+constexpr int kBackgroundScanMs = 60000;
 constexpr int kStatusMessageMs = 8000;
 constexpr int kBulletSize = 10;
 
@@ -415,15 +416,31 @@ void MainWindow::requestDiscovery()
     }));
 }
 
+bool MainWindow::isScanDue(const QString& key, bool visible) const
+{
+    const auto it = m_scannedAt.constFind(key);
+    if (it == m_scannedAt.constEnd() || !it->isValid())
+        return true;
+    return it->elapsed() >= (visible ? kScanIntervalMs : kBackgroundScanMs);
+}
+
 void MainWindow::scanWorktrees()
 {
     const herdr::Snapshot& snapshot = m_backend->snapshot();
+    const QString workspaceId = m_console->currentWorkspaceId();
     QList<git::ScanRequest> requests;
-    for (const herdr::Agent& agent : snapshot.agents)
-        requests.append({agent.paneId, agent.cwd});
+    m_scanKeys.clear();
+    for (const herdr::Agent& agent : snapshot.agents) {
+        m_scanKeys.insert(agent.paneId);
+        if (isScanDue(agent.paneId, agent.workspaceId == workspaceId))
+            requests.append({agent.paneId, agent.cwd});
+    }
     for (const git::DiscoveredWorktree& worktree : std::as_const(m_discovered)) {
         const QString key = worktreeKey(worktree.path);
-        if (key == worktree.path)
+        if (key != worktree.path)
+            continue;
+        m_scanKeys.insert(key);
+        if (isScanDue(key, true))
             requests.append({key, worktree.path});
     }
     if (requests.isEmpty())
@@ -443,23 +460,31 @@ QString MainWindow::worktreeKey(const QString& path) const
 
 void MainWindow::onScanFinished(const QList<git::WorktreeInfo>& results)
 {
-    m_worktrees.clear();
-    QHash<QString, int> counts;
-    QHash<QString, QString> branches;
     for (const git::WorktreeInfo& info : results) {
         m_worktrees.insert(info.paneId, info);
+        m_scannedAt[info.paneId].restart();
+    }
+    for (auto it = m_worktrees.begin(); it != m_worktrees.end();) {
+        if (m_scanKeys.contains(it.key())) {
+            ++it;
+        } else {
+            m_scannedAt.remove(it.key());
+            it = m_worktrees.erase(it);
+        }
+    }
+    QHash<QString, int> counts;
+    QHash<QString, QString> branches;
+    QHash<QString, WorktreeState> worktrees;
+    for (auto it = m_worktrees.constBegin(); it != m_worktrees.constEnd(); ++it) {
+        const git::WorktreeInfo& info = it.value();
         if (!info.error.isEmpty())
             continue;
-        counts.insert(info.paneId, info.changedFiles);
-        branches.insert(info.paneId, info.branch);
+        counts.insert(it.key(), info.changedFiles);
+        branches.insert(it.key(), info.branch);
+        worktrees.insert(it.key(), WorktreeState{info.worktree, info.branch, info.changedFiles});
     }
     m_console->setChangeCounts(counts);
     m_console->setBranches(branches);
-    QHash<QString, WorktreeState> worktrees;
-    for (const git::WorktreeInfo& info : results) {
-        if (info.error.isEmpty())
-            worktrees.insert(info.paneId, WorktreeState{info.worktree, info.branch, info.changedFiles});
-    }
     m_activity->setWorktrees(worktrees);
     updateTopBar();
     updateGitTargets();
