@@ -2,7 +2,6 @@
 
 #include "git/worktreediscovery.h"
 
-#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
@@ -23,7 +22,7 @@ constexpr int kPreviewDelayMs = 400;
 
 QString dialogStyleSheet()
 {
-    return QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; } QCheckBox { color: #DFE1E5; }");
+    return QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; }");
 }
 
 QString worktreeLabel(const QString& spaceCwd, const git::DiscoveredWorktree& worktree)
@@ -41,7 +40,6 @@ QString worktreeLabel(const QString& spaceCwd, const git::DiscoveredWorktree& wo
 struct SpaceConfigDialog::Private {
     QString spaceCwd;
     QPlainTextEdit* patternEdit = nullptr;
-    QCheckBox* mainCheckouts = nullptr;
     QLabel* previewTitle = nullptr;
     QListWidget* preview = nullptr;
     QTimer previewTimer;
@@ -64,15 +62,12 @@ SpaceConfigDialog::SpaceConfigDialog(const QString& spaceCwd, const QStringList&
     d->patternEdit->setFixedHeight(96);
     layout->addWidget(d->patternEdit);
 
-    auto* help = new QLabel(QStringLiteral("Um padrão por linha, relativo à pasta do space. Exemplo: `.worktrees/*/*`. "
-                                           "Vazio: a Belka procura em `.worktrees/` e em `../%1-wt/`.")
+    auto* help = new QLabel(QStringLiteral("Um padrão por linha, relativo à pasta do space. Exemplo: .worktrees/*/*. "
+                                           "Vazio: a Belka procura em .worktrees/ e em ../%1-wt/.")
                                 .arg(folder),
                             this);
     help->setWordWrap(true);
     layout->addWidget(help);
-
-    d->mainCheckouts = new QCheckBox(QStringLiteral("Incluir checkouts principais"), this);
-    layout->addWidget(d->mainCheckouts);
 
     d->previewTitle = new QLabel(QStringLiteral("Worktrees encontradas"), this);
     layout->addWidget(d->previewTitle);
@@ -90,7 +85,6 @@ SpaceConfigDialog::SpaceConfigDialog(const QString& spaceCwd, const QStringList&
     d->previewTimer.setInterval(kPreviewDelayMs);
     connect(&d->previewTimer, &QTimer::timeout, this, [this] {
         const QStringList current = this->patterns();
-        const bool includeMain = d->mainCheckouts->isChecked();
         const int generation = ++d->generation;
         d->watcher = new QFutureWatcher<QList<git::DiscoveredWorktree>>(this);
         connect(d->watcher, &QFutureWatcher<QList<git::DiscoveredWorktree>>::finished, this,
@@ -110,12 +104,11 @@ SpaceConfigDialog::SpaceConfigDialog(const QString& spaceCwd, const QStringList&
                     }
                     watcher->deleteLater();
                 });
-        d->watcher->setFuture(QtConcurrent::run([spaceCwd = d->spaceCwd, current, includeMain] {
-            return git::discoverWorktrees(spaceCwd, current, includeMain);
+        d->watcher->setFuture(QtConcurrent::run([spaceCwd = d->spaceCwd, current] {
+            return git::discoverWorktrees(spaceCwd, current);
         }));
     });
     connect(d->patternEdit, &QPlainTextEdit::textChanged, this, [this] { d->previewTimer.start(); });
-    connect(d->mainCheckouts, &QCheckBox::toggled, this, [this] { d->previewTimer.start(); });
     d->previewTimer.start();
 }
 

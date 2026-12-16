@@ -1,6 +1,5 @@
 #include "app/spaceconfigdialog.h"
 
-#include <QCheckBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QListWidget>
@@ -48,7 +47,6 @@ private slots:
     void initTestCase();
     void patternsAreTrimmedAndBlankLinesDropped();
     void previewListsLinkedWorktreesOfPatterns();
-    void mainCheckoutsAreListedOnlyWhenChecked();
 };
 
 void TstSpaceConfigDialog::initTestCase()
@@ -71,24 +69,6 @@ void TstSpaceConfigDialog::previewListsLinkedWorktreesOfPatterns()
     QVERIFY(preview != nullptr);
     QTRY_VERIFY(preview->count() == 1 && preview->item(0)->text().startsWith(QStringLiteral("outra/Pacote")));
     QVERIFY(preview->item(0)->text().contains(QStringLiteral("feat")));
-}
-
-void TstSpaceConfigDialog::mainCheckoutsAreListedOnlyWhenChecked()
-{
-    const QString space = m_dir.path() + QStringLiteral("/checkbox");
-    makeBaseWithWorktree(space + QStringLiteral("/Base"), space + QStringLiteral("/outra/Pacote"));
-    SpaceConfigDialog dialog(space, {QStringLiteral("outra/*")});
-    auto* preview = dialog.findChild<QListWidget*>();
-    auto* checkbox = dialog.findChild<QCheckBox*>();
-    QVERIFY(preview != nullptr);
-    QVERIFY(checkbox != nullptr);
-    QVERIFY(!checkbox->isChecked());
-    QTRY_COMPARE(preview->count(), 1);
-
-    QDir().mkpath(space + QStringLiteral("/outra/Principal"));
-    runGit(space + QStringLiteral("/outra/Principal"), {QStringLiteral("init"), QStringLiteral("-q")});
-    checkbox->setChecked(true);
-    QTRY_COMPARE(preview->count(), 2);
 }
 
 QTEST_MAIN(TstSpaceConfigDialog)
