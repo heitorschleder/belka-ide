@@ -10,7 +10,10 @@
 #include <QString>
 #include <QStringList>
 
+#include <QDeadlineTimer>
+
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace belka::server {
@@ -18,6 +21,15 @@ namespace belka::server {
 inline constexpr const char* kServerVersion = "0.2.0";
 
 struct Empty {};
+
+struct NotePatch {
+    std::optional<QString> title;
+    std::optional<QString> body;
+    std::optional<QString> color;
+    std::optional<QString> assignee;
+    std::optional<QStringList> tags;
+    std::optional<QStringList> links;
+};
 
 template <typename T>
 struct Result {
@@ -63,6 +75,17 @@ public:
     Result<Empty> prompt(const QString& terminalId, const QString& text);
     Result<Empty> report(const QString& terminalId, const QString& status, const QString& agentSession);
 
+    Result<QList<protocol::Note>> listNotes(const QString& boardId) const;
+    Result<protocol::Note> createNote(protocol::Note draft);
+    Result<protocol::Note> updateNote(const QString& noteId, const NotePatch& patch);
+    Result<protocol::Note> moveNote(const QString& noteId, int x, int y);
+    Result<QString> doneNote(const QString& noteId, const QString& actorTerminalId);
+    Result<protocol::Note> undoNote(const QString& undoToken);
+    Result<protocol::Terminal> setTerminalPermissions(const QString& terminalId, bool canWriteGeneral);
+    QString noteBoard(const QString& noteId) const;
+    QString undoBoard(const QString& undoToken) const;
+    void setUndoWindowMs(int milliseconds);
+
     Result<protocol::Terminal> findTerminal(const QString& terminalId) const;
     Result<protocol::Terminal> terminalByToken(const QString& token) const;
     TerminalSession* liveSession(const QString& terminalId) const;
@@ -77,6 +100,9 @@ signals:
     void terminalUpdated(const QJsonObject& data);
     void terminalClosed(const QJsonObject& data);
     void terminalStatusChanged(const QJsonObject& data);
+    void noteCreated(const QJsonObject& data);
+    void noteUpdated(const QJsonObject& data);
+    void noteDone(const QJsonObject& data);
 
 private:
     struct Entry {
@@ -86,6 +112,13 @@ private:
         QByteArray token;
     };
 
+    struct PendingUndo {
+        protocol::Note note;
+        QDeadlineTimer deadline;
+    };
+
+    bool boardExists(const QString& boardId) const;
+    void forgetExpiredUndos();
     TerminalSession* launch(const protocol::Terminal& terminal, const QStringList& command, const QByteArray& token);
     void retire(TerminalSession* session);
     bool persist(const Entry& entry);
@@ -101,6 +134,8 @@ private:
     std::unique_ptr<Store> m_store;
     QHash<QString, protocol::Space> m_spaces;
     QHash<QString, Entry> m_terminals;
+    QHash<QString, PendingUndo> m_undos;
+    int m_undoWindowMs = 10000;
     bool m_ready = false;
     QString m_error;
 };
