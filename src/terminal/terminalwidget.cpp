@@ -8,6 +8,7 @@
 #include <QEvent>
 #include <QFontDatabase>
 #include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
@@ -25,8 +26,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -36,6 +39,11 @@ namespace {
 
 using Scrollback = std::deque<std::vector<VTermScreenCell>>;
 using Range = std::pair<QPoint, QPoint>;
+struct GlyphFit {
+    qreal scale = 1;
+    qreal inkCenter = 0;
+};
+using GlyphFits = std::unordered_map<std::uint64_t, GlyphFit>;
 
 constexpr std::size_t kMaxScrollback = 5000;
 constexpr int kWheelUnitsPerLine = 40;
@@ -329,6 +337,7 @@ struct PaintContext {
     bool hasSelection;
     const QFont* currentFont = nullptr;
     LinkSpan hover;
+    GlyphFits& fits;
 };
 
 CellStyle styleOf(const PaintContext& ctx, const VTermScreenCell& cell, int row, int col)
@@ -357,6 +366,26 @@ CellStyle styleOf(const PaintContext& ctx, const VTermScreenCell& cell, int row,
     return style;
 }
 
+GlyphFit fitGlyph(PaintContext& ctx, const QFont& font, const QString& text, std::uint64_t key, bool cacheable,
+                  qreal width)
+{
+    if (cacheable) {
+        if (const auto found = ctx.fits.find(key); found != ctx.fits.end()) {
+            return found->second;
+        }
+    }
+    const QRectF ink = QFontMetricsF(font).tightBoundingRect(text);
+    GlyphFit fit;
+    if (ink.width() > width) {
+        fit.scale = width / ink.width();
+    }
+    fit.inkCenter = ink.center().x();
+    if (cacheable) {
+        ctx.fits.emplace(key, fit);
+    }
+    return fit;
+}
+
 void paintCell(PaintContext& ctx, int row, int col, int span, const VTermScreenCell& cell, const CellStyle& style)
 {
     const QRect rect(col * ctx.cellW, row * ctx.cellH, span * ctx.cellW, ctx.cellH);
@@ -368,13 +397,26 @@ void paintCell(PaintContext& ctx, int row, int col, int span, const VTermScreenC
         ctx.painter.fillRect(rect, kSelection);
     }
     if (cell.chars[0] != 0 && cell.chars[0] != U' ') {
-        const QFont& font = ctx.fonts[style.bold ? 1 : 0][style.italic ? 1 : 0];
+        const int variant = (style.bold ? 2 : 0) | (style.italic ? 1 : 0);
+        const QFont& font = ctx.fonts[variant >> 1][variant & 1];
         if (ctx.currentFont != &font) {
             ctx.painter.setFont(font);
             ctx.currentFont = &font;
         }
         ctx.painter.setPen(style.fg);
-        ctx.painter.drawText(QPoint(rect.left(), rect.top() + ctx.ascent), cellText(cell));
+        const QString text = cellText(cell);
+        const auto key = (static_cast<std::uint64_t>(cell.chars[0]) << 3) | (static_cast<std::uint64_t>(variant) << 1)
+            | (span == 2 ? 1u : 0u);
+        const GlyphFit fit = fitGlyph(ctx, font, text, key, cell.chars[1] == 0, span * ctx.cellW);
+        if (fit.scale < 1) {
+            ctx.painter.save();
+            ctx.painter.translate(rect.left() + rect.width() / 2.0, rect.top() + ctx.ascent);
+            ctx.painter.scale(fit.scale, 1);
+            ctx.painter.drawText(QPointF(-fit.inkCenter, 0), text);
+            ctx.painter.restore();
+        } else {
+            ctx.painter.drawText(QPoint(rect.left(), rect.top() + ctx.ascent), text);
+        }
     }
     if (style.underline) {
         ctx.painter.setClipping(false);
@@ -439,6 +481,7 @@ struct TerminalWidget::Private {
     bool processScheduled = false;
     bool framePending = false;
     bool echoPending = false;
+    GlyphFits glyphFits;
 
     void queue(const QByteArray& bytes)
     {
@@ -531,6 +574,7 @@ struct TerminalWidget::Private {
     void setCellFont(const QFont& newFont)
     {
         font = newFont;
+        glyphFits.clear();
         for (int bold = 0; bold < 2; ++bold) {
             for (int italic = 0; italic < 2; ++italic) {
                 variants[bold][italic] = font;
@@ -791,7 +835,8 @@ void TerminalWidget::paintEvent(QPaintEvent* event)
                       orderedRange(d->anchor, d->focus),
                       d->hasSelection,
                       nullptr,
-                      d->hover};
+                      d->hover,
+                      d->glyphFits};
     for (int row = firstRow; row <= lastRow; ++row) {
         paintRow(ctx, row, firstCol, lastCol);
     }

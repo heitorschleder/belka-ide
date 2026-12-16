@@ -170,6 +170,7 @@ private slots:
     void hoverOverUrlShowsHand();
     void glyphsStayInTheirColumns();
     void wideGlyphOverhangStaysInCell();
+    void markerIsCenteredAndWholeInCell();
     void inputMethodCommitReachesProgram();
     void inputMethodReportsCursorCell();
 };
@@ -542,9 +543,17 @@ void TstTerminalWidget::glyphsStayInTheirColumns()
         painter.setFont(font);
         for (const QChar ch : span.text) {
             const int columns = isWideCell(ch) ? 2 : 1;
+            const qreal width = columns * cell.width();
+            const QRectF ink = QFontMetricsF(font).tightBoundingRect(QString(ch));
             painter.save();
-            painter.setClipRect(QRect(col * cell.width(), 0, columns * cell.width(), cell.height()));
-            painter.drawText(QPoint(col * cell.width(), ascent), QString(ch));
+            painter.setClipRect(QRect(col * cell.width(), 0, width, cell.height()));
+            if (ink.width() > width) {
+                painter.translate(col * cell.width() + width / 2.0, ascent);
+                painter.scale(width / ink.width(), 1);
+                painter.drawText(QPointF(-ink.center().x(), 0), QString(ch));
+            } else {
+                painter.drawText(QPoint(col * cell.width(), ascent), QString(ch));
+            }
             painter.restore();
             if (!ch.isSpace()) {
                 glyphs.emplace_back(col, columns);
@@ -608,6 +617,43 @@ void TstTerminalWidget::wideGlyphOverhangStaysInCell()
     }
     QVERIFY(damaged.contains(QRect(0, 0, cell.width(), cell.height())));
     QVERIFY(QRect(-1, -1, 2 * cell.width() + 2, cell.height() + 2).contains(damaged));
+}
+
+void TstTerminalWidget::markerIsCenteredAndWholeInCell()
+{
+    const QSize cell = expectedCellSize();
+    const int threshold = qGray(QColor(QStringLiteral("#1E2127")).rgba()) + 40;
+
+    RecordingTerminal widget;
+    widget.setFont(fractionalMonoFont());
+    widget.resize(800, 480);
+    widget.show();
+    widget.feed(QByteArray("\x1b[?25l") + QString(QChar(0x23FA)).toUtf8());
+    QTRY_VERIFY(!widget.paints.isEmpty());
+    const QImage image = widget.grab().toImage().convertToFormat(QImage::Format_RGB32);
+
+    int left = image.width();
+    int right = -1;
+    int outside = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            if (qGray(image.pixel(x, y)) <= threshold) {
+                continue;
+            }
+            if (x >= cell.width() || y >= cell.height()) {
+                ++outside;
+            } else {
+                left = std::min(left, x);
+                right = std::max(right, x);
+            }
+        }
+    }
+    QCOMPARE(outside, 0);
+    QVERIFY(right >= 0);
+    QVERIFY(left < cell.width() / 2.0);
+    QVERIFY(right > cell.width() / 2.0);
+    QVERIFY(std::abs((left + right) / 2.0 - (cell.width() - 1) / 2.0) <= 1.0);
+    QVERIFY(right - left + 1 >= cell.width() - 1);
 }
 
 void TstTerminalWidget::inputMethodCommitReachesProgram()
