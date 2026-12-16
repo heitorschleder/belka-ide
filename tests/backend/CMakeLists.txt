@@ -1,0 +1,3 @@
+belka_add_test(tst_belkabackend SOURCES tst_belkabackend.cpp LIBS belka_backend belka_server_core belka_terminal_core)
+add_dependencies(tst_belkabackend belka-server)
+target_compile_definitions(tst_belkabackend PRIVATE BELKA_SERVER_BINARY=$<TARGET_FILE:belka-server>)

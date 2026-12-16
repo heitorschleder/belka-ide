@@ -1,0 +1,67 @@
+#pragma once
+
+#include "backend/agentbackend.h"
+#include "protocol/protocol.h"
+
+#include <QByteArray>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QJsonObject>
+#include <QTimer>
+
+#include <functional>
+
+class QLocalSocket;
+
+namespace belka::backend {
+
+class BelkaBackend : public AgentBackend {
+    Q_OBJECT
+
+public:
+    explicit BelkaBackend(QObject* parent = nullptr);
+    ~BelkaBackend() override;
+
+    QString name() const override;
+    void start() override;
+    bool isConnected() const override;
+    const herdr::Snapshot& snapshot() const override;
+
+    QStringList attachCommand(const QString& paneId) const override;
+
+    void createSpace(const QString& name, const QString& cwd, Done done) override;
+    void renameSpace(const QString& workspaceId, const QString& name, Done done) override;
+    void createTerminal(const QString& workspaceId, const QString& name, const QString& cwd,
+                        const QString& agentKind, Done done) override;
+    void renameTerminal(const QString& paneId, const QString& name, Done done) override;
+    void prompt(const QString& paneId, const QString& text, Done done) override;
+
+private:
+    using Reply = std::function<void(const QJsonObject& response)>;
+
+    void connectSocket();
+    void handleConnected();
+    void handleDisconnected();
+    void handleSocketError();
+    void handleConnectFailed();
+    void handleReadyRead();
+    void handleLine(const QByteArray& line);
+    void handleEvent(const QString& name, const QJsonObject& data);
+    void applySnapshot(const QJsonObject& state);
+    void rebuildSnapshot();
+    void request(const QString& method, const QJsonObject& params, Reply reply);
+    void failPending();
+
+    QLocalSocket* m_socket = nullptr;
+    QTimer m_retryTimer;
+    QElapsedTimer m_lastLaunch;
+    QByteArray m_pending;
+    protocol::Snapshot m_state;
+    herdr::Snapshot m_snapshot;
+    QHash<int, Reply> m_replies;
+    int m_nextId = 0;
+    bool m_connected = false;
+    bool m_warned = false;
+};
+
+}

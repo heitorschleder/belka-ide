@@ -1,4 +1,5 @@
 #include "protocol/protocol.h"
+#include "server/attach.h"
 #include "server/controlserver.h"
 #include "server/serverlog.h"
 #include "server/serverstate.h"
@@ -120,8 +121,11 @@ int main(int argc, char* argv[])
     if (arguments.size() > 1 && arguments.at(1) == QLatin1String("report")) {
         return runReport(arguments);
     }
+    if (arguments.size() > 1 && arguments.at(1) == QLatin1String("attach")) {
+        return server::runAttach(arguments);
+    }
     if (arguments.size() > 1) {
-        return printError(QStringLiteral("uso: belka-server [--version | report --status ...]"));
+        return printError(QStringLiteral("uso: belka-server [--version | report --status ... | attach <terminalId>]"));
     }
     return runServer(app);
 }

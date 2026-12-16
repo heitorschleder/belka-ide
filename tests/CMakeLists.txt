@@ -7,6 +7,7 @@ function(belka_add_test name)
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endfunction()
 
+add_subdirectory(backend)
 add_subdirectory(herdr)
 add_subdirectory(server)
 add_subdirectory(terminal)
