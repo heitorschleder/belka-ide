@@ -2,119 +2,60 @@
 
 # Belka IDE
 
-IDE leve em Qt 6/C++ para acompanhar agentes de código e revisar o diff de cada um.
+IDE leve em Qt 6/C++ para acompanhar agentes de código e revisar o diff de cada um, na mesma janela.
 
-## Status
+![Console com dois spaces e um agente bloqueado](docs/img/console.png)
 
-Em uso diário pelo autor, ainda sem release. Console, Git e revisão funcionam; o servidor próprio de terminais (V2) é o único backend; o herdr só entra na importação. O Canal ainda não. Próximos passos em [`docs/proximas-features.md`](docs/proximas-features.md).
+## O que faz
 
-## O que é
+- **Agentes que sobrevivem à janela.** Os terminais vivem no `belka-server`, que sobe sozinho e segue rodando com a janela fechada. Fechar a IDE não encerra nenhum agente.
+- **Console.** Árvore de spaces e terminais, com o estado de cada agente (trabalhando, bloqueado, concluído, ocioso). Um agente bloqueado ganha uma linha de aviso no topo do terminal: quem responde é você, no próprio terminal.
+- **Revisão no estilo IntelliJ, por worktree.** A tela Git mostra as alterações da worktree de cada agente, com diff lado a lado, conectores entre os dois lados, destaque da palavra alterada e a marca "revisado" por arquivo. Comentários por linha ficam pendentes até você enviá-los ao agente (como prompt) ou ao pull request (comentários inline pelo `gh`).
 
-Quem trabalha com agentes de código costuma usar o [herdr](https://herdr.dev) para acompanhar vários deles ao mesmo tempo: cada agente roda num pane, e o herdr mostra se está trabalhando, bloqueado, concluído ou ocioso. Esse acompanhamento funciona bem, mas revisar o que cada agente produziu obriga a sair para outra ferramenta, como o VS Code ou a página do pull request no GitHub.
+  ![Revisão com diff lado a lado](docs/img/git.png)
 
-A Belka IDE junta as duas coisas na mesma janela: o estado dos agentes, vindo do próprio servidor da Belka, e a revisão de código no estilo do IntelliJ, com a lista de alterações e o diff lado a lado.
+- **Quadro.** Post-its por space e um quadro Geral. A faixa **Priorizados** guarda a ordem de implantação, que só você define; a área **Ideias** é um mural solto. Os agentes leem e escrevem pelo MCP, cada um no quadro do próprio space.
 
-O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A metáfora é a mesma: os agentes saem para trabalhar e voltam com o resultado para revisão.
+  ![Quadro com Priorizados e Ideias](docs/img/quadro.png)
 
-## O que já tem
+- **Atividade.** Um cartão por agente com a lista do que ele está fazendo agora. O agente atualiza pelo MCP; você também pode acrescentar ou concluir pela tela.
 
-- **Console:** árvore de spaces com os terminais e agentes de cada um (estado ao vivo: trabalhando, bloqueado, concluído), abas por terminal e o terminal ocupando a área principal. Criar e renomear spaces e terminais, reabrir um terminal parado e retomar a sessão do Claude Code.
-- **Terminal próprio** sobre libvterm: copiar ao selecionar, links clicáveis, rolagem do histórico, fontes JetBrains Mono e Inter embutidas.
-- **Servidor de terminais** (`belka-server`): sobe sozinho, mantém os terminais vivos com a janela fechada, detecta o Claude Code e o estado dele, guarda spaces e terminais em SQLite. Importa as sessões do herdr.
-- **Git:** árvore de alterações de cada worktree do agente, diff lado a lado no estilo do IntelliJ (conectores, destaque por palavra, realce de sintaxe) ou unificado, e "revisado" por arquivo.
-- **Revisão:** comentários por linha, enviados ao agente (como prompt) ou ao pull request (comentários inline pelo `gh`).
-- **Quadro:** mural de post-its por space e um quadro Geral, para lembretes de bater o olho (não é kanban). Marcar como feito remove o post-it, com desfazer. Os agentes escrevem nele pelo MCP da Belka (`belka-mcp`), só no quadro do próprio space; configuração em Configurações → Agentes e MCP.
-- **Moldura:** janela sem barra do sistema, contadores de agentes por estado, três tamanhos de fonte, tela de abertura.
-- **Plataformas:** Linux (AppImage) e macOS (`.dmg` sem assinatura).
+  ![Atividades dos agentes](docs/img/atividade.png)
 
-## Princípios
-
-- Os terminais vivem no servidor da Belka: fechar a janela não encerra nenhum agente.
-- A IDE nunca aprova um diálogo de permissão de agente. Quem responde é a pessoa, no próprio terminal.
-- A revisão é feita por worktree do agente, não pelo checkout principal.
-- Comentário de revisão fica pendente até ser enviado, para o agente ou para o PR.
-
-## Stack
-
-- Qt 6 Widgets, C++20 e CMake.
-- `belka-server`, o servidor de terminais, em Qt Core, com SQLite (driver `QSQLITE`) para guardar spaces e terminais.
-- libgit2 para ler as alterações.
-- realce de sintaxe próprio para as cores do código.
-- CLI `gh` para falar com o GitHub.
-- libvterm para o terminal, com desenho próprio.
-
-## Requisitos
-
-- Linux (Ubuntu 24.04 e derivados primeiro) e macOS (Apple Silicon).
-- Opcional: herdr 0.9.5 ou superior, disponível em https://herdr.dev, só para importar seus spaces (ver abaixo).
+- **MCP para os agentes.** O `belka-mcp` expõe quadro, atividades e worktree aos agentes.
 
 ## Instalar
 
-O jeito mais simples é o AppImage, publicado na página de releases do GitHub:
+### Linux
 
-1. Baixe `Belka_IDE-x86_64.AppImage`.
-2. Dê permissão de execução e rode:
+Baixe `Belka_IDE-x86_64.AppImage` na página de releases do GitHub, dê permissão de execução e rode:
 
 ```
 chmod +x Belka_IDE-x86_64.AppImage
 ./Belka_IDE-x86_64.AppImage
 ```
 
-O `belka-server` vem junto, no mesmo pacote, e sobe sozinho quando a IDE abre.
-
-## macOS
+### macOS
 
 Baixe `Belka_IDE-macos-arm64.dmg` na página de releases, abra-o e arraste o Belka IDE para a pasta Aplicativos.
 
-O app não é assinado (o projeto não tem conta de desenvolvedor Apple). Na primeira vez, abra-o com o botão direito sobre o ícone e escolha **Abrir**. Se o macOS ainda bloquear, rode no Terminal:
+O app não é assinado, porque o projeto não tem conta de desenvolvedor Apple. Na primeira vez, clique com o botão direito sobre o ícone e escolha **Abrir**. Se o macOS ainda bloquear, rode no Terminal:
 
 ```
 xattr -dr com.apple.quarantine "/Applications/Belka IDE.app"
 ```
 
-O `belka-server` já vem dentro do app, em `Contents/MacOS`, e sobe sozinho quando a IDE abre. O herdr não é necessário: instale-o em https://herdr.dev só se quiser importar seus spaces.
+## Primeiros passos
 
-Para compilar no macOS, use os mesmos scripts (dependências pelo Homebrew):
-
-```
-scripts/install-deps.sh --yes
-scripts/build.sh
-scripts/run.sh
-```
-
-## Compilar do código
-
-Instale as dependências de build (no Ubuntu 24.04 e derivados, use `--yes` para instalar pelo apt; sem ele, o script só mostra o comando):
-
-```
-scripts/install-deps.sh
-```
-
-Depois compile e rode:
-
-```
-scripts/build.sh            # release (padrão); use --debug para depuração
-scripts/run.sh              # compila se preciso e abre a IDE
-```
-
-Os testes ficam em `ctest --test-dir build --output-on-failure`.
-
-## Servidor de terminais
-
-A Belka traz o próprio servidor, o `belka-server`. Ele mantém os terminais vivos mesmo com a janela fechada: ao abrir a IDE de novo, os agentes continuam onde estavam. A janela inicia o servidor quando ele não responde, e a trava de instância única garante que só exista um.
-
-- Socket: `$XDG_RUNTIME_DIR/belka/belka.sock` (no macOS, `~/Library/Application Support/belka/belka.sock`). A variável `BELKA_SOCKET_PATH` troca o caminho.
-- Banco e log: `~/.local/share/belka/belka.db` e `~/.local/share/belka/server.log` (no macOS, `~/Library/Application Support/belka/`). A variável `BELKA_DATA_DIR` troca a pasta.
-- Para encerrar o servidor, use Configurações → Encerrar servidor. Isso encerra todos os terminais e, com eles, os agentes, então a janela pede confirmação.
-
-### Importar do herdr
-
-A Belka não depende do herdr. Em Configurações → Servidor de terminais, "Importar do herdr…" cria na Belka, uma vez, os spaces que já existem no herdr; depois disso a Belka não se conecta mais a ele.
-
+1. **Criar um space.** Um space agrupa os terminais de um projeto. Use o botão `+` da lista de spaces.
+2. **Criar um agente.** Dentro do space, crie um terminal de agente (Claude Code) ou um shell comum, com a pasta do projeto.
+3. **Configurar o MCP.** Em **Configurações → Agentes e MCP**, registre o `belka-mcp` no Claude Code.
+4. **Instalar as instruções para os agentes.** Na mesma tela, em **Instruções para os agentes**, grave as instruções da Belka no arquivo que o agente lê. Assim ele sabe usar o quadro, as atividades e a worktree.
+5. **Informar a worktree.** Quando o agente trabalha numa worktree, ele chama `set_worktree` com o caminho dela. É assim que a tela Git sabe o que revisar. Sem isso, a tela Git mostra o comando para pedir ao agente.
 
 ### Hooks do Claude Code (opcional)
 
-Sem hooks, a Belka descobre o estado do agente lendo a tela do terminal. Com os hooks abaixo, o próprio Claude Code avisa a Belka quando o agente pede permissão, termina ou volta a trabalhar, e esse aviso é mais preciso. Adicione em `~/.claude/settings.json`:
+Sem hooks, a Belka descobre o estado do agente lendo a tela do terminal. Com os hooks abaixo, o próprio Claude Code avisa a Belka quando o agente pede permissão, termina ou volta a trabalhar. Adicione em `~/.claude/settings.json`:
 
 ```json
 {
@@ -132,11 +73,34 @@ Sem hooks, a Belka descobre o estado do agente lendo a tela do terminal. Com os 
 }
 ```
 
-Se o `belka-server` não estiver no `PATH`, use o caminho completo do executável no lugar de `belka-server`. Os hooks rodam dentro dos terminais da Belka, que já recebem `BELKA_TERMINAL_ID` e `BELKA_SOCKET_PATH`. Fora da Belka não há servidor para avisar.
+Se o `belka-server` não estiver no `PATH`, use o caminho completo do executável. Os hooks rodam dentro dos terminais da Belka, que já recebem `BELKA_TERMINAL_ID` e `BELKA_SOCKET_PATH`. Fora da Belka não há servidor para avisar.
+
+## Importar do herdr
+
+A Belka não depende do [herdr](https://herdr.dev). Se você já usa o herdr, em **Configurações → Servidor de terminais**, "Importar do herdr…" cria na Belka, uma vez, os spaces que existem lá. Depois disso a Belka não se conecta mais ao herdr.
+
+## Compilar do código
+
+Instale as dependências de build. No Ubuntu 24.04 e derivados, `--yes` instala pelo apt; sem ele, o script só mostra o comando:
+
+```
+scripts/install-deps.sh --yes
+```
+
+Depois compile e rode:
+
+```
+scripts/build.sh            # release (padrão); use --debug para depuração
+scripts/run.sh              # compila se preciso e abre a IDE
+```
+
+Os testes ficam em `ctest --test-dir build --output-on-failure`. No macOS, use os mesmos scripts, com as dependências pelo Homebrew.
 
 ## Documentação
 
-O contexto das decisões de design está em [docs/contexto-inicial.md](docs/contexto-inicial.md).
+- [docs/contexto-inicial.md](docs/contexto-inicial.md): o que é a Belka, o posicionamento e as decisões de design.
+- [docs/protocolo-servidor.md](docs/protocolo-servidor.md): protocolo do `belka-server`.
+- [docs/proximas-features.md](docs/proximas-features.md): próximos passos.
 
 ## Aviso
 
