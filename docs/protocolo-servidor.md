@@ -36,6 +36,7 @@ Toda conexão começa em **modo controle**. Uma conexão vira **modo terminal** 
 ```json
 Space    { "id": "s1", "name": "demo-app", "cwd": "/home/user/src/demo-app", "order": 0 }
 Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src/demo-app",
+           "foregroundCwd": "/home/user/src/demo-app/sub" | null,
            "cols": 120, "rows": 40, "alive": true, "exitCode": null,
            "agent": "claude" | null, "status": "idle" | "working" | "blocked" | "done" | "unknown",
            "agentSession": "uuid" | null, "title": "texto da janela do terminal", "order": 0 }
@@ -44,6 +45,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 - Ids são gerados pelo servidor (`s<n>`, `t<n>`) e nunca reaproveitados, mesmo depois de reiniciar (o contador fica no banco).
 - `agent` é `null` em terminal de shell; vira `"claude"` quando a detecção acha o Claude Code em primeiro plano.
 - `status` é `"unknown"` quando `agent` é `null`.
+- `foregroundCwd` é a pasta atual do processo em primeiro plano (muda com `cd`); `cwd` é a pasta em que o terminal foi criado. A janela usa `foregroundCwd` quando houver.
 - `alive: false` quando o processo do terminal terminou (fica na lista até ser fechado, com `exitCode`).
 
 ## Métodos

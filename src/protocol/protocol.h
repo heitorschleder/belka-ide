@@ -28,6 +28,7 @@ struct Terminal {
     QString spaceId;
     QString name;
     QString cwd;
+    QString foregroundCwd;
     int cols = 80;
     int rows = 24;
     bool alive = true;

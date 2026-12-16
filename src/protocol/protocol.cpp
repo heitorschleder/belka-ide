@@ -63,6 +63,7 @@ QJsonObject toJson(const Terminal& terminal)
             {QStringLiteral("spaceId"), terminal.spaceId},
             {QStringLiteral("name"), terminal.name},
             {QStringLiteral("cwd"), terminal.cwd},
+            {QStringLiteral("foregroundCwd"), orNull(terminal.foregroundCwd)},
             {QStringLiteral("cols"), terminal.cols},
             {QStringLiteral("rows"), terminal.rows},
             {QStringLiteral("alive"), terminal.alive},
@@ -109,6 +110,7 @@ std::optional<Terminal> terminalFromJson(const QJsonObject& object)
     terminal.spaceId = spaceId;
     terminal.name = object.value(QStringLiteral("name")).toString();
     terminal.cwd = object.value(QStringLiteral("cwd")).toString();
+    terminal.foregroundCwd = object.value(QStringLiteral("foregroundCwd")).toString();
     terminal.cols = object.value(QStringLiteral("cols")).toInt(80);
     terminal.rows = object.value(QStringLiteral("rows")).toInt(24);
     terminal.alive = object.value(QStringLiteral("alive")).toBool(true);
