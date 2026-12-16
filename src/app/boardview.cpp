@@ -26,6 +26,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSet>
+#include <QSettings>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
@@ -42,7 +43,11 @@ constexpr int kStepX = NoteItem::kWidth + 20;
 constexpr int kStepY = NoteItem::kHeight + 20;
 constexpr int kColumns = 6;
 constexpr int kRows = 50;
-constexpr int kPanelWidth = 340;
+constexpr int kDefaultPanelWidth = 340;
+constexpr int kMinPanelWidth = 300;
+constexpr int kMaxPanelPercent = 60;
+constexpr int kPanelHandleWidth = 6;
+constexpr const char* kPanelWidthKey = "board/panelWidth";
 constexpr int kUndoMs = 10000;
 constexpr int kToastMs = 6000;
 constexpr int kDotSpacing = 24;
@@ -226,6 +231,7 @@ struct BoardView::Private {
     QToolButton* authorChip = nullptr;
     QLineEdit* search = nullptr;
     QPushButton* addButton = nullptr;
+    QPushButton* organizeButton = nullptr;
     QScrollArea* chipsScroll = nullptr;
     QScrollArea* scroll = nullptr;
     QWidget* mural = nullptr;
@@ -241,6 +247,8 @@ struct BoardView::Private {
     QTimer* toastTimer = nullptr;
 
     QFrame* panel = nullptr;
+    QWidget* panelHandle = nullptr;
+    int panelWidth = kDefaultPanelWidth;
     QLineEdit* titleEdit = nullptr;
     QPlainTextEdit* bodyEdit = nullptr;
     QButtonGroup* colorGroup = nullptr;
@@ -252,6 +260,8 @@ struct BoardView::Private {
     QComboBox* assigneeBox = nullptr;
     QLabel* authorLabel = nullptr;
     QLabel* datesLabel = nullptr;
+    int dragStartX = 0;
+    int dragStartWidth = 0;
 };
 
 BoardView::BoardView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
@@ -350,6 +360,11 @@ void BoardView::buildUi()
         applyFilters();
     });
 
+    d->organizeButton = new QPushButton(QStringLiteral("Organizar"));
+    d->organizeButton->setObjectName(QStringLiteral("organizeNotes"));
+    barLayout->addWidget(d->organizeButton);
+    connect(d->organizeButton, &QPushButton::clicked, this, [this] { organizeNotes(); });
+
     d->addButton = new QPushButton(QStringLiteral("+ Post-it"));
     d->addButton->setObjectName(QStringLiteral("addNote"));
     barLayout->addWidget(d->addButton);
@@ -416,14 +431,24 @@ void BoardView::buildUi()
     root->addWidget(column, 1);
 
     buildPanel();
+    d->panelHandle = new QWidget;
+    d->panelHandle->setObjectName(QStringLiteral("notePanelHandle"));
+    d->panelHandle->setFixedWidth(kPanelHandleWidth);
+    d->panelHandle->setCursor(Qt::SplitHCursor);
+    d->panelHandle->installEventFilter(this);
+    d->panelHandle->hide();
+    root->addWidget(d->panelHandle);
     root->addWidget(d->panel);
+    installEventFilter(this);
 }
 
 void BoardView::buildPanel()
 {
     d->panel = new QFrame;
     d->panel->setObjectName(QStringLiteral("notePanel"));
-    d->panel->setFixedWidth(kPanelWidth);
+    d->panelWidth = QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide"))
+                        .value(QLatin1String(kPanelWidthKey), kDefaultPanelWidth).toInt();
+    d->panel->setFixedWidth(d->panelWidth);
 
     auto* layout = new QVBoxLayout(d->panel);
     layout->setContentsMargins(16, 16, 16, 16);
@@ -672,6 +697,7 @@ void BoardView::setUnsupported(bool unsupported)
     d->unsupported->setVisible(unsupported);
     d->scroll->setVisible(!unsupported);
     d->addButton->setEnabled(!unsupported);
+    d->organizeButton->setEnabled(!unsupported);
     d->boardBox->setEnabled(!unsupported);
     d->search->setEnabled(!unsupported);
     d->authorChip->setEnabled(!unsupported);
@@ -833,6 +859,24 @@ void BoardView::resizeMural()
                      std::max(viewport.height(), maxBottom + kMuralMargin));
 }
 
+void BoardView::organizeNotes()
+{
+    QList<protocol::Note> visible;
+    for (const protocol::Note& note : d->notes) {
+        const NoteItem* item = d->items.value(note.id);
+        if (item && !item->isHidden())
+            visible.append(note);
+    }
+    std::stable_sort(visible.begin(), visible.end(), [](const protocol::Note& a, const protocol::Note& b) {
+        return QDateTime::fromString(a.createdAt, Qt::ISODate) < QDateTime::fromString(b.createdAt, Qt::ISODate);
+    });
+    const int columns = std::max(1, (d->mural->width() - kMuralMargin) / kStepX);
+    for (int i = 0; i < visible.size(); ++i) {
+        const QPoint spot(kMuralMargin + (i % columns) * kStepX, kMuralMargin + (i / columns) * kStepY);
+        moveNote(visible.at(i).id, spot);
+    }
+}
+
 void BoardView::updateSelection()
 {
     for (const protocol::Note& note : d->notes) {
@@ -884,11 +928,31 @@ QString BoardView::ownerText(const protocol::Note& note, QColor* dot) const
     return terminalName(who);
 }
 
+int BoardView::clampedPanelWidth(int width) const
+{
+    const int maxWidth = std::max(kMinPanelWidth, this->width() * kMaxPanelPercent / 100);
+    return std::clamp(width, kMinPanelWidth, maxWidth);
+}
+
+void BoardView::applyPanelWidth()
+{
+    d->panel->setFixedWidth(clampedPanelWidth(d->panelWidth));
+}
+
+QString BoardView::authorText(const protocol::Note& note) const
+{
+    if (note.author.isEmpty() || note.author == QLatin1String(kUserAuthor))
+        return QStringLiteral("você");
+    return terminalName(note.author);
+}
+
 void BoardView::openPanel(const QString& noteId, bool focusTitle)
 {
     if (!findNote(noteId))
         return;
     d->selectedId = noteId;
+    applyPanelWidth();
+    d->panelHandle->show();
     d->panel->show();
     refreshPanel();
     updateSelection();
@@ -902,6 +966,7 @@ void BoardView::closePanel()
 {
     d->selectedId.clear();
     if (d->panel) {
+        d->panelHandle->hide();
         d->panel->hide();
         updateSelection();
     }
@@ -985,7 +1050,7 @@ void BoardView::refreshPanel()
         d->assigneeBox->setCurrentIndex(index < 0 ? 0 : index);
     }
 
-    d->authorLabel->setText(QStringLiteral("autor: %1").arg(ownerText(*note, nullptr)));
+    d->authorLabel->setText(QStringLiteral("autor: %1").arg(authorText(*note)));
     d->datesLabel->setText(datesText(*note));
 }
 
@@ -1208,6 +1273,31 @@ void BoardView::onNoteDone(const QString& noteId, const QString& boardId, const 
 
 bool BoardView::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == this && event->type() == QEvent::Resize) {
+        if (d->panel && d->panel->isVisible())
+            applyPanelWidth();
+        return false;
+    }
+    if (watched == d->panelHandle) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            d->dragStartX = mouse->globalPosition().toPoint().x();
+            d->dragStartWidth = d->panel->width();
+            return true;
+        }
+        if (event->type() == QEvent::MouseMove) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            const int dx = mouse->globalPosition().toPoint().x() - d->dragStartX;
+            d->panelWidth = clampedPanelWidth(d->dragStartWidth - dx);
+            applyPanelWidth();
+            return true;
+        }
+        if (event->type() == QEvent::MouseButtonRelease) {
+            QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide"))
+                .setValue(QLatin1String(kPanelWidthKey), d->panelWidth);
+            return true;
+        }
+    }
     if (watched == d->mural) {
         if (event->type() == QEvent::Paint) {
             QPainter painter(d->mural);
