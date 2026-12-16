@@ -145,6 +145,8 @@ QString consoleStyleSheet()
         QWidget#reviewBar { background: %3; border-top: 1px solid %4; }
         QLabel#reviewLabel { color: #9DA0A8; }
         QPushButton#reviewButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
+        QPushButton#activityButton { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 4px 12px; }
+        QPushButton#activityButton:hover { background: #4A5466; }
         QLabel#emptyTitle { color: #DFE1E5; font-size: %10px; font-weight: bold; }
         QLabel#emptyText { color: #9DA0A8; font-size: %11px; }
         QPushButton#createSpaceButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
@@ -689,6 +691,7 @@ struct ConsoleView::Private {
     int sidebarWidth = kSidebarWidth;
     herdr::Snapshot snapshot;
     QHash<QString, int> changeCounts;
+    QHash<QString, int> activityCounts;
     QHash<QString, QString> branches;
     QHash<QString, bool> expandedBySpace;
     QString structure;
@@ -712,6 +715,7 @@ struct ConsoleView::Private {
     QWidget* reviewBar = nullptr;
     QLabel* reviewLabel = nullptr;
     QPushButton* reviewButton = nullptr;
+    QPushButton* activityButton = nullptr;
     QWidget* tabStrip = nullptr;
     QWidget* emptyState = nullptr;
     backend::AgentBackend* agentBackend = nullptr;
@@ -909,6 +913,7 @@ struct ConsoleView::Private {
         plusButton->setFont(theme::monoFont(10));
         reviewLabel->setFont(theme::monoFont(10));
         reviewButton->setFont(theme::monoFont(10));
+        activityButton->setFont(theme::monoFont(10));
         newSpace->setFont(theme::monoFont(14));
         for (terminal::TerminalWidget* term : q->findChildren<terminal::TerminalWidget*>())
             term->setFont(theme::monoFont(10));
@@ -1281,10 +1286,19 @@ struct ConsoleView::Private {
         shellBanner->setVisible(!plain() && paneId.isEmpty() && hasWorkspace(workspaceId) && !shellNoticeDismissed);
 
         const int changes = changeCounts.value(paneId);
-        const bool showReview = live && current && changes > 0;
+        const int activities = activityCounts.value(paneId);
+        const bool activitySupported = agentBackend && agentBackend->supportsActivities();
+        const bool showReview = live && current && (changes > 0 || (activitySupported && activities > 0));
         reviewBar->setVisible(showReview);
-        if (showReview)
+        if (!showReview)
+            return;
+        reviewLabel->setVisible(changes > 0);
+        reviewButton->setVisible(changes > 0);
+        if (changes > 0)
             reviewLabel->setText(filesText(changes) + QStringLiteral(" em ") + current->cwd);
+        activityButton->setVisible(activitySupported);
+        activityButton->setText(activities > 0 ? QStringLiteral("Ver atividades (%1)").arg(activities)
+                                               : QStringLiteral("Ver atividades"));
     }
 
     QWidget* agentView(const QString& pane)
@@ -1594,9 +1608,14 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->reviewButton = new QPushButton(QStringLiteral("Revisar alterações"));
     d->reviewButton->setObjectName(QStringLiteral("reviewButton"));
     d->reviewButton->setFont(theme::monoFont(10));
+    d->activityButton = new QPushButton(QStringLiteral("Ver atividades"));
+    d->activityButton->setObjectName(QStringLiteral("activityButton"));
+    d->activityButton->setFont(theme::monoFont(10));
+    d->activityButton->setCursor(Qt::PointingHandCursor);
     reviewLayout->addWidget(d->reviewLabel);
     reviewLayout->addStretch();
     reviewLayout->addWidget(d->reviewButton);
+    reviewLayout->insertWidget(reviewLayout->indexOf(d->reviewButton), d->activityButton);
     d->reviewBar->setVisible(false);
     mainLayout->addWidget(d->reviewBar);
 
@@ -1709,6 +1728,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
             });
     connect(d->plusButton, &QToolButton::clicked, this, [this] { emit newAgentRequested(d->workspaceId); });
     connect(d->reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
+    connect(d->activityButton, &QPushButton::clicked, this, [this] { emit activitiesRequested(d->paneId); });
     connect(d->shellBannerClose, &QToolButton::clicked, this, [this] {
         d->shellNoticeDismissed = true;
         d->shellBanner->setVisible(false);
@@ -1776,6 +1796,12 @@ void ConsoleView::setAgentStatus(const QString& paneId, herdr::AgentStatus statu
 void ConsoleView::setChangeCounts(const QHash<QString, int>& changedFilesByPane)
 {
     d->changeCounts = changedFilesByPane;
+    d->refresh();
+}
+
+void ConsoleView::setActivityCounts(const QHash<QString, int>& activitiesByPane)
+{
+    d->activityCounts = activitiesByPane;
     d->refresh();
 }
 

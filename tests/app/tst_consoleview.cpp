@@ -148,6 +148,9 @@ public:
     }
 
     bool supportsNotes() const override { return notesSupported; }
+    bool supportsActivities() const override { return activitySupport; }
+    bool activitySupport = false;
+
     void setTerminalPermissions(const QString& paneId, bool canWriteGeneral, belka::backend::Done done) override
     {
         permissions.append({paneId, canWriteGeneral});
@@ -198,6 +201,10 @@ private slots:
     void selectWorkspaceSwitchesTabsAndBanner();
     void selectAgentAcrossWorkspaces();
     void reviewBarAndButton();
+    void activityButtonShowsCountAndEmitsPane();
+    void activityButtonNeedsBackendSupport();
+    void activityLineWithoutChanges();
+    void activityButtonSnapshot111();
     void blockedBannerFollowsStatus();
     void shellBannerFollowsSelection();
     void shellSnapshot();
@@ -409,6 +416,114 @@ void TestConsoleView::reviewBarAndButton()
 
     QCOMPARE(reviewSpy.count(), 1);
     QCOMPARE(reviewSpy.first().first().toString(), QStringLiteral("w1:p2"));
+}
+
+void TestConsoleView::activityButtonShowsCountAndEmitsPane()
+{
+    FakeBackend backend;
+    backend.activitySupport = true;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    view.setChangeCounts({{QStringLiteral("w1:p2"), 3}});
+    view.setActivityCounts({{QStringLiteral("w1:p2"), 2}});
+    view.selectAgent(QStringLiteral("w1:p2"));
+
+    auto* activity = view.findChild<QPushButton*>(QStringLiteral("activityButton"));
+    QVERIFY(activity);
+    QVERIFY(activity->isVisibleTo(&view));
+    QCOMPARE(activity->text(), QStringLiteral("Ver atividades (2)"));
+    QVERIFY(view.findChild<QPushButton*>(QStringLiteral("reviewButton"))->isVisibleTo(&view));
+
+    QSignalSpy activitySpy(&view, &ConsoleView::activitiesRequested);
+    QTest::mouseClick(activity, Qt::LeftButton);
+    QCOMPARE(activitySpy.count(), 1);
+    QCOMPARE(activitySpy.first().first().toString(), QStringLiteral("w1:p2"));
+
+    view.setActivityCounts({{QStringLiteral("w1:p2"), 0}});
+    QCOMPARE(activity->text(), QStringLiteral("Ver atividades"));
+    QVERIFY(activity->isVisibleTo(&view));
+    QVERIFY(view.findChild<QPushButton*>(QStringLiteral("reviewButton"))->isVisibleTo(&view));
+}
+
+void TestConsoleView::activityButtonNeedsBackendSupport()
+{
+    FakeBackend backend;
+    backend.activitySupport = false;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    view.setChangeCounts({{QStringLiteral("w1:p2"), 3}});
+    view.setActivityCounts({{QStringLiteral("w1:p2"), 2}});
+    view.selectAgent(QStringLiteral("w1:p2"));
+
+    QVERIFY(!view.findChild<QPushButton*>(QStringLiteral("activityButton"))->isVisibleTo(&view));
+    QVERIFY(view.findChild<QPushButton*>(QStringLiteral("reviewButton"))->isVisibleTo(&view));
+
+    view.setChangeCounts({});
+    QVERIFY(!view.findChild<QWidget*>(QStringLiteral("reviewBar"))->isVisibleTo(&view));
+}
+
+void TestConsoleView::activityLineWithoutChanges()
+{
+    FakeBackend backend;
+    backend.activitySupport = true;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    view.setActivityCounts({{QStringLiteral("w1:p2"), 1}});
+    view.selectAgent(QStringLiteral("w1:p2"));
+
+    QWidget* bar = view.findChild<QWidget*>(QStringLiteral("reviewBar"));
+    QVERIFY(bar->isVisibleTo(&view));
+    QVERIFY(!view.findChild<QPushButton*>(QStringLiteral("reviewButton"))->isVisibleTo(&view));
+    QVERIFY(!view.findChild<QLabel*>(QStringLiteral("reviewLabel"))->isVisibleTo(&view));
+    auto* activity = view.findChild<QPushButton*>(QStringLiteral("activityButton"));
+    QVERIFY(activity->isVisibleTo(&view));
+    QCOMPARE(activity->text(), QStringLiteral("Ver atividades (1)"));
+
+    view.setActivityCounts({{QStringLiteral("w1:p2"), 4}});
+    QCOMPARE(activity->text(), QStringLiteral("Ver atividades (4)"));
+
+    view.setActivityCounts({});
+    QVERIFY(!bar->isVisibleTo(&view));
+}
+
+void TestConsoleView::activityButtonSnapshot111()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG da linha de atividades do Console");
+
+    FakeBackend backend;
+    backend.activitySupport = true;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    view.setChangeCounts({{QStringLiteral("w1:p2"), 3}});
+    view.setActivityCounts({{QStringLiteral("w1:p2"), 2}});
+    view.selectAgent(QStringLiteral("w1:p2"));
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("111-console-activity-button.png"))));
 }
 
 void TestConsoleView::blockedBannerFollowsStatus()
