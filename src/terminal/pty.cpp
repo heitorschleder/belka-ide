@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <functional>
 #include <poll.h>
+#include <pthread.h>
 #ifdef __APPLE__
 #include <util.h>
 #else
@@ -41,6 +42,18 @@ bool drainMaster(int fd, const std::function<void(const QByteArray&)>& onChunk)
         }
         return errno != EAGAIN && errno != EWOULDBLOCK;
     }
+}
+
+void resetSignalsForChild(const sigset_t& mask)
+{
+    struct sigaction defaultAction {};
+    defaultAction.sa_handler = SIG_DFL;
+    for (int sig = 1; sig < NSIG; ++sig) {
+        if (sig != SIGKILL && sig != SIGSTOP) {
+            ::sigaction(sig, &defaultAction, nullptr);
+        }
+    }
+    ::sigprocmask(SIG_SETMASK, &mask, nullptr);
 }
 
 }
@@ -99,11 +112,13 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
     argv.push_back(nullptr);
     const QByteArray cwd = workingDirectory.toLocal8Bit();
 
+    sigset_t all {};
+    sigset_t previous {};
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, &previous);
     const pid_t child = forkpty(&d->masterFd, nullptr, nullptr, &ws);
-    if (child == -1) {
-        return false;
-    }
     if (child == 0) {
+        resetSignalsForChild(previous);
         if (!cwd.isEmpty()) {
             ::chdir(cwd.constData());
         }
@@ -114,6 +129,10 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
         }
         ::execvp(argv[0], argv.data());
         ::_exit(127);
+    }
+    pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+    if (child == -1) {
+        return false;
     }
 
     d->pid = child;
