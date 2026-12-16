@@ -386,15 +386,17 @@ private:
         QFont semibold = regular;
         semibold.setWeight(QFont::DemiBold);
         const QFontMetrics metrics(regular);
-        const QFontMetrics boldMetrics(semibold);
+        const int status = index.data(kStatusRole).toInt();
+        const bool idle = status < 0;
+        const QFont& nameFont = idle ? regular : semibold;
+        const QFontMetrics nameMetrics(nameFont);
         painter->setFont(regular);
         if (index.model()->hasChildren(index))
             paintChevron(painter, rect, option);
 
         const int dotLeft = kChevronInset + kChevronSize + kTextGap;
         const int nameLeft = dotLeft + kTabDotSize + kTextGap;
-        const int status = index.data(kStatusRole).toInt();
-        if (status >= 0) {
+        if (!idle) {
             const auto state = static_cast<herdr::AgentStatus>(status);
             painter->setPen(statusColor(state));
             painter->drawText(QRect(dotLeft, rect.top(), kTabDotSize, rect.height()), Qt::AlignCenter,
@@ -403,7 +405,7 @@ private:
 
         const QString name = index.data(kLeadRole).toString();
         const int avail = rect.right() - kRowPadding - nameLeft;
-        const int nameWidth = qMin(boldMetrics.horizontalAdvance(name), avail * 6 / 10);
+        const int nameWidth = qMin(nameMetrics.horizontalAdvance(name), avail * 6 / 10);
         int budget = avail - nameWidth;
         int right = rect.right() - kRowPadding;
         const QString changes = index.data(kChangesRole).toString();
@@ -417,10 +419,10 @@ private:
             right = drawRight(painter, rect, right, metrics, elided(metrics, branch, budget - kRightGap),
                               theme::textDim, kRightGap);
 
-        painter->setFont(semibold);
-        painter->setPen(kSpaceText);
+        painter->setFont(nameFont);
+        painter->setPen(idle ? theme::textDim : kSpaceText);
         painter->drawText(QRect(nameLeft, rect.top(), right - nameLeft, rect.height()),
-                          Qt::AlignLeft | Qt::AlignVCenter, elided(boldMetrics, name, right - nameLeft));
+                          Qt::AlignLeft | Qt::AlignVCenter, elided(nameMetrics, name, right - nameLeft));
     }
 
     static void paintGroup(QPainter* painter, const QRect& rect, const QStyleOptionViewItem& option,
