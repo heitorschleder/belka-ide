@@ -23,6 +23,7 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 - **Servidor de terminais** (`belka-server`): sobe sozinho, mantém os terminais vivos com a janela fechada, detecta o Claude Code e o estado dele, guarda spaces e terminais em SQLite. Importa as sessões do herdr.
 - **Git:** árvore de alterações de cada worktree do agente, diff lado a lado no estilo do IntelliJ (conectores, destaque por palavra, realce de sintaxe) ou unificado, e "revisado" por arquivo.
 - **Revisão:** comentários por linha, enviados ao agente (como prompt) ou ao pull request (comentários inline pelo `gh`).
+- **Quadro:** mural de post-its por space e um quadro Geral, para lembretes de bater o olho (não é kanban). Marcar como feito remove o post-it, com desfazer. Os agentes escrevem nele pelo MCP da Belka (`belka-mcp`), só no quadro do próprio space; configuração em Configurações → Agentes e MCP.
 - **Moldura:** janela sem barra do sistema, contadores de agentes por estado, três tamanhos de fonte, tela de abertura.
 - **Plataformas:** Linux (AppImage) e macOS (`.dmg` sem assinatura).
 
