@@ -34,8 +34,6 @@ class SettingsView;
 class ToolRail;
 class TopBar;
 
-backend::AgentBackend* createBackend(const QString& kind, QObject* parent);
-
 class MainWindow : public QMainWindow {
     Q_OBJECT
 
@@ -55,7 +53,7 @@ protected:
 
 private:
     void buildStatusBar();
-    void connectHerdr();
+    void connectBackend();
     void connectReview();
     void connectChrome();
     void showSpaceMenu(const QPoint& globalPos);

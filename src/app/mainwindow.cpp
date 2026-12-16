@@ -18,7 +18,6 @@
 #include "theme.h"
 
 #include "backend/belkabackend.h"
-#include "backend/herdrbackend.h"
 #include "protocol/protocol.h"
 #include "review/commentpopover.h"
 #include "review/reviewsender.h"
@@ -45,7 +44,6 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QStackedWidget>
-#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -127,14 +125,7 @@ QLabel* makeLabel(const QString& text, bool dim = false)
 
 }
 
-backend::AgentBackend* createBackend(const QString& kind, QObject* parent)
-{
-    if (kind == QLatin1String("belka"))
-        return new backend::BelkaBackend(parent);
-    return new backend::HerdrBackend(parent);
-}
-
-MainWindow::MainWindow(QWidget* parent) : MainWindow(createBackend(settings::backendKind(), nullptr), parent)
+MainWindow::MainWindow(QWidget* parent) : MainWindow(new backend::BelkaBackend, parent)
 {
 }
 
@@ -151,7 +142,7 @@ MainWindow::MainWindow(backend::AgentBackend* backend, QWidget* parent) : QMainW
     qApp->setStyleSheet(QStringLiteral("QToolTip { background: #2B2D30; color: %1; border: 1px solid #43454A; padding: 4px 8px; }")
                             .arg(hex(theme::text)));
 
-    m_serverStarting = m_backend->name() == QLatin1String("belka");
+    m_serverStarting = true;
     m_scanner = new git::WorktreeScanner(this);
     m_review = new review::ReviewSession(this);
     m_sender = new review::ReviewSender(this);
@@ -197,7 +188,7 @@ MainWindow::MainWindow(backend::AgentBackend* backend, QWidget* parent) : QMainW
     buildStatusBar();
     m_popover = new review::CommentPopover(this);
 
-    connectHerdr();
+    connectBackend();
     connectReview();
     connectChrome();
     updateTopBar();
@@ -226,33 +217,18 @@ void MainWindow::showTool(Tool tool)
 
 QString MainWindow::connectionText(bool connected) const
 {
-    if (m_backend->name() != QLatin1String("belka")) {
-        return connected ? QStringLiteral("herdr · socket conectado") : QStringLiteral("herdr · desconectado");
-    }
     if (connected)
         return QStringLiteral("servidor Belka · conectado");
     return m_serverStarting ? QStringLiteral("servidor Belka · iniciando…")
                             : QStringLiteral("servidor Belka · desconectado");
 }
 
-void MainWindow::connectHerdr()
+void MainWindow::connectBackend()
 {
-    const bool belka = m_backend->name() == QLatin1String("belka");
-    const auto applyHerdrState = [this, belka](bool connected) {
-        if (belka || connected) {
-            m_console->setHerdrState(ConsoleView::HerdrState::Connected);
-            return;
-        }
-        const bool installed = !QStandardPaths::findExecutable(QStringLiteral("herdr")).isEmpty();
-        m_console->setHerdrState(installed ? ConsoleView::HerdrState::NotRunning
-                                           : ConsoleView::HerdrState::NotInstalled);
-    };
-    connect(m_backend, &backend::AgentBackend::connectedChanged, this, [this, applyHerdrState](bool connected) {
+    connect(m_backend, &backend::AgentBackend::connectedChanged, this, [this](bool connected) {
         m_serverStarting = false;
         m_connectionLabel->setText(connectionText(connected));
-        applyHerdrState(connected);
     });
-    applyHerdrState(false);
     connect(m_backend, &backend::AgentBackend::snapshotChanged, this, &MainWindow::onSnapshotChanged);
     connect(m_backend, &backend::AgentBackend::agentStatusChanged, this,
             [this](const QString& paneId, herdr::AgentStatus status) {

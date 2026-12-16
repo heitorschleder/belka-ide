@@ -6,13 +6,13 @@ IDE leve em Qt 6/C++ para acompanhar agentes de código e revisar o diff de cada
 
 ## Status
 
-Em uso diário pelo autor, ainda sem release. Console, Git e revisão funcionam; o servidor próprio de terminais (V2) já é o padrão, com o herdr como opção. O Canal ainda não. Próximos passos em [`docs/proximas-features.md`](docs/proximas-features.md).
+Em uso diário pelo autor, ainda sem release. Console, Git e revisão funcionam; o servidor próprio de terminais (V2) é o único backend; o herdr só entra na importação. O Canal ainda não. Próximos passos em [`docs/proximas-features.md`](docs/proximas-features.md).
 
 ## O que é
 
 Quem trabalha com agentes de código costuma usar o [herdr](https://herdr.dev) para acompanhar vários deles ao mesmo tempo: cada agente roda num pane, e o herdr mostra se está trabalhando, bloqueado, concluído ou ocioso. Esse acompanhamento funciona bem, mas revisar o que cada agente produziu obriga a sair para outra ferramenta, como o VS Code ou a página do pull request no GitHub.
 
-A Belka IDE junta as duas coisas na mesma janela: o estado dos agentes, vindo do próprio servidor da Belka (ou do herdr), e a revisão de código no estilo do IntelliJ, com a lista de alterações e o diff lado a lado.
+A Belka IDE junta as duas coisas na mesma janela: o estado dos agentes, vindo do próprio servidor da Belka, e a revisão de código no estilo do IntelliJ, com a lista de alterações e o diff lado a lado.
 
 O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A metáfora é a mesma: os agentes saem para trabalhar e voltam com o resultado para revisão.
 
@@ -29,7 +29,7 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 
 ## Princípios
 
-- Os terminais vivem no servidor da Belka (ou no herdr, se você preferir): fechar a janela não encerra nenhum agente.
+- Os terminais vivem no servidor da Belka: fechar a janela não encerra nenhum agente.
 - A IDE nunca aprova um diálogo de permissão de agente. Quem responde é a pessoa, no próprio terminal.
 - A revisão é feita por worktree do agente, não pelo checkout principal.
 - Comentário de revisão fica pendente até ser enviado, para o agente ou para o PR.
@@ -46,7 +46,7 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 ## Requisitos
 
 - Linux (Ubuntu 24.04 e derivados primeiro) e macOS (Apple Silicon).
-- Opcional: herdr 0.9.5 ou superior, disponível em https://herdr.dev, se você quiser usar o herdr no lugar do servidor da Belka.
+- Opcional: herdr 0.9.5 ou superior, disponível em https://herdr.dev, só para importar seus spaces (ver abaixo).
 
 ## Instalar
 
@@ -72,7 +72,7 @@ O app não é assinado (o projeto não tem conta de desenvolvedor Apple). Na pri
 xattr -dr com.apple.quarantine "/Applications/Belka IDE.app"
 ```
 
-O `belka-server` já vem dentro do app, em `Contents/MacOS`, e sobe sozinho quando a IDE abre. O herdr é opcional: instale-o em https://herdr.dev se quiser usá-lo.
+O `belka-server` já vem dentro do app, em `Contents/MacOS`, e sobe sozinho quando a IDE abre. O herdr não é necessário: instale-o em https://herdr.dev só se quiser importar seus spaces.
 
 Para compilar no macOS, use os mesmos scripts (dependências pelo Homebrew):
 
@@ -109,9 +109,8 @@ A Belka traz o próprio servidor, o `belka-server`. Ele mantém os terminais viv
 
 ### Importar do herdr
 
-O herdr é opcional. Em Configurações → Servidor de terminais, escolha o herdr no lugar da Belka, ou use "Importar do herdr…" para criar na Belka os spaces que já existem no herdr.
+A Belka não depende do herdr. Em Configurações → Servidor de terminais, "Importar do herdr…" cria na Belka, uma vez, os spaces que já existem no herdr; depois disso a Belka não se conecta mais a ele.
 
-`BELKA_BACKEND=herdr` força o uso do herdr na linha de comando. `scripts/run.sh` só avisa quando esse backend está escolhido e o herdr não está instalado.
 
 ### Hooks do Claude Code (opcional)
 

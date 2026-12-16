@@ -2,7 +2,7 @@
 
 Aprovado em 16/12/2026.
 
-**Andamento (16/12/2026):** fases A, B e C entregues; servidor da Belka é o padrão. Falta a fase D (uso real por alguns dias, depois remover o `HerdrBackend`). Objetivo: a Belka funcionar sem o herdr, para a pessoa abandonar o herdr no terminal. A ideia está em `proximas-features.md` (V2); aqui fica o desenho e a ordem de construção.
+**Andamento (16/12/2026):** fases A, B, C e D entregues; servidor da Belka é o único backend, e o herdr só entra na importação única. Falta limpar os scripts (`scripts/run.sh`, aviso do `BELKA_BACKEND`). Objetivo: a Belka funcionar sem o herdr, para a pessoa abandonar o herdr no terminal. A ideia está em `proximas-features.md` (V2); aqui fica o desenho e a ordem de construção.
 
 ## O que o servidor substitui
 
@@ -71,12 +71,12 @@ Aprovado em 16/12/2026.
 
 **C. Integração.** Janela inicia o servidor; "+" com **Terminal** como primeira opção; aba de terminal sem agente; agente detectado em qualquer aba; Shell local some (todo terminal é do servidor); importar do herdr; tela "servidor parado" no lugar de "herdr não instalado".
 
-**D. Saída do herdr.** Padrão Belka; uso real por alguns dias; depois remover `HerdrBackend`, o texto de dependência do README e o passo do herdr nos scripts.
+**D. Saída do herdr (entregue em 16/12/2026).** `HerdrBackend` removido; a escolha de backend nas Configurações saiu; o herdr só aparece no "Importar do herdr", que lê o snapshot uma vez. Pendente: o passo do herdr em `scripts/run.sh`.
 
 ## Decisões (16/12/2026)
 
 1. **Reinício da máquina:** o servidor recria spaces e abas e **oferece** retomar cada agente (`claude --resume <sessão>`); não reabre sozinho.
 2. **Agentes na primeira versão:** só o Claude Code. A tabela de regras de detecção fica pronta para somar outros depois.
-3. **Transição:** o `HerdrBackend` fica atrás da configuração até a fase D.
+3. **Transição:** o `HerdrBackend` ficou atrás da configuração até a fase D, que o removeu (16/12/2026).
 4. **Windows** continua fora.
 5. **Escopo por space:** um agente só fala com agentes do próprio space (token por terminal; a janela tem acesso total). Detalhes em `protocolo-servidor.md`, *Escopo por space*.

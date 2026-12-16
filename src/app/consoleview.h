@@ -37,9 +37,6 @@ public:
     void selectWorkspace(const QString& workspaceId);
     void selectAgent(const QString& paneId);
 
-    enum class HerdrState { Connected, NotInstalled, NotRunning };
-    void setHerdrState(HerdrState state);
-
     void setSidebarCollapsed(bool collapsed);
     bool isSidebarCollapsed() const;
 
