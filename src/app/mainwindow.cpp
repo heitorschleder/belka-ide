@@ -466,14 +466,12 @@ void MainWindow::updateGitTargets()
     const bool discoveredHere = m_discoveredWorkspace == workspaceId;
     QList<ReviewTarget> targets;
     QSet<QString> listed;
-    QHash<QString, int> filesByWorktree;
     const auto add = [&](const QString& key, const QString& name) {
         const auto it = m_worktrees.constFind(key);
         if (it == m_worktrees.constEnd() || !it->error.isEmpty() || listed.contains(key))
             return;
         listed.insert(key);
         targets.append({key, name, it->worktree, it->baseRef, it->branch, it->changedFiles});
-        filesByWorktree.insert(it->worktree, it->changedFiles);
     };
     if (discoveredHere) {
         for (const git::DiscoveredWorktree& worktree : std::as_const(m_discovered)) {
@@ -493,10 +491,9 @@ void MainWindow::updateGitTargets()
         return (a.changedFiles > 0) > (b.changedFiles > 0);
     });
     m_git->setTargets(targets);
-    int changedFiles = 0;
-    for (const int count : std::as_const(filesByWorktree))
-        changedFiles += count;
-    m_rail->setBadge(ToolRail::Tool::Git, changedFiles, theme::accent);
+    const auto withChanges = std::count_if(targets.cbegin(), targets.cend(),
+                                           [](const ReviewTarget& target) { return target.changedFiles > 0; });
+    m_rail->setBadge(ToolRail::Tool::Git, static_cast<int>(withChanges), theme::accent);
 }
 
 void MainWindow::updatePendingCount()
