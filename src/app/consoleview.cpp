@@ -124,8 +124,9 @@ QString consoleStyleSheet()
         QWidget#console { background: %1; }
         QWidget#sidebar, QWidget#collapsedStrip { background: %2; }
         QWidget#terminalFrame { background: #1E2127; }
-        QTreeWidget#consoleTree { background: %2; color: #C8CCD4; border: none; outline: 0; }
+        QTreeWidget#consoleTree { background: %2; color: #C8CCD4; border: none; outline: 0; selection-background-color: transparent; selection-color: #C8CCD4; }
         QTreeWidget#consoleTree::branch { image: none; border-image: none; background: transparent; }
+        QTreeWidget#consoleTree::branch:selected { background: %5; }
         QTreeWidget#consoleTree QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
         QTreeWidget#consoleTree QScrollBar::handle:vertical { background: #45484D; border-radius: 4px; min-height: 24px; }
         QTreeWidget#consoleTree QScrollBar::add-line:vertical, QTreeWidget#consoleTree QScrollBar::sub-line:vertical { height: 0px; border: none; background: transparent; }

@@ -116,7 +116,6 @@ const QColor kIconDisabledColor{0x5A, 0x5D, 0x63};
 const QColor kBranchIconColor{0x9D, 0xA0, 0xA8};
 const QColor kCheckBorder{0x5A, 0x5D, 0x63};
 const QColor kTitleColor{0xDF, 0xE1, 0xE5};
-const QColor kDiffCountColor{0x54, 0x8A, 0xF7};
 
 QString hex(const QColor& color)
 {
@@ -150,8 +149,9 @@ QString gitToolStyleSheet()
         QPushButton[viewButton="true"] { background: transparent; border: none; border-radius: 4px; padding: 0; }
         QPushButton[viewButton="true"]:hover { background: %11; }
         QPushButton[viewButton="true"]:checked { background: #45484D; }
-        QTreeWidget#gitTree { background: %2; color: %6; border: none; }
+        QTreeWidget#gitTree { background: %2; color: %6; border: none; selection-background-color: transparent; selection-color: %6; }
         QTreeWidget#gitTree::branch { image: none; border-image: none; background: transparent; }
+        QTreeWidget#gitTree::branch:selected { background: %9; }
         QTreeWidget#gitTree QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
         QTreeWidget#gitTree QScrollBar::handle:vertical { background: #45484D; border-radius: 4px; min-height: 24px; }
         QTreeWidget#gitTree QScrollBar::add-line:vertical, QTreeWidget#gitTree QScrollBar::sub-line:vertical { height: 0px; border: none; background: transparent; }
@@ -1625,7 +1625,7 @@ struct GitToolView::Private {
             pathLabel->setText(QStringLiteral("%1 · base %2").arg(currentFile, shortBase));
 
         fileCountLabel->setText(QStringLiteral("<span style=\"color:%1\">%2/%3</span> arquivos")
-                                    .arg(hex(kDiffCountColor))
+                                    .arg(theme::accent().name())
                                     .arg(row < 0 ? 0 : row + 1)
                                     .arg(count));
         closeFileButton->setVisible(!currentFile.isEmpty());
@@ -1947,8 +1947,10 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
                 resizeRows(d->tree->invisibleRootItem());
                 setStyleSheet(gitToolStyleSheet());
             });
-    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::accentChanged, this,
-            [this] { setStyleSheet(gitToolStyleSheet()); });
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::accentChanged, this, [this] {
+        setStyleSheet(gitToolStyleSheet());
+        d->updateControls();
+    });
 
     auto requestComment = [this](int line) {
         const QStringList& lines = d->shownDocument.rightLines;
