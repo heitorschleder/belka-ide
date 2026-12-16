@@ -13,6 +13,7 @@ private slots:
     void exitCodeIsForwarded();
     void windowSizeReachesChild();
     void catEchoesWriteAndTerminates();
+    void bulkOutputIsDrainedBeforeFinished();
 };
 
 void TstPty::echoPrintsOutputAndExitsZero()
@@ -65,6 +66,20 @@ void TstPty::catEchoesWriteAndTerminates()
     pty.terminate();
     QTRY_COMPARE(finished.count(), 1);
     QVERIFY(!pty.isRunning());
+}
+
+void TstPty::bulkOutputIsDrainedBeforeFinished()
+{
+    Pty pty;
+    QByteArray output;
+    QByteArray outputAtFinish;
+    QObject::connect(&pty, &Pty::dataReceived, [&output](const QByteArray& chunk) { output += chunk; });
+    QObject::connect(&pty, &Pty::finished, [&] { outputAtFinish = output; });
+    QSignalSpy finished(&pty, &Pty::finished);
+
+    QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("seq 1 20000")}, QString(), QSize(80, 24)));
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(outputAtFinish.trimmed().endsWith("20000"));
 }
 
 QTEST_GUILESS_MAIN(TstPty)
