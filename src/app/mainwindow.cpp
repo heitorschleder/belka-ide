@@ -9,6 +9,8 @@
 #include "toolrail.h"
 #include "topbar.h"
 #include "gittoolview.h"
+#include "dialogframe.h"
+#include "namedialog.h"
 #include "newagentdialog.h"
 #include "spaceconfigdialog.h"
 #include "theme.h"
@@ -27,7 +29,6 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
-#include <QInputDialog>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QEvent>
@@ -56,24 +57,6 @@ namespace {
 constexpr int kScanIntervalMs = 15000;
 constexpr int kStatusMessageMs = 8000;
 constexpr int kBulletSize = 10;
-
-QString dialogStyleSheet()
-{
-    return QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; }");
-}
-
-bool askName(QWidget* parent, const QString& title, const QString& current, QString& name)
-{
-    QInputDialog dialog(parent);
-    dialog.setWindowTitle(title);
-    dialog.setLabelText(QStringLiteral("Nome"));
-    dialog.setTextValue(current);
-    dialog.setStyleSheet(dialogStyleSheet());
-    if (dialog.exec() != QDialog::Accepted)
-        return false;
-    name = dialog.textValue().trimmed();
-    return true;
-}
 
 QString hex(const QColor& color)
 {
@@ -550,6 +533,7 @@ void MainWindow::sendReview(const QString& paneId)
             choices.append({agent.paneId, agent.title, agent.cwd, agent.status == herdr::AgentStatus::Blocked});
     }
     review::SendReviewDialog dialog(*m_review, paneId, choices, worktree, this);
+    applyDialogFrame(&dialog, DialogSizing::Resizable, QStringLiteral("send-review"));
     if (dialog.exec() != QDialog::Accepted || !dialog.canSend())
         return;
 
@@ -666,7 +650,6 @@ void MainWindow::createSpace()
 {
     QDialog dialog(this);
     dialog.setWindowTitle(QStringLiteral("Novo space"));
-    dialog.setStyleSheet(dialogStyleSheet());
     auto* form = new QFormLayout(&dialog);
     auto* label = new QLineEdit;
     label->setPlaceholderText(QStringLiteral("Nome do space"));
@@ -684,10 +667,12 @@ void MainWindow::createSpace()
     form->addRow(QStringLiteral("Pasta"), folderRow);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Criar"));
+    buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("primary"));
     buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     form->addRow(buttons);
+    applyDialogFrame(&dialog, DialogSizing::Content);
     if (dialog.exec() != QDialog::Accepted || label->text().trimmed().isEmpty())
         return;
 
@@ -776,7 +761,6 @@ void MainWindow::showAbout()
 {
     QDialog dialog(this);
     dialog.setWindowTitle(QStringLiteral("Sobre a Belka IDE"));
-    dialog.setStyleSheet(QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; } QLabel[dim=\"true\"] { color: #9DA0A8; }"));
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(32, 28, 32, 24);
     layout->setSpacing(10);
@@ -790,6 +774,7 @@ void MainWindow::showAbout()
     auto* text = makeLabel(QStringLiteral("Agentes de código no herdr e revisão do diff de cada um.\nLicença MIT."), true);
     text->setAlignment(Qt::AlignCenter);
     layout->addWidget(text);
+    applyDialogFrame(&dialog, DialogSizing::Content);
     dialog.exec();
 }
 

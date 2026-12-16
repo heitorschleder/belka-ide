@@ -1,6 +1,7 @@
 #include "app/importdialog.h"
 
 #include "backend/agentbackend.h"
+#include "dialogframe.h"
 
 #include <QCheckBox>
 #include <QHBoxLayout>
@@ -30,7 +31,6 @@ ImportDialog::ImportDialog(const herdr::Snapshot& herdrSnap, backend::AgentBacke
       m_items(backend::planImport(herdrSnap, belka->snapshot()))
 {
     setWindowTitle(QStringLiteral("Importar do herdr"));
-    setStyleSheet(QStringLiteral("QDialog { background: #191A1C; } QLabel, QCheckBox { color: #DFE1E5; }"));
 
     auto* layout = new QVBoxLayout(this);
     auto* intro = new QLabel(QStringLiteral("Escolha os spaces do herdr para criar na Belka. "
@@ -68,6 +68,7 @@ ImportDialog::ImportDialog(const herdr::Snapshot& herdrSnap, backend::AgentBacke
     layout->addWidget(m_summary);
 
     m_importButton = new QPushButton(QStringLiteral("Importar"));
+    m_importButton->setObjectName(QStringLiteral("primary"));
     m_importButton->setEnabled(!m_items.isEmpty());
     m_closeButton = new QPushButton(QStringLiteral("Cancelar"));
     auto* buttons = new QHBoxLayout;
@@ -78,6 +79,8 @@ ImportDialog::ImportDialog(const herdr::Snapshot& herdrSnap, backend::AgentBacke
 
     connect(m_importButton, &QPushButton::clicked, this, &ImportDialog::startImport);
     connect(m_closeButton, &QPushButton::clicked, this, &QDialog::reject);
+
+    applyDialogFrame(this, DialogSizing::Resizable, QStringLiteral("import-herdr"));
 }
 
 void ImportDialog::startImport()

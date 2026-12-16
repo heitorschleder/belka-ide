@@ -1,5 +1,6 @@
 #include "app/spaceconfigdialog.h"
 
+#include "app/dialogframe.h"
 #include "git/worktreediscovery.h"
 
 #include <QDialogButtonBox>
@@ -19,11 +20,6 @@ namespace belka::app {
 namespace {
 
 constexpr int kPreviewDelayMs = 400;
-
-QString dialogStyleSheet()
-{
-    return QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; }");
-}
 
 QString worktreeLabel(const QString& spaceCwd, const git::DiscoveredWorktree& worktree)
 {
@@ -52,8 +48,6 @@ SpaceConfigDialog::SpaceConfigDialog(const QString& spaceCwd, const QStringList&
 {
     d->spaceCwd = spaceCwd;
     setWindowTitle(QStringLiteral("Configurar space"));
-    setStyleSheet(dialogStyleSheet());
-    resize(560, 520);
 
     const QString folder = QFileInfo(spaceCwd).fileName();
     auto* layout = new QVBoxLayout(this);
@@ -76,6 +70,7 @@ SpaceConfigDialog::SpaceConfigDialog(const QString& spaceCwd, const QStringList&
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Salvar"));
+    buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("primary"));
     buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -109,6 +104,7 @@ SpaceConfigDialog::SpaceConfigDialog(const QString& spaceCwd, const QStringList&
         }));
     });
     connect(d->patternEdit, &QPlainTextEdit::textChanged, this, [this] { d->previewTimer.start(); });
+    applyDialogFrame(this, DialogSizing::Resizable, QStringLiteral("space-config"));
     d->previewTimer.start();
 }
 
