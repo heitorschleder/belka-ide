@@ -35,6 +35,17 @@ QPoint cellCenter(const TerminalWidget& widget, int col, int row)
     return QPoint(col * cellW + cellW / 2, row * cellH + cellH / 2);
 }
 
+QColor inkColor()
+{
+    return QColor(QStringLiteral("#C8CCD4"));
+}
+
+int strongInk()
+{
+    const int background = qGray(QColor(QStringLiteral("#1E2127")).rgba());
+    return background + (qGray(inkColor().rgba()) - background) * 4 / 5;
+}
+
 void sendMouse(TerminalWidget& widget, QEvent::Type type, const QPoint& pos, Qt::MouseButtons buttons)
 {
     QMouseEvent event(type, QPointF(pos), QPointF(widget.mapToGlobal(pos)), Qt::LeftButton, buttons, Qt::NoModifier);
@@ -171,6 +182,10 @@ private slots:
     void glyphsStayInTheirColumns();
     void wideGlyphOverhangStaysInCell();
     void markerIsCenteredAndWholeInCell();
+    void horizontalLineHasNoGaps();
+    void verticalLineIsContinuous();
+    void roundedCornersMeetNeighbours();
+    void fullBlockFillsCell();
     void inputMethodCommitReachesProgram();
     void inputMethodReportsCursorCell();
 };
@@ -654,6 +669,98 @@ void TstTerminalWidget::markerIsCenteredAndWholeInCell()
     QVERIFY(right > cell.width() / 2.0);
     QVERIFY(std::abs((left + right) / 2.0 - (cell.width() - 1) / 2.0) <= 1.0);
     QVERIFY(right - left + 1 >= cell.width() - 1);
+}
+
+void TstTerminalWidget::horizontalLineHasNoGaps()
+{
+    const QSize cell = expectedCellSize();
+    const int threshold = strongInk();
+    const int count = 40;
+
+    RecordingTerminal widget;
+    widget.setFont(fractionalMonoFont());
+    widget.resize(800, 480);
+    widget.show();
+    QString line;
+    for (int i = 0; i < count; ++i) {
+        line += QChar(0x2500);
+    }
+    widget.feed(QByteArray("\x1b[?25l") + line.toUtf8());
+    QTRY_VERIFY(!widget.paints.isEmpty());
+    const QImage image = widget.grab().toImage().convertToFormat(QImage::Format_RGB32);
+
+    const int y = cell.height() / 2;
+    for (int x = 0; x < count * cell.width(); ++x) {
+        QVERIFY2(qGray(image.pixel(x, y)) > threshold, qPrintable(QStringLiteral("gap at column %1").arg(x)));
+    }
+}
+
+void TstTerminalWidget::verticalLineIsContinuous()
+{
+    const QSize cell = expectedCellSize();
+    const int threshold = strongInk();
+    const int rows = 5;
+
+    RecordingTerminal widget;
+    widget.setFont(fractionalMonoFont());
+    widget.resize(800, 480);
+    widget.show();
+    widget.feed(QByteArray("\x1b[?25l"));
+    for (int i = 0; i < rows; ++i) {
+        widget.feed(QString(QChar(0x2502)).toUtf8() + QByteArray("\r\n"));
+    }
+    QTRY_VERIFY(!widget.paints.isEmpty());
+    const QImage image = widget.grab().toImage().convertToFormat(QImage::Format_RGB32);
+
+    const int x = cell.width() / 2;
+    for (int y = 0; y < rows * cell.height(); ++y) {
+        QVERIFY2(qGray(image.pixel(x, y)) > threshold, qPrintable(QStringLiteral("gap at row %1").arg(y)));
+    }
+}
+
+void TstTerminalWidget::roundedCornersMeetNeighbours()
+{
+    const QSize cell = expectedCellSize();
+    const int threshold = strongInk();
+
+    RecordingTerminal widget;
+    widget.setFont(fractionalMonoFont());
+    widget.resize(800, 480);
+    widget.show();
+    widget.feed(QByteArray("\x1b[?25l") + QString::fromUtf8("╭─╮\r\n╰─╯").toUtf8());
+    QTRY_VERIFY(!widget.paints.isEmpty());
+    const QImage image = widget.grab().toImage().convertToFormat(QImage::Format_RGB32);
+
+    const auto ink = [&image, threshold](int x, int y) { return qGray(image.pixel(x, y)) > threshold; };
+    const int left = cell.width() / 2;
+    const int right = 2 * cell.width() + cell.width() / 2;
+    QVERIFY(ink(left, cell.height() - 1));
+    QVERIFY(ink(left, cell.height()));
+    QVERIFY(ink(right, cell.height() - 1));
+    QVERIFY(ink(right, cell.height()));
+    for (int x = cell.width(); x < 2 * cell.width(); ++x) {
+        QVERIFY2(ink(x, cell.height() / 2), qPrintable(QStringLiteral("gap at column %1").arg(x)));
+    }
+}
+
+void TstTerminalWidget::fullBlockFillsCell()
+{
+    const QSize cell = expectedCellSize();
+    const int threshold = strongInk();
+
+    RecordingTerminal widget;
+    widget.setFont(fractionalMonoFont());
+    widget.resize(800, 480);
+    widget.show();
+    widget.feed(QByteArray("\x1b[?25l") + QString(QChar(0x2588)).toUtf8());
+    QTRY_VERIFY(!widget.paints.isEmpty());
+    const QImage image = widget.grab().toImage().convertToFormat(QImage::Format_RGB32);
+
+    for (int y = 0; y < cell.height(); ++y) {
+        for (int x = 0; x < cell.width(); ++x) {
+            QVERIFY2(qGray(image.pixel(x, y)) > threshold, qPrintable(QStringLiteral("hole at %1,%2").arg(x).arg(y)));
+        }
+    }
 }
 
 void TstTerminalWidget::inputMethodCommitReachesProgram()

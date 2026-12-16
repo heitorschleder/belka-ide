@@ -15,6 +15,7 @@
 #include <QMetaMethod>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QRegion>
 #include <QRegularExpression>
 #include <QResizeEvent>
@@ -25,6 +26,7 @@
 #include <vterm.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -386,6 +388,211 @@ GlyphFit fitGlyph(PaintContext& ctx, const QFont& font, const QString& text, std
     return fit;
 }
 
+struct BoxArms {
+    std::uint8_t left = 0;
+    std::uint8_t right = 0;
+    std::uint8_t up = 0;
+    std::uint8_t down = 0;
+};
+
+struct BoxSpec {
+    std::uint32_t codepoint;
+    BoxArms arms;
+};
+
+struct DashSpec {
+    std::uint32_t codepoint;
+    bool horizontal;
+    int count;
+    bool heavy;
+};
+
+constexpr BoxSpec kBoxSpecs[] {
+    {0x2500, {1, 1, 0, 0}}, {0x2501, {2, 2, 0, 0}}, {0x2502, {0, 0, 1, 1}}, {0x2503, {0, 0, 2, 2}},
+    {0x250C, {0, 1, 0, 1}}, {0x250F, {0, 2, 0, 2}}, {0x2510, {1, 0, 0, 1}}, {0x2513, {2, 0, 0, 2}},
+    {0x2514, {0, 1, 1, 0}}, {0x2517, {0, 2, 2, 0}}, {0x2518, {1, 0, 1, 0}}, {0x251B, {2, 0, 2, 0}},
+    {0x251C, {0, 1, 1, 1}}, {0x2523, {0, 2, 2, 2}}, {0x2524, {1, 0, 1, 1}}, {0x252B, {2, 0, 2, 2}},
+    {0x252C, {1, 1, 0, 1}}, {0x2533, {2, 2, 0, 2}}, {0x2534, {1, 1, 1, 0}}, {0x253B, {2, 2, 2, 0}},
+    {0x253C, {1, 1, 1, 1}}, {0x254B, {2, 2, 2, 2}},
+    {0x2550, {3, 3, 0, 0}}, {0x2551, {0, 0, 3, 3}}, {0x2554, {0, 3, 0, 3}}, {0x2557, {3, 0, 0, 3}},
+    {0x255A, {0, 3, 3, 0}}, {0x255D, {3, 0, 3, 0}}, {0x2560, {0, 3, 3, 3}}, {0x2563, {3, 0, 3, 3}},
+    {0x2566, {3, 3, 0, 3}}, {0x2569, {3, 3, 3, 0}}, {0x256C, {3, 3, 3, 3}},
+};
+
+constexpr DashSpec kDashSpecs[] {
+    {0x2504, true, 3, false}, {0x2505, true, 3, true}, {0x2506, false, 3, false}, {0x2507, false, 3, true},
+    {0x2508, true, 4, false}, {0x2509, true, 4, true}, {0x250A, false, 4, false}, {0x250B, false, 4, true},
+    {0x254C, true, 2, false}, {0x254D, true, 2, true}, {0x254E, false, 2, false}, {0x254F, false, 2, true},
+};
+
+template <typename Table, typename Pred>
+const auto* findSpec(const Table& table, Pred matches)
+{
+    const auto found = std::find_if(std::begin(table), std::end(table), matches);
+    return found == std::end(table) ? nullptr : &*found;
+}
+
+bool paintBlockGlyph(QPainter& painter, const QRect& r, std::uint32_t codepoint, const QColor& color)
+{
+    const int x = r.left();
+    const int y = r.top();
+    const int w = r.width();
+    const int h = r.height();
+    const auto fill = [&painter, &color](int fx, int fy, int fw, int fh) {
+        painter.fillRect(QRect(fx, fy, fw, fh), color);
+    };
+
+    if (codepoint == 0x2588) {
+        fill(x, y, w, h);
+    } else if (codepoint == 0x2580) {
+        fill(x, y, w, h / 2);
+    } else if (codepoint == 0x2594) {
+        fill(x, y, w, std::max(1, h / 8));
+    } else if (codepoint >= 0x2581 && codepoint <= 0x2587) {
+        const int blockH = (h * static_cast<int>(codepoint - 0x2580) + 7) / 8;
+        fill(x, y + h - blockH, w, blockH);
+    } else if (codepoint >= 0x2589 && codepoint <= 0x258F) {
+        const int blockW = (w * static_cast<int>(0x2590 - codepoint) + 7) / 8;
+        fill(x, y, blockW, h);
+    } else if (codepoint == 0x2590) {
+        fill(x + w / 2, y, w - w / 2, h);
+    } else if (codepoint == 0x2595) {
+        const int blockW = std::max(1, w / 8);
+        fill(x + w - blockW, y, blockW, h);
+    } else if (codepoint >= 0x2591 && codepoint <= 0x2593) {
+        QColor shade = color;
+        shade.setAlpha(codepoint == 0x2591 ? 64 : codepoint == 0x2592 ? 128 : 192);
+        painter.fillRect(r, shade);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+void paintArms(QPainter& painter, const QRect& r, const BoxArms& arms, int t, const QColor& color)
+{
+    const int left = r.left();
+    const int top = r.top();
+    const int right = r.left() + r.width();
+    const int bottom = r.top() + r.height();
+    const int cx = left + r.width() / 2;
+    const int cy = top + r.height() / 2;
+    const auto fill = [&painter, &color](int fx, int fy, int fw, int fh) {
+        if (fw > 0 && fh > 0) {
+            painter.fillRect(QRect(fx, fy, fw, fh), color);
+        }
+    };
+    const auto thickness = [t](std::uint8_t weight) { return weight == 2 ? 2 * t : t; };
+
+    if (arms.left == 3 || arms.right == 3 || arms.up == 3 || arms.down == 3) {
+        if (arms.right) {
+            const int topX = arms.up ? cx + t : arms.down ? cx - 2 * t : cx;
+            const int bottomX = arms.down ? cx + t : arms.up ? cx - 2 * t : cx;
+            fill(topX, cy - 2 * t, right - topX, t);
+            fill(bottomX, cy + t, right - bottomX, t);
+        }
+        if (arms.left) {
+            const int topX = arms.up ? cx - t : arms.down ? cx + 2 * t : cx;
+            const int bottomX = arms.down ? cx - t : arms.up ? cx + 2 * t : cx;
+            fill(left, cy - 2 * t, topX - left, t);
+            fill(left, cy + t, bottomX - left, t);
+        }
+        if (arms.down) {
+            const int leftY = arms.left ? cy + t : arms.right ? cy - 2 * t : cy;
+            const int rightY = arms.right ? cy + t : arms.left ? cy - 2 * t : cy;
+            fill(cx - 2 * t, leftY, t, bottom - leftY);
+            fill(cx + t, rightY, t, bottom - rightY);
+        }
+        if (arms.up) {
+            const int leftY = arms.left ? cy - t : arms.right ? cy + 2 * t : cy;
+            const int rightY = arms.right ? cy - t : arms.left ? cy + 2 * t : cy;
+            fill(cx - 2 * t, top, t, leftY - top);
+            fill(cx + t, top, t, rightY - top);
+        }
+        return;
+    }
+
+    if (arms.right) {
+        const int th = thickness(arms.right);
+        fill(cx - th / 2, cy - th / 2, right - (cx - th / 2), th);
+    }
+    if (arms.left) {
+        const int th = thickness(arms.left);
+        fill(left, cy - th / 2, (cx + th / 2) - left, th);
+    }
+    if (arms.down) {
+        const int tv = thickness(arms.down);
+        fill(cx - tv / 2, cy - tv / 2, tv, bottom - (cy - tv / 2));
+    }
+    if (arms.up) {
+        const int tv = thickness(arms.up);
+        fill(cx - tv / 2, top, tv, (cy + tv / 2) - top);
+    }
+}
+
+void paintDashes(QPainter& painter, const QRect& r, const DashSpec& spec, int t, const QColor& color)
+{
+    const int thick = spec.heavy ? 2 * t : t;
+    const int length = spec.horizontal ? r.width() : r.height();
+    for (int k = 0; k < spec.count; ++k) {
+        const int from = k * length / spec.count;
+        const int to = (k + 1) * length / spec.count;
+        const int gap = std::max(1, (to - from) / 4);
+        const int seg = to - from - gap;
+        if (spec.horizontal) {
+            const int cy = r.top() + r.height() / 2;
+            painter.fillRect(QRect(r.left() + from, cy - thick / 2, seg, thick), color);
+        } else {
+            const int cx = r.left() + r.width() / 2;
+            painter.fillRect(QRect(cx - thick / 2, r.top() + from, thick, seg), color);
+        }
+    }
+}
+
+void paintRoundedCorner(QPainter& painter, const QRect& r, std::uint32_t codepoint, int t, const QColor& color)
+{
+    const bool toRight = codepoint == 0x256D || codepoint == 0x2570;
+    const bool toDown = codepoint == 0x256D || codepoint == 0x256E;
+    const qreal cx = r.left() + r.width() / 2 - t / 2 + t / 2.0;
+    const qreal cy = r.top() + r.height() / 2 - t / 2 + t / 2.0;
+    const QPointF start(toRight ? r.left() + r.width() : r.left(), cy);
+    const QPointF end(cx, toDown ? r.top() + r.height() : r.top());
+    QPainterPath path(start);
+    path.quadTo(QPointF(cx, cy), end);
+
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(QPen(color, t, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(path);
+    painter.restore();
+}
+
+bool paintLineGlyph(QPainter& painter, const QRect& r, std::uint32_t codepoint, const QColor& color)
+{
+    if (codepoint >= 0x2580 && codepoint <= 0x259F) {
+        return paintBlockGlyph(painter, r, codepoint, color);
+    }
+    if (codepoint < 0x2500 || codepoint > 0x257F) {
+        return false;
+    }
+    const int t = std::max(1, static_cast<int>(std::lround(r.height() / 16.0)));
+    if (const auto* dash = findSpec(kDashSpecs, [codepoint](const DashSpec& spec) { return spec.codepoint == codepoint; })) {
+        paintDashes(painter, r, *dash, t, color);
+        return true;
+    }
+    if (codepoint >= 0x256D && codepoint <= 0x2570) {
+        paintRoundedCorner(painter, r, codepoint, t, color);
+        return true;
+    }
+    const auto* box = findSpec(kBoxSpecs, [codepoint](const BoxSpec& spec) { return spec.codepoint == codepoint; });
+    if (!box) {
+        return false;
+    }
+    paintArms(painter, r, box->arms, t, color);
+    return true;
+}
+
 void paintCell(PaintContext& ctx, int row, int col, int span, const VTermScreenCell& cell, const CellStyle& style)
 {
     const QRect rect(col * ctx.cellW, row * ctx.cellH, span * ctx.cellW, ctx.cellH);
@@ -396,7 +603,8 @@ void paintCell(PaintContext& ctx, int row, int col, int span, const VTermScreenC
     if (style.selected) {
         ctx.painter.fillRect(rect, kSelection);
     }
-    if (cell.chars[0] != 0 && cell.chars[0] != U' ') {
+    const bool drawn = cell.chars[1] == 0 && span == 1 && paintLineGlyph(ctx.painter, rect, cell.chars[0], style.fg);
+    if (!drawn && cell.chars[0] != 0 && cell.chars[0] != U' ') {
         const int variant = (style.bold ? 2 : 0) | (style.italic ? 1 : 0);
         const QFont& font = ctx.fonts[variant >> 1][variant & 1];
         if (ctx.currentFont != &font) {
