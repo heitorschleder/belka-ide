@@ -2,6 +2,7 @@
 #include "app/gittoolview.h"
 #include "app/theme.h"
 #include "diff/sidebysidediffview.h"
+#include "diff/unifieddiffview.h"
 
 #include <QAbstractItemModel>
 #include <QClipboard>
@@ -26,6 +27,7 @@
 using belka::app::GitToolView;
 using belka::app::ReviewTarget;
 using belka::diff::SideBySideDiffView;
+using belka::diff::UnifiedDiffView;
 
 namespace {
 
@@ -121,6 +123,7 @@ private slots:
     void promptAgentSendsOnlyToIdleAgent();
     void copyPromptPutsTextInClipboard();
     void showsSideBySideDiff();
+    void onlyVisibleDiffViewIsMounted();
     void navigatesFilesWithoutWrapping();
     void reviewedStateSurvivesTargetSwitch();
     void unknownBaseShowsEmptyList();
@@ -238,6 +241,24 @@ void TstGitToolView::showsSideBySideDiff()
     const auto* side = view.findChild<SideBySideDiffView*>();
     QVERIFY(side != nullptr);
     QTRY_VERIFY(side->chunkCount() >= 1);
+}
+
+void TstGitToolView::onlyVisibleDiffViewIsMounted()
+{
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"}});
+    auto* side = view.findChild<SideBySideDiffView*>();
+    auto* unified = view.findChild<UnifiedDiffView*>();
+    QVERIFY(side != nullptr && unified != nullptr);
+    QTRY_VERIFY(side->chunkCount() >= 1);
+    QCOMPARE(unified->chunkCount(), 0);
+
+    button(view, "unifiedButton")->click();
+    QTRY_VERIFY(unified->chunkCount() >= 1);
+    QCOMPARE(unified->currentChunk(), 0);
+
+    button(view, "sideButton")->click();
+    QCOMPARE(side->chunkCount(), unified->chunkCount());
 }
 
 void TstGitToolView::navigatesFilesWithoutWrapping()
