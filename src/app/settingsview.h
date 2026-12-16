@@ -63,6 +63,7 @@ private:
     QPlainTextEdit* m_claudeOutput = nullptr;
     QListWidget* m_sections = nullptr;
     QStackedWidget* m_pages = nullptr;
+    QLabel* m_sectionTitle = nullptr;
 };
 
 }

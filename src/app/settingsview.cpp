@@ -3,6 +3,7 @@
 #include "theme.h"
 
 #include "app/importdialog.h"
+#include "app/island.h"
 #include "app/mcpsetup.h"
 #include "backend/agentbackend.h"
 #include "herdr/herdrclient.h"
@@ -81,6 +82,9 @@ namespace {
 
 constexpr int kMargin = 24;
 constexpr int kPageWidth = 760;
+constexpr int kCardPaddingX = 14;
+constexpr int kCardPaddingY = 12;
+constexpr int kCardSpacing = 10;
 
 constexpr int kSectionsWidth = 200;
 constexpr int kSnippetMaxLines = 14;
@@ -91,11 +95,40 @@ constexpr int kClaudeCheckMs = 5000;
 constexpr int kClaudeAddMs = 60000;
 constexpr auto kSectionKey = "settings/section";
 
-QWidget* pageTitle(const QString& text, QWidget* parent)
+QVBoxLayout* addCard(QVBoxLayout* page)
 {
-    auto* title = new QLabel(text, parent);
-    title->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold; font-size: 14px;"));
-    return title;
+    auto* card = new QFrame(page->parentWidget());
+    card->setObjectName(QStringLiteral("settingsCard"));
+    card->setAttribute(Qt::WA_StyledBackground);
+    auto* layout = new QVBoxLayout(card);
+    layout->setContentsMargins(kCardPaddingX, kCardPaddingY, kCardPaddingX, kCardPaddingY);
+    layout->setSpacing(kCardSpacing);
+    page->addWidget(card);
+    return layout;
+}
+
+QWidget* islandHeader(QLabel* title, int leftMargin)
+{
+    auto* header = new QWidget;
+    auto* layout = new QHBoxLayout(header);
+    layout->setContentsMargins(leftMargin, 8, 6, 8);
+    layout->addWidget(title);
+    layout->addStretch();
+    return header;
+}
+
+QWidget* islandSeparator()
+{
+    auto* holder = new QWidget;
+    auto* layout = new QHBoxLayout(holder);
+    layout->setContentsMargins(6, 0, 6, 0);
+    layout->setSpacing(0);
+    auto* line = new QWidget;
+    line->setObjectName(QStringLiteral("settingsSeparator"));
+    line->setAttribute(Qt::WA_StyledBackground);
+    line->setFixedHeight(1);
+    layout->addWidget(line);
+    return holder;
 }
 
 QWidget* withScroll(QWidget* page)
@@ -115,7 +148,8 @@ QWidget* withScroll(QWidget* page)
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->viewport()->setObjectName(QStringLiteral("settingsContent"));
     scroll->viewport()->setAttribute(Qt::WA_StyledBackground);
-    scroll->setStyleSheet(QStringLiteral("QScrollArea, QWidget#settingsContent { background: #1E2127; border: none; }"));
+    scroll->setStyleSheet(QStringLiteral("QScrollArea, QWidget#settingsContent { background: %1; border: none; }")
+                              .arg(theme::island.name()));
     scroll->setWidget(row);
     return scroll;
 }
@@ -270,51 +304,67 @@ void SettingsView::build()
     setObjectName(QStringLiteral("settingsView"));
     setAttribute(Qt::WA_StyledBackground);
     setStyleSheet(QStringLiteral(
-        "#settingsView { background: #1E2127; }"
-        "QPushButton { color: #C8CCD4; background: #3C3F41; border: none; border-radius: 4px; padding: 5px 14px; }"
-        "QPushButton:hover { background: #4A4E55; }"
-        "QPushButton:disabled { color: #7F8691; background: #35383D; }"));
+                      "#settingsView { background: %1; }"
+                      "QLabel#islandTitle { color: #DFE1E5; font-size: %2px; font-weight: bold; }"
+                      "QWidget#settingsSeparator { background: %3; }"
+                      "QFrame#settingsCard { background: %4; border: 1px solid %8; border-radius: 6px; }"
+                      "QListWidget#settingsSections { background: %5; color: #C8CCD4; border: none; outline: 0; }"
+                      "QListWidget#settingsSections::item { padding: 6px 12px; margin: 1px 6px; border-radius: 4px;"
+                      " background: transparent; }"
+                      "QListWidget#settingsSections::item:hover:!selected { background: %6; }"
+                      "QListWidget#settingsSections::item:selected { background: %7; color: #FFFFFF; }"
+                      "QPushButton { color: #C8CCD4; background: #3C3F41; border: none; border-radius: 4px; padding: 5px 14px; }"
+                      "QPushButton:hover { background: #4A4E55; }"
+                      "QPushButton:disabled { color: #7F8691; background: #35383D; }")
+                      .arg(theme::chrome.name())
+                      .arg(theme::px(13))
+                      .arg(theme::separator.name())
+                      .arg(theme::islandToolbar.name())
+                      .arg(theme::island.name())
+                      .arg(theme::hover.name())
+                      .arg(theme::sidebarSelection.name())
+                      .arg(theme::separator.name()));
 
-    auto* sidebar = new QWidget(this);
-    sidebar->setObjectName(QStringLiteral("settingsSidebar"));
-    sidebar->setAttribute(Qt::WA_StyledBackground);
-    sidebar->setFixedWidth(kSectionsWidth);
-    sidebar->setStyleSheet(QStringLiteral(
-        "QWidget#settingsSidebar { background: #1E2127; }"
-        "QLabel#settingsSidebarTitle { color: #DFE1E5; font-size: %1px; font-weight: bold; padding: 8px 12px; }"
-        "QWidget#settingsSidebarSeparator { background: %2; }")
-                               .arg(theme::px(13))
-                               .arg(theme::separator.name()));
+    auto* sidebarTitle = new QLabel(QStringLiteral("Configurações"));
+    sidebarTitle->setObjectName(QStringLiteral("islandTitle"));
+    auto* sidebar = new QWidget;
     auto* sideLayout = new QVBoxLayout(sidebar);
     sideLayout->setContentsMargins(0, 0, 0, 0);
     sideLayout->setSpacing(0);
-    auto* sidebarTitle = new QLabel(QStringLiteral("Configurações"), sidebar);
-    sidebarTitle->setObjectName(QStringLiteral("settingsSidebarTitle"));
-    sideLayout->addWidget(sidebarTitle);
-    auto* separator = new QWidget(sidebar);
-    separator->setObjectName(QStringLiteral("settingsSidebarSeparator"));
-    separator->setAttribute(Qt::WA_StyledBackground);
-    separator->setFixedHeight(1);
-    sideLayout->addWidget(separator);
+    sideLayout->addWidget(islandHeader(sidebarTitle, 12));
+    sideLayout->addWidget(islandSeparator());
 
-    m_sections = new QListWidget(sidebar);
+    m_sections = new QListWidget;
+    m_sections->setObjectName(QStringLiteral("settingsSections"));
     m_sections->setFrameShape(QFrame::NoFrame);
-    m_sections->setStyleSheet(QStringLiteral(
-        "QListWidget { background: #1E2127; color: #C8CCD4; outline: 0; }"
-        "QListWidget::item { padding: 6px 12px; background: transparent; }"
-        "QListWidget::item:selected { padding: 6px 12px; background: #343B47; color: #FFFFFF; }"));
-    sideLayout->addWidget(m_sections, 1);
     m_sections->addItem(QStringLiteral("Aparência"));
     m_sections->addItem(QStringLiteral("Servidor de terminais"));
     m_sections->addItem(QStringLiteral("Agentes e MCP"));
+    sideLayout->addWidget(m_sections, 1);
 
-    m_pages = new QStackedWidget(this);
+    auto* leftIsland = new Island(sidebar);
+    leftIsland->setFixedWidth(kSectionsWidth);
+
+    m_pages = new QStackedWidget;
     m_pages->addWidget(withScroll(buildAppearancePage()));
     m_pages->addWidget(withScroll(buildServerPage()));
     m_pages->addWidget(withScroll(buildAgentsPage()));
 
+    m_sectionTitle = new QLabel;
+    m_sectionTitle->setObjectName(QStringLiteral("islandTitle"));
+    auto* pane = new QWidget;
+    auto* paneLayout = new QVBoxLayout(pane);
+    paneLayout->setContentsMargins(0, 0, 0, 0);
+    paneLayout->setSpacing(0);
+    paneLayout->addWidget(islandHeader(m_sectionTitle, kMargin));
+    paneLayout->addWidget(islandSeparator());
+    paneLayout->addWidget(m_pages, 1);
+
+    auto* rightIsland = new Island(pane);
+
     connect(m_sections, &QListWidget::currentRowChanged, this, [this](int row) {
         m_pages->setCurrentIndex(row);
+        m_sectionTitle->setText(m_sections->item(row)->text());
         setStoredSection(row);
     });
     m_sections->setCurrentRow(std::clamp(storedSection(), 0, m_sections->count() - 1));
@@ -324,10 +374,10 @@ void SettingsView::build()
     connect(back, &QShortcut::activated, this, &SettingsView::backRequested);
 
     auto* root = new QHBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(0);
-    root->addWidget(sidebar);
-    root->addWidget(m_pages, 1);
+    root->setContentsMargins(theme::islandGap, theme::islandGap, theme::islandGap, theme::islandGap);
+    root->setSpacing(theme::islandGap);
+    root->addWidget(leftIsland);
+    root->addWidget(rightIsland, 1);
 }
 
 void SettingsView::showSection(int row)
@@ -360,8 +410,8 @@ QWidget* SettingsView::buildAppearancePage()
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
     layout->setSpacing(12);
-    layout->addWidget(pageTitle(QStringLiteral("Aparência"), page));
 
+    auto* fontCard = addCard(layout);
     auto* row = new QHBoxLayout;
     auto* label = new QLabel(QStringLiteral("Tamanho da fonte"), page);
     label->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
@@ -396,13 +446,14 @@ QWidget* SettingsView::buildAppearancePage()
     }
 
     row->addWidget(segmented);
-    layout->addLayout(row);
+    fontCard->addLayout(row);
 
+    auto* splashCard = addCard(layout);
     auto* splash = new QCheckBox(QStringLiteral("Mostrar tela de abertura"), page);
     splash->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
     splash->setChecked(splashEnabled());
     connect(splash, &QCheckBox::toggled, this, [](bool checked) { setSplashEnabled(checked); });
-    layout->addWidget(splash);
+    splashCard->addWidget(splash);
     layout->addStretch(1);
     return page;
 }
@@ -413,8 +464,8 @@ QWidget* SettingsView::buildServerPage()
     auto* root = new QVBoxLayout(page);
     root->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
     root->setSpacing(12);
-    root->addWidget(pageTitle(QStringLiteral("Servidor de terminais"), page));
 
+    auto* card = addCard(root);
     const QString stored = settings::storedBackendKind();
     auto* belkaOption = new QRadioButton(QStringLiteral("Belka (servidor próprio)"), page);
     auto* herdrOption = new QRadioButton(QStringLiteral("herdr"), page);
@@ -422,12 +473,12 @@ QWidget* SettingsView::buildServerPage()
     herdrOption->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
     belkaOption->setChecked(stored == QLatin1String("belka"));
     herdrOption->setChecked(stored != QLatin1String("belka"));
-    root->addWidget(belkaOption);
-    root->addWidget(herdrOption);
+    card->addWidget(belkaOption);
+    card->addWidget(herdrOption);
 
     auto* hint = new QLabel(QStringLiteral("Vale ao reabrir a Belka."), page);
     hint->setStyleSheet(QStringLiteral("color: #7F8691;"));
-    root->addWidget(hint);
+    card->addWidget(hint);
 
     auto* serverRow = new QHBoxLayout;
     m_importButton = new QPushButton(QStringLiteral("Importar do herdr…"), page);
@@ -450,7 +501,7 @@ QWidget* SettingsView::buildServerPage()
     connect(m_shutdown, &QPushButton::clicked, this, [this] { confirmShutdown(); });
     serverRow->addWidget(m_shutdown);
     serverRow->addStretch(1);
-    root->addLayout(serverRow);
+    card->addLayout(serverRow);
 
     connect(belkaOption, &QRadioButton::toggled, this, [this, belkaOption](bool) {
         const QString kind = belkaOption->isChecked() ? QStringLiteral("belka") : QStringLiteral("herdr");
@@ -467,26 +518,27 @@ QWidget* SettingsView::buildAgentsPage()
     auto* page = new QWidget;
     auto* root = new QVBoxLayout(page);
     root->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
-    root->setSpacing(10);
-    root->addWidget(pageTitle(QStringLiteral("Agentes e MCP"), page));
+    root->setSpacing(12);
 
+    auto* statusCard = addCard(root);
     m_serverStatus = new QLabel(page);
     if (m_backend) {
         connect(m_backend, &backend::AgentBackend::connectedChanged, this, [this](bool) { refreshServerStatus(); });
     }
     refreshServerStatus();
-    root->addWidget(m_serverStatus);
+    statusCard->addWidget(m_serverStatus);
 
     m_mcpLine = new QLabel(page);
     m_mcpLine->setWordWrap(true);
     m_mcpLine->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    root->addWidget(m_mcpLine);
+    statusCard->addWidget(m_mcpLine);
 
     m_mcpMissing = new QLabel(QStringLiteral("belka-mcp ainda não instalado"), page);
     m_mcpMissing->setStyleSheet(QStringLiteral("color: #E5A23B;"));
-    root->addWidget(m_mcpMissing);
+    statusCard->addWidget(m_mcpMissing);
     refreshMcpStatus();
 
+    auto* snippetCard = addCard(root);
     auto* tabBar = new QTabBar(page);
     tabBar->setExpanding(false);
     tabBar->setDrawBase(false);
@@ -494,11 +546,8 @@ QWidget* SettingsView::buildAgentsPage()
         "QTabBar::tab { background: #262A31; color: #C8CCD4; padding: 6px 14px; }"
         "QTabBar::tab:selected { background: #4A5466; }"));
     auto* panel = new QWidget(page);
-    panel->setObjectName(QStringLiteral("snippetTabs"));
-    panel->setAttribute(Qt::WA_StyledBackground);
-    panel->setStyleSheet(QStringLiteral("QWidget#snippetTabs { border: 1px solid #3C3E42; }"));
     auto* panelLayout = new QVBoxLayout(panel);
-    panelLayout->setContentsMargins(10, 10, 10, 10);
+    panelLayout->setContentsMargins(0, 0, 0, 0);
     QList<QWidget*> pages;
     const mcp::Launcher launcher = mcp::launcher();
     const auto addPage = [&](const QString& title, QWidget* content) {
@@ -518,17 +567,17 @@ QWidget* SettingsView::buildAgentsPage()
     };
     showPage(tabBar->currentIndex());
     connect(tabBar, &QTabBar::currentChanged, panel, showPage);
-    root->addWidget(tabBar);
-    root->addWidget(panel);
+    snippetCard->addWidget(tabBar);
+    snippetCard->addWidget(panel);
 
-    root->addSpacing(8);
+    auto* hooksCard = addCard(root);
     auto* hooksTitle = new QLabel(QStringLiteral("Hooks do Claude Code (opcional)"), page);
     hooksTitle->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold;"));
-    root->addWidget(hooksTitle);
-    root->addWidget(snippetBlock(QStringLiteral("Sem hooks, a Belka lê a tela do terminal. Com estes, o Claude Code "
-                                                "avisa a Belka quando pede permissão, termina ou volta a trabalhar. "
-                                                "Cole em ~/.claude/settings.json; a Belka não edita arquivos seus."),
-                                 mcp::hooksSnippet(), page));
+    hooksCard->addWidget(hooksTitle);
+    hooksCard->addWidget(snippetBlock(QStringLiteral("Sem hooks, a Belka lê a tela do terminal. Com estes, o Claude Code "
+                                                     "avisa a Belka quando pede permissão, termina ou volta a trabalhar. "
+                                                     "Cole em ~/.claude/settings.json; a Belka não edita arquivos seus."),
+                                      mcp::hooksSnippet(), page));
 
     auto* note = new QLabel(QStringLiteral("O MCP da Belka só funciona dentro de um terminal da Belka, e cada agente "
                                            "só vê o quadro do próprio space."),

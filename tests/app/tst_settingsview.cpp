@@ -1,3 +1,4 @@
+#include "app/island.h"
 #include "app/mainwindow.h"
 #include "app/settingsview.h"
 #include "backend/agentbackend.h"
@@ -105,6 +106,8 @@ private slots:
     void escapeRequestsBack();
     void showReloadsServerStatus();
     void showSectionSelectsRow();
+    void usesTwoIslands();
+    void rightTitleFollowsSection();
     void screenshotsWhenRequested();
 
 private:
@@ -274,6 +277,30 @@ void TstSettingsView::showSectionSelectsRow()
     QCOMPARE(view.findChild<QListWidget*>()->currentRow(), 2);
 }
 
+void TstSettingsView::usesTwoIslands()
+{
+    app::SettingsView view(nullptr);
+    QCOMPARE(view.findChildren<app::Island*>().size(), 2);
+}
+
+void TstSettingsView::rightTitleFollowsSection()
+{
+    app::SettingsView view(nullptr);
+    const auto rightTitle = [&view] {
+        for (QLabel* label : view.findChildren<QLabel*>(QStringLiteral("islandTitle"))) {
+            if (label->text() != QStringLiteral("Configurações"))
+                return label->text();
+        }
+        return QString();
+    };
+    view.showSection(0);
+    QCOMPARE(rightTitle(), QStringLiteral("Aparência"));
+    view.showSection(1);
+    QCOMPARE(rightTitle(), QStringLiteral("Servidor de terminais"));
+    view.showSection(2);
+    QCOMPARE(rightTitle(), QStringLiteral("Agentes e MCP"));
+}
+
 void TstSettingsView::screenshotsWhenRequested()
 {
     const QString dir = qEnvironmentVariable("BELKA_SCREENSHOT_DIR");
@@ -289,7 +316,7 @@ void TstSettingsView::screenshotsWhenRequested()
     for (int row = 0; row < names.size(); ++row) {
         view.showSection(row);
         QTest::qWait(50);
-        QVERIFY(view.grab().save(QStringLiteral("%1/81-secao-%2.png").arg(dir, names.at(row))));
+        QVERIFY(view.grab().save(QStringLiteral("%1/83-secao-%2.png").arg(dir, names.at(row))));
     }
 }
 
