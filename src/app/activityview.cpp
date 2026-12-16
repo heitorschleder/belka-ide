@@ -876,6 +876,9 @@ QWidget* ActivityView::makeRow(const protocol::Activity& activity, QWidget* pare
     auto* deleteButton = new QToolButton(row);
     deleteButton->setObjectName(QStringLiteral("activityDelete"));
     deleteButton->setText(QStringLiteral("×"));
+    QSizePolicy keepSpace = deleteButton->sizePolicy();
+    keepSpace.setRetainSizeWhenHidden(true);
+    deleteButton->setSizePolicy(keepSpace);
     deleteButton->hide();
 
     layout->addWidget(circle, 0, Qt::AlignVCenter);

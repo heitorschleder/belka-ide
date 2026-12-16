@@ -168,6 +168,7 @@ private slots:
     void itemsOldestFirst();
     void addCreatesActivity();
     void deleteCallsBackend();
+    void hoverKeepsRowSize();
     void doneShowsUndoAndRestores();
     void otherAgentUpdatesList();
     void countTracksActivities();
@@ -307,6 +308,30 @@ void TstActivityView::deleteCallsBackend()
     QCOMPARE(backend.deletedIds, QStringList{QStringLiteral("a1")});
     QCOMPARE(itemTexts(cardFor(view, QStringLiteral("worker1"))),
              QStringList{QStringLiteral("Testes do fluxo")});
+}
+
+void TstActivityView::hoverKeepsRowSize()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    setUpSpace(backend, view);
+    view.resize(900, 600);
+    view.show();
+    flush();
+
+    QWidget* row = cardFor(view, QStringLiteral("worker1"))->findChild<QWidget*>(QStringLiteral("activityItem"));
+    QVERIFY(row);
+    const QSize before = row->size();
+    QEnterEvent enter(QPointF(5, 5), QPointF(5, 5), QPointF(row->mapToGlobal(QPoint(5, 5))));
+    QApplication::sendEvent(row, &enter);
+    flush();
+    QVERIFY(row->findChild<QToolButton*>(QStringLiteral("activityDelete"))->isVisible());
+    QCOMPARE(row->size(), before);
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(row, &leave);
+    flush();
+    QCOMPARE(row->size(), before);
 }
 
 void TstActivityView::doneShowsUndoAndRestores()
