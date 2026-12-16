@@ -18,7 +18,7 @@
 
 namespace belka::server {
 
-inline constexpr const char* kServerVersion = "0.2.0";
+inline constexpr const char* kServerVersion = BELKA_VERSION;
 
 struct Empty {};
 

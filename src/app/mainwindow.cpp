@@ -961,7 +961,8 @@ void MainWindow::showAbout()
     logo->setPixmap(icons::logoOrbita(168));
     logo->setAlignment(Qt::AlignCenter);
     layout->addWidget(logo);
-    auto* name = new QLabel(QStringLiteral("<b style='font-size:16px'>Belka IDE</b>"));
+    auto* name = new QLabel(QStringLiteral("<b style='font-size:16px'>Belka IDE</b><br><span style='color:#7F8691'>Versão %1</span>")
+                                .arg(QCoreApplication::applicationVersion()));
     name->setAlignment(Qt::AlignCenter);
     layout->addWidget(name);
     auto* text = makeLabel(QStringLiteral("Agentes de código em terminais que sobrevivem à janela, e a revisão do diff de cada um.\nLicença MIT."), true);

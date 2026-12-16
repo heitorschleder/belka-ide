@@ -7,6 +7,7 @@ add_library(belka_server_core STATIC
     controlserver.h controlserver.cpp
 )
 target_include_directories(belka_server_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(belka_server_core PUBLIC BELKA_VERSION="${PROJECT_VERSION}")
 target_link_libraries(belka_server_core PUBLIC Qt6::Core Qt6::Network Qt6::Sql belka_protocol belka_terminal_core)
 
 add_executable(belka-server main.cpp attach.h attach.cpp)
