@@ -1,3 +1,4 @@
+add_subdirectory(theme)
 add_subdirectory(protocol)
 add_subdirectory(diff)
 add_subdirectory(herdr)

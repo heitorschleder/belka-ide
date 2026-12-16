@@ -7,7 +7,7 @@
 #include "agentinstructions.h"
 #include "icons.h"
 #include "island.h"
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QAction>
 #include <QButtonGroup>
@@ -144,7 +144,7 @@ QString gitToolStyleSheet()
         QLabel#worktreeName { color: #C8CCD4; }
         QToolButton#worktreeRemove { background: transparent; border: none; color: #7F8691; padding: 0px; }
         QToolButton#worktreeRemove:hover { color: #C8CCD4; }
-        QPushButton#footerButton { background: %10; color: white; border: none; border-radius: 4px; padding: 5px 12px; }
+        QPushButton#footerButton { background: %10; color: %12; border: none; border-radius: 4px; padding: 5px 12px; }
         QPushButton#footerButton:disabled { background: #393B40; color: %7; }
         QPushButton#approveButton { background: transparent; color: %8; border: 1px solid #4E5157; border-radius: 4px; padding: 5px 12px; }
         QPushButton[viewButton="true"] { background: transparent; border: none; border-radius: 4px; padding: 0; }
@@ -160,8 +160,8 @@ QString gitToolStyleSheet()
         QToolButton#backToConsoleButton:hover { background: %11; }
     )")
         .arg(hex(theme::chrome), hex(theme::island), QString::number(theme::islandRadius), hex(theme::islandToolbar),
-             hex(theme::separator), hex(theme::text), hex(theme::textDim), hex(kTitleColor), hex(theme::selection),
-             hex(theme::accent), hex(theme::hover));
+             hex(theme::separator), hex(theme::text), hex(theme::textDim), hex(kTitleColor), theme::css(theme::accentSoft()),
+             theme::accent().name(), hex(theme::hover), theme::accentText().name());
 }
 
 int rowHeight()
@@ -710,7 +710,7 @@ public:
         const QRect row = option.rect;
         painter->save();
         if (option.state & QStyle::State_Selected)
-            fillRow(painter, row, theme::selection);
+            fillRow(painter, row, theme::accentSoft());
         else if (option.state & QStyle::State_MouseOver)
             fillRow(painter, row, theme::hover);
 
@@ -893,7 +893,7 @@ private:
             return;
         }
         painter->setPen(Qt::NoPen);
-        painter->setBrush(theme::accent);
+        painter->setBrush(theme::accent());
         painter->drawRoundedRect(box, 3, 3);
         if (state == Qt::PartiallyChecked) {
             painter->setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap));
@@ -915,7 +915,7 @@ protected:
         if (!hovered)
             return;
         QPainter painter(this);
-        painter.fillRect(QRect(width() / 2 - 1, 0, 2, height()), theme::accent);
+        painter.fillRect(QRect(width() / 2 - 1, 0, 2, height()), theme::accent());
     }
 
     void enterEvent(QEnterEvent*) override
@@ -1947,6 +1947,8 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
                 resizeRows(d->tree->invisibleRootItem());
                 setStyleSheet(gitToolStyleSheet());
             });
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::accentChanged, this,
+            [this] { setStyleSheet(gitToolStyleSheet()); });
 
     auto requestComment = [this](int line) {
         const QStringList& lines = d->shownDocument.rightLines;

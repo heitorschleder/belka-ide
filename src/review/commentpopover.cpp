@@ -1,5 +1,7 @@
 #include "review/commentpopover.h"
 
+#include "theme/theme.h"
+
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -31,12 +33,13 @@ CommentPopover::CommentPopover(QWidget* parent)
     setAttribute(Qt::WA_StyledBackground);
     setFixedWidth(420);
     setStyleSheet(QStringLiteral(
-        "QFrame#commentPopover { background: #2B2D30; border: 1px solid #3574F0; }"
+        "QFrame#commentPopover { background: #2B2D30; border: 1px solid %1; }"
         "QLabel { color: #7F8691; background: transparent; }"
         "QPlainTextEdit { background: #1E1F22; color: #BCBEC4; border: 1px solid #3C3E42; }"
         "QPushButton { color: #C8CCD4; background: #3C3F41; border: none; padding: 5px 12px; }"
-        "QPushButton#submit { background: #3574F0; color: #FFFFFF; }"
-        "QPushButton#submit:disabled { background: #3C3E42; color: #7F8691; }"));
+        "QPushButton#submit { background: %2; color: %3; }"
+        "QPushButton#submit:disabled { background: #3C3E42; color: #7F8691; }")
+                      .arg(theme::accent().name(), theme::accent().name(), theme::accentText().name()));
 
     d->location = new QLabel(this);
 

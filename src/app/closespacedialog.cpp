@@ -1,6 +1,6 @@
 #include "app/closespacedialog.h"
 
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QDialogButtonBox>
 #include <QLabel>

@@ -1,6 +1,6 @@
 #include "noteitem.h"
 
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QFontMetrics>
 #include <QTextLayout>
@@ -160,7 +160,7 @@ void NoteItem::paintEvent(QPaintEvent*)
     painter.drawRoundedRect(body, 4, 4);
 
     if (m_selected) {
-        QPen ring(theme::accent);
+        QPen ring(theme::accent());
         ring.setWidth(2);
         painter.setPen(ring);
         painter.setBrush(Qt::NoBrush);
@@ -173,7 +173,7 @@ void NoteItem::paintEvent(QPaintEvent*)
         painter.resetTransform();
         const QRectF badge(0, 0, kBadgeSize, kBadgeSize);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(theme::accent);
+        painter.setBrush(theme::accent());
         painter.drawEllipse(badge);
         QFont badgeFont = theme::uiFont(9);
         badgeFont.setBold(true);

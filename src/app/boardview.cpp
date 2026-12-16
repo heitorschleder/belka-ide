@@ -2,7 +2,7 @@
 
 #include "backend/agentbackend.h"
 #include "noteitem.h"
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QAbstractButton>
 #include <QButtonGroup>
@@ -160,14 +160,14 @@ QString boardStyleSheet()
         #tagScroll, #tagScroll > QWidget#qt_scrollarea_viewport, #tagRow { background: transparent; border: none; }
         QComboBox, QLineEdit, QPlainTextEdit {
             background: #1E1F22; color: #C8CCD4; border: 1px solid #393B40; border-radius: 4px;
-            padding: 4px 8px; selection-background-color: #3574F0; selection-color: #FFFFFF;
+            padding: 4px 8px; selection-background-color: %1; selection-color: %2;
         }
         QComboBox::drop-down { border: none; width: 18px; }
         QComboBox::down-arrow { width: 0px; height: 0px; border-left: 4px solid transparent;
                                 border-right: 4px solid transparent; border-top: 5px solid #7F8691; }
         QComboBox QAbstractItemView {
             background: #1E1F22; color: #C8CCD4; border: 1px solid #393B40; outline: none;
-            selection-background-color: #3574F0; selection-color: #FFFFFF;
+            selection-background-color: %1; selection-color: %2;
         }
         QLabel, QCheckBox { color: #C8CCD4; background: transparent; }
         QToolButton[chip="true"] {
@@ -175,13 +175,13 @@ QString boardStyleSheet()
             background: transparent; font-size: 12px;
         }
         QToolButton[chip="true"]:hover { color: #C8CCD4; }
-        QToolButton[chip="true"]:checked { border-color: #3574F0; color: #C8CCD4; }
+        QToolButton[chip="true"]:checked { border-color: %1; color: #C8CCD4; }
         QToolButton[textButton="true"] {
             border: none; background: transparent; color: #C8CCD4; padding: 4px 6px; text-align: left;
         }
         QToolButton[textButton="true"]:hover { background: #393B40; border-radius: 4px; }
-        #linkRows QToolButton[textButton="true"] { color: #8DB7F0; }
-        #addNote { background: #3574F0; color: #FFFFFF; border: none; border-radius: 4px; padding: 5px 12px;
+        #linkRows QToolButton[textButton="true"] { color: %1; }
+        #addNote { background: %1; color: %2; border: none; border-radius: 4px; padding: 5px 12px;
                    font-weight: bold; }
         #addNote:disabled { background: #343B47; color: #7F8691; }
         #organizeNotes { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 5px 12px; }
@@ -196,15 +196,15 @@ QString boardStyleSheet()
         QLabel#sectionTitle { color: #DFE1E5; font-weight: bold; font-size: 12.5px; }
         QLabel#sectionCount, QLabel#sectionHint { color: #7F8691; font-size: 11.5px; }
         QLabel#queueEmpty { color: #7F8691; font-size: 12px; }
-        QLabel#queueSlot { color: #8DB7F0; font-size: 12px; background: rgba(53, 116, 240, 18);
-                           border: 2px dashed #3574F0; border-radius: 4px; }
+        QLabel#queueSlot { color: %1; font-size: 12px; background: %3;
+                           border: 2px dashed %1; border-radius: 4px; }
         QLabel#queueLabel { color: #C8CCD4; font-weight: bold; }
         #dequeueNote { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 5px 12px; }
         #dequeueNote:hover { background: #4A5466; }
         #undoCapsule, #toastCapsule { background: #3A3E46; border-radius: 6px; }
         #undoCapsule QLabel, #toastCapsule QLabel { color: #C8CCD4; background: transparent; }
         #toastDot { background: #73BD79; border-radius: 4px; }
-        #undoButton { color: #8DB7F0; font-weight: bold; background: transparent; border: none; padding: 0 2px; }
+        #undoButton { color: %1; font-weight: bold; background: transparent; border: none; padding: 0 2px; }
         #notePanel { background: #2B2D30; border-left: 1px solid #393B40; }
         QLabel#fieldLabel, QLabel#noteAuthor, QLabel#noteDates { color: #7F8691; font-size: 11.5px; }
         #noteTitle { font-weight: bold; font-size: 14px; }
@@ -217,7 +217,10 @@ QString boardStyleSheet()
         QScrollBar::handle:horizontal { background: #4A4D52; border-radius: 4px; min-width: 24px; }
         QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; border: none; background: none; }
         QScrollBar::add-page, QScrollBar::sub-page { background: none; }
-    )");
+    )")
+        .arg(theme::accent().name())
+        .arg(theme::accentText().name())
+        .arg(theme::css(theme::accentSoft()));
 }
 
 }
@@ -324,6 +327,8 @@ void BoardView::buildUi()
     setObjectName(QStringLiteral("boardView"));
     setFocusPolicy(Qt::StrongFocus);
     setStyleSheet(boardStyleSheet());
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::accentChanged, this,
+            [this] { setStyleSheet(boardStyleSheet()); });
 
     auto* root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);

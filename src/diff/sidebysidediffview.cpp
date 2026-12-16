@@ -1,6 +1,6 @@
 #include "diff/sidebysidediffview.h"
 
-#include "app/theme.h"
+#include "theme/theme.h"
 #include "diff/chunkminimap.h"
 #include "diff/codehighlighter.h"
 #include "diff/textdocument.h"
@@ -39,7 +39,6 @@ const QColor kModifiedLine("#233A52");
 const QColor kModifiedWord("#2F5585");
 const QColor kAddedLine("#294436");
 const QColor kRemovedLine("#3C3E42");
-const QColor kAccent("#3574F0");
 const QColor kModifiedEdge("#3B5E8C");
 const QColor kAddedEdge("#4B7046");
 const QColor kRemovedEdge("#5A5D63");
@@ -412,7 +411,7 @@ protected:
             const QRectF button(width() - commentBand / 2.0 - 7, top + lh / 2.0 - 7, 14, 14);
             painter.setRenderHint(QPainter::Antialiasing);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(kAccent);
+            painter.setBrush(theme::accent());
             painter.drawRoundedRect(button, 3, 3);
             painter.setPen(Qt::white);
             painter.drawText(button, Qt::AlignCenter, QStringLiteral("+"));

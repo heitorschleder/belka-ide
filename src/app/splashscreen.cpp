@@ -1,6 +1,6 @@
 #include "app/splashscreen.h"
 
-#include "app/theme.h"
+#include "theme/theme.h"
 #include "backend/agentbackend.h"
 
 #include <QCoreApplication>

@@ -1,6 +1,6 @@
 #include "settingsview.h"
 
-#include "theme.h"
+#include "theme/theme.h"
 
 #include "agentinstructions.h"
 #include "app/importdialog.h"
@@ -20,6 +20,9 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QKeySequence>
+#include <QIcon>
+#include <QPainter>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QShortcut>
 #include <QShowEvent>
@@ -293,17 +296,58 @@ void importFromHerdr(QWidget* dialog, backend::AgentBackend* source, QPushButton
     });
 }
 
+void styleSegment(QPushButton* button)
+{
+    button->setStyleSheet(QStringLiteral(
+        "QPushButton { color: #DFE1E5; background: transparent; border: none; border-radius: 4px;"
+        " padding: 4px 12px; }"
+        "QPushButton:hover:!checked { background: #2E3034; }"
+        "QPushButton:checked { background: %1; }")
+                              .arg(theme::css(theme::accentSoft())));
+}
+
 QPushButton* makeSegment(const QString& text, QWidget* parent)
 {
     auto* button = new QPushButton(text, parent);
     button->setCheckable(true);
     button->setCursor(Qt::PointingHandCursor);
     button->setMinimumWidth(96);
+    button->setProperty("kind", QStringLiteral("segment"));
+    styleSegment(button);
+    return button;
+}
+
+void styleSwatch(QPushButton* button)
+{
     button->setStyleSheet(QStringLiteral(
-        "QPushButton { color: #DFE1E5; background: transparent; border: none; border-radius: 4px;"
+        "QPushButton { color: #DFE1E5; background: #2B2D30; border: 1px solid #43454A; border-radius: 4px;"
         " padding: 4px 12px; }"
         "QPushButton:hover:!checked { background: #2E3034; }"
-        "QPushButton:checked { background: #2A4371; }"));
+        "QPushButton:checked { border: 1px solid %1; background: %2; }")
+                              .arg(theme::accent().name(), theme::css(theme::accentSoft())));
+}
+
+QIcon swatchIcon(const QColor& color)
+{
+    constexpr int kSwatchSize = 12;
+    QPixmap pixmap(kSwatchSize, kSwatchSize);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawEllipse(QRectF(0, 0, kSwatchSize, kSwatchSize));
+    return QIcon(pixmap);
+}
+
+QPushButton* makeSwatch(const char* text, theme::Accent choice, QWidget* parent)
+{
+    auto* button = new QPushButton(QString::fromUtf8(text), parent);
+    button->setCheckable(true);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setIcon(swatchIcon(theme::accentColor(choice)));
+    button->setProperty("kind", QStringLiteral("swatch"));
+    styleSwatch(button);
     return button;
 }
 
@@ -468,12 +512,54 @@ QWidget* SettingsView::buildAppearancePage()
     row->addWidget(segmented);
     fontCard->addLayout(row);
 
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::accentChanged, page, [page] {
+        for (QPushButton* button : page->findChildren<QPushButton*>()) {
+            const QString kind = button->property("kind").toString();
+            if (kind == QLatin1String("swatch"))
+                styleSwatch(button);
+            else if (kind == QLatin1String("segment"))
+                styleSegment(button);
+        }
+    });
+
     auto* splashCard = grid->addCard(false);
     auto* splash = new QCheckBox(QStringLiteral("Mostrar tela de abertura"), page);
     splash->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
     splash->setChecked(splashEnabled());
     connect(splash, &QCheckBox::toggled, this, [](bool checked) { setSplashEnabled(checked); });
     splashCard->addWidget(splash);
+    auto* accentCard = grid->addCard(false);
+    auto* accentRow = new QHBoxLayout;
+    auto* accentLabel = new QLabel(QStringLiteral("Cor de destaque"), page);
+    accentLabel->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
+    accentRow->addWidget(accentLabel, 1);
+
+    auto* swatches = new QWidget(page);
+    auto* swatchLayout = new QHBoxLayout(swatches);
+    swatchLayout->setContentsMargins(0, 0, 0, 0);
+    swatchLayout->setSpacing(6);
+    auto* accentGroup = new QButtonGroup(page);
+    accentGroup->setExclusive(true);
+    const struct {
+        const char* text;
+        theme::Accent choice;
+    } accents[] = {
+        {"Amarelo (padrão)", theme::Accent::Yellow},
+        {"Azul", theme::Accent::Blue},
+        {"Laranja", theme::Accent::Orange},
+        {"Vermelho", theme::Accent::Red},
+    };
+    for (const auto& option : accents) {
+        QPushButton* swatch = makeSwatch(option.text, option.choice, swatches);
+        swatch->setChecked(theme::accentChoice() == option.choice);
+        const theme::Accent choice = option.choice;
+        connect(swatch, &QPushButton::clicked, this, [choice] { theme::setAccent(choice); });
+        accentGroup->addButton(swatch);
+        swatchLayout->addWidget(swatch);
+    }
+
+    accentRow->addWidget(swatches);
+    accentCard->addLayout(accentRow);
     return page;
 }
 

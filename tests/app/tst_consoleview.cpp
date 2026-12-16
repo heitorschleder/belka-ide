@@ -3,7 +3,7 @@
 #include "backend/agentbackend.h"
 #include "herdr/herdrtypes.h"
 #include "island.h"
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QCoreApplication>
 #include <QImage>
