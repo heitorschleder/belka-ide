@@ -32,6 +32,20 @@ public:
     virtual void renameTerminal(const QString& paneId, const QString& name, Done done) = 0;
     virtual void prompt(const QString& paneId, const QString& text, Done done) = 0;
 
+    virtual bool supportsPlainTerminals() const { return false; }
+    virtual void restartTerminal(const QString& paneId, bool resume, Done done)
+    {
+        Q_UNUSED(paneId);
+        Q_UNUSED(resume);
+        done(false, {}, QStringLiteral("não suportado por este backend"));
+    }
+    virtual void closeTerminal(const QString& paneId, Done done)
+    {
+        Q_UNUSED(paneId);
+        done(false, {}, QStringLiteral("não suportado por este backend"));
+    }
+    virtual void shutdownServer(Done done) { done(false, {}, QStringLiteral("não suportado por este backend")); }
+
 signals:
     void connectedChanged(bool connected);
     void snapshotChanged();
