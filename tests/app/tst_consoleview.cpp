@@ -25,6 +25,8 @@ using belka::app::ConsoleView;
 namespace {
 
 constexpr int kIdRole = Qt::UserRole;
+constexpr int kRestRole = Qt::UserRole + 2;
+constexpr int kChangesRole = Qt::UserRole + 3;
 constexpr int kStatusRole = Qt::UserRole + 4;
 
 herdr::Workspace makeWorkspace(const QString& id, const QString& label, int number, bool focused,
@@ -97,6 +99,14 @@ QTreeWidgetItem* itemWithId(QTreeWidget* tree, const QString& id)
     return nullptr;
 }
 
+herdr::Snapshot makeSnapshotWithIdleSpace()
+{
+    herdr::Snapshot snapshot = makeSnapshot();
+    snapshot.workspaces.append(makeWorkspace(QStringLiteral("w3"), QStringLiteral("idle-space"), 3, false,
+                                             herdr::AgentStatus::Idle));
+    return snapshot;
+}
+
 }
 
 class TestConsoleView : public QObject {
@@ -119,6 +129,10 @@ private slots:
     void sidebarCollapseEmitsOnlyOnChange();
     void collapsedSidebarHidesSpaceList();
     void treeNestsAgentsUnderSpaces();
+    void spacesWithoutAgentsGoUnderGroup();
+    void sharedCwdChangesShowOnSpace();
+    void differentCwdChangesShowOnAgent();
+    void agentRightTextFollowsStatus();
     void spaceDotShowsMostUrgentStatus();
     void clickAgentEmitsCurrentAgentChanged();
     void clickChevronCollapsesSpace();
@@ -130,6 +144,7 @@ private slots:
     void shortcutTogglesSidebar();
     void sidebarSnapshots();
     void treeSnapshot();
+    void treePolishSnapshot();
     void columnsSplitSidebarFromMain();
     void columnsAreIslands();
     void collapseKeepsSidebarWidth();
@@ -159,6 +174,7 @@ void TestConsoleView::init()
     settings.remove(QStringLiteral("console/sidebarCollapsed"));
     settings.remove(QStringLiteral("console/expanded"));
     settings.remove(QStringLiteral("console/sidebarWidth"));
+    settings.remove(QStringLiteral("console/noAgentsExpanded"));
 }
 
 void TestConsoleView::initialSelection()
@@ -382,6 +398,83 @@ void TestConsoleView::treeNestsAgentsUnderSpaces()
     QCOMPARE(tree->topLevelItem(1)->data(0, kIdRole).toString(), QStringLiteral("w2"));
     QCOMPARE(tree->topLevelItem(1)->childCount(), 1);
     QCOMPARE(tree->topLevelItem(1)->child(0)->data(0, kIdRole).toString(), QStringLiteral("w2:p1"));
+}
+
+void TestConsoleView::spacesWithoutAgentsGoUnderGroup()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshotWithIdleSpace());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    QCOMPARE(tree->topLevelItemCount(), 3);
+    QTreeWidgetItem* group = tree->topLevelItem(2);
+    QCOMPARE(group->text(0), QStringLiteral("Sem agentes (1)"));
+    QCOMPARE(group->childCount(), 1);
+    QTreeWidgetItem* idle = group->child(0);
+    QCOMPARE(idle->data(0, kIdRole).toString(), QStringLiteral("w3"));
+    QVERIFY(idle->parent() == group);
+    QVERIFY(!group->isExpanded());
+
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(group).center());
+    QVERIFY(group->isExpanded());
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    QVERIFY(settings.value(QStringLiteral("console/noAgentsExpanded"), false).toBool());
+
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(idle).center());
+    QCOMPARE(view.currentWorkspaceId(), QStringLiteral("w3"));
+    QVERIFY(view.currentPaneId().isEmpty());
+}
+
+void TestConsoleView::sharedCwdChangesShowOnSpace()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.setChangeCounts({{QStringLiteral("w1:p1"), 3}, {QStringLiteral("w1:p2"), 3}});
+
+    QTreeWidget* tree = consoleTree(view);
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1"))->data(0, kChangesRole).toString(),
+             QStringLiteral("3 alterações"));
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1:p1"))->data(0, kChangesRole).toString(), QString());
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1:p2"))->data(0, kChangesRole).toString(), QString());
+}
+
+void TestConsoleView::differentCwdChangesShowOnAgent()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    herdr::Snapshot snapshot = makeSnapshot();
+    snapshot.agents[1].cwd = QStringLiteral("/work/w1-other");
+    view.setSnapshot(snapshot);
+    view.setChangeCounts({{QStringLiteral("w1:p1"), 3}, {QStringLiteral("w1:p2"), 1}});
+
+    QTreeWidget* tree = consoleTree(view);
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1"))->data(0, kChangesRole).toString(), QString());
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1:p1"))->data(0, kChangesRole).toString(),
+             QStringLiteral("3 alterações"));
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1:p2"))->data(0, kChangesRole).toString(),
+             QStringLiteral("1 alteração"));
+}
+
+void TestConsoleView::agentRightTextFollowsStatus()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    QTreeWidget* tree = consoleTree(view);
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1:p1"))->data(0, kRestRole).toString(),
+             QStringLiteral("trabalhando"));
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1:p2"))->data(0, kRestRole).toString(), QString());
+    QCOMPARE(itemWithId(tree, QStringLiteral("w2:p1"))->data(0, kRestRole).toString(),
+             QStringLiteral("bloqueado"));
+
+    view.setAgentStatus(QStringLiteral("w1:p1"), herdr::AgentStatus::Idle);
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1:p1"))->data(0, kRestRole).toString(), QString());
 }
 
 void TestConsoleView::spaceDotShowsMostUrgentStatus()
@@ -844,6 +937,31 @@ void TestConsoleView::consoleSnapshot28()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QTest::qWait(50);
     QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("28-console.png"))));
+}
+
+void TestConsoleView::treePolishSnapshot()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG da árvore polida do Console");
+
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    settings.setValue(QStringLiteral("console/noAgentsExpanded"), true);
+
+    herdr::Snapshot snapshot = makeSnapshotWithIdleSpace();
+    snapshot.agents[1].cwd = QStringLiteral("/work/w1-other");
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(snapshot);
+    view.setBranches({{QStringLiteral("w1:p1"), QStringLiteral("feat/login")},
+                      {QStringLiteral("w2:p1"), QStringLiteral("feature/very-long-branch-name-for-tests")}});
+    view.setChangeCounts({{QStringLiteral("w1:p1"), 5}, {QStringLiteral("w1:p2"), 2},
+                          {QStringLiteral("w2:p1"), 12}});
+    view.resize(900, 420);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("46-tree-polish.png"))));
 }
 
 QTEST_MAIN(TestConsoleView)
