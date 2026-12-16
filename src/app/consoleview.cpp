@@ -98,6 +98,10 @@ QString consoleStyleSheet()
         QTabBar#consoleTabs::tab:hover:!selected { background: %6; }
         QTabBar#consoleTabs::tab:selected { background: %5; color: #DFE1E5; }
         QLabel#blockedBanner { background: %7; color: #1E2127; padding: 6px 12px; }
+        QWidget#shellBanner { background: #2B2D30; }
+        QLabel#shellBannerText { color: #9DA0A8; padding: 6px 12px; }
+        QToolButton#shellBannerClose { background: transparent; color: #9DA0A8; border: none; padding: 2px 8px; }
+        QToolButton#shellBannerClose:hover { color: #DFE1E5; }
         QWidget#reviewBar { background: %3; border-top: 1px solid %4; }
         QLabel#reviewLabel { color: #9DA0A8; }
         QPushButton#reviewButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
@@ -523,6 +527,9 @@ struct ConsoleView::Private {
     ConsoleTree* tree = nullptr;
     QTabBar* tabs = nullptr;
     QLabel* blockedBanner = nullptr;
+    QWidget* shellBanner = nullptr;
+    QToolButton* shellBannerClose = nullptr;
+    bool shellNoticeDismissed = false;
     QStackedWidget* views = nullptr;
     QWidget* reviewBar = nullptr;
     QLabel* reviewLabel = nullptr;
@@ -865,7 +872,7 @@ struct ConsoleView::Private {
             if (a.paneId == paneId)
                 current = index;
         }
-        const int term = tabs->addTab(QStringLiteral("Term"));
+        const int term = tabs->addTab(QStringLiteral("Shell local"));
         tabs->setTabData(term, QString());
         const int plus = tabs->addTab(QStringLiteral("+"));
         tabs->setTabData(plus, QStringLiteral("+"));
@@ -882,6 +889,8 @@ struct ConsoleView::Private {
         const bool live = herdrState == ConsoleView::HerdrState::Connected;
         const herdr::Agent* current = agent(paneId);
         blockedBanner->setVisible(live && current && current->status == herdr::AgentStatus::Blocked);
+
+        shellBanner->setVisible(paneId.isEmpty() && view && !shellNoticeDismissed);
 
         const int changes = changeCounts.value(paneId);
         const bool showReview = live && current && changes > 0;
@@ -1033,6 +1042,22 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->blockedBanner->setVisible(false);
     mainLayout->addWidget(d->blockedBanner);
 
+    d->shellBanner = styledWidget(QStringLiteral("shellBanner"));
+    auto* shellBannerLayout = new QHBoxLayout(d->shellBanner);
+    shellBannerLayout->setContentsMargins(0, 0, 4, 0);
+    shellBannerLayout->setSpacing(0);
+    auto* shellBannerText = new QLabel(QStringLiteral(
+        "Shell local: o que rodar aqui não aparece no herdr e fecha com a Belka. Para um agente, use o +."));
+    shellBannerText->setObjectName(QStringLiteral("shellBannerText"));
+    d->shellBannerClose = new QToolButton;
+    d->shellBannerClose->setObjectName(QStringLiteral("shellBannerClose"));
+    d->shellBannerClose->setText(QStringLiteral("x"));
+    d->shellBannerClose->setToolTip(QStringLiteral("Esconder até reiniciar a Belka"));
+    shellBannerLayout->addWidget(shellBannerText, 1);
+    shellBannerLayout->addWidget(d->shellBannerClose);
+    d->shellBanner->setVisible(false);
+    mainLayout->addWidget(d->shellBanner);
+
     d->views = new QStackedWidget;
     mainLayout->addWidget(d->views, 1);
 
@@ -1157,6 +1182,10 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
                 selectAgent(data);
             });
     connect(d->reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
+    connect(d->shellBannerClose, &QToolButton::clicked, this, [this] {
+        d->shellNoticeDismissed = true;
+        d->shellBanner->setVisible(false);
+    });
     connect(d->herdrLink, &QPushButton::clicked, this,
             [] { QDesktopServices::openUrl(QUrl(QStringLiteral("https://herdr.dev"))); });
     connect(expandButton, &QToolButton::clicked, this, [this] { setSidebarCollapsed(false); });
