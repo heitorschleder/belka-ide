@@ -214,8 +214,11 @@ void closedTerminalSelectsNextOrEmpty();
     void sidebarCollapseEmitsOnlyOnChange();
     void collapsedSidebarHidesSpaceList();
     void treeNestsAgentsUnderSpaces();
-    void spacesWithoutAgentsGoUnderGroup();
-    void idleSpaceNameIsDimmed();
+    void spacesWithoutAgentsAreTopLevel();
+    void createdSpaceIsSelectedWhenItAppears();
+    void spacesAreSortedAlphabetically();
+    void emptySpaceOffersCreateAgentRow();
+    void idleSpaceLooksLikeOtherSpaces();
     void sharedCwdChangesShowOnSpace();
     void differentCwdChangesShowOnAgent();
     void agentRightTextFollowsStatus();
@@ -279,7 +282,6 @@ void TestConsoleView::init()
     settings.remove(QStringLiteral("console/sidebarCollapsed"));
     settings.remove(QStringLiteral("console/expanded"));
     settings.remove(QStringLiteral("console/sidebarWidth"));
-    settings.remove(QStringLiteral("console/noAgentsExpanded"));
 }
 
 void TestConsoleView::initialSelection()
@@ -673,7 +675,7 @@ void TestConsoleView::treeNestsAgentsUnderSpaces()
     QCOMPARE(tree->topLevelItem(1)->child(0)->data(0, kIdRole).toString(), QStringLiteral("w2:p1"));
 }
 
-void TestConsoleView::spacesWithoutAgentsGoUnderGroup()
+void TestConsoleView::spacesWithoutAgentsAreTopLevel()
 {
     ConsoleView view;
     view.setAttachEnabled(false);
@@ -684,22 +686,99 @@ void TestConsoleView::spacesWithoutAgentsGoUnderGroup()
 
     QTreeWidget* tree = consoleTree(view);
     QCOMPARE(tree->topLevelItemCount(), 3);
-    QTreeWidgetItem* group = tree->topLevelItem(2);
-    QCOMPARE(group->text(0), QStringLiteral("Sem agentes (1)"));
-    QCOMPARE(group->childCount(), 1);
-    QTreeWidgetItem* idle = group->child(0);
+    for (int i = 0; i < tree->topLevelItemCount(); ++i)
+        QVERIFY(!tree->topLevelItem(i)->text(0).startsWith(QStringLiteral("Sem agentes")));
+    QTreeWidgetItem* idle = tree->topLevelItem(2);
     QCOMPARE(idle->data(0, kIdRole).toString(), QStringLiteral("w3"));
-    QVERIFY(idle->parent() == group);
-    QVERIFY(!group->isExpanded());
-
-    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(group).center());
-    QVERIFY(group->isExpanded());
-    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
-    QVERIFY(settings.value(QStringLiteral("console/noAgentsExpanded"), false).toBool());
+    QCOMPARE(idle->text(0), QStringLiteral("idle-space"));
+    QCOMPARE(idle->childCount(), 1);
+    QCOMPARE(idle->child(0)->text(0), QStringLiteral("Criar agente"));
+    QCOMPARE(idle->data(0, kStatusRole).toInt(), -1);
 
     QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(idle).center());
     QCOMPARE(view.currentWorkspaceId(), QStringLiteral("w3"));
     QVERIFY(view.currentPaneId().isEmpty());
+}
+
+void TestConsoleView::createdSpaceIsSelectedWhenItAppears()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.selectWorkspace(QStringLiteral("w3"));
+    QVERIFY(view.currentWorkspaceId() != QStringLiteral("w3"));
+
+    view.setSnapshot(makeSnapshotWithIdleSpace());
+    QCOMPARE(view.currentWorkspaceId(), QStringLiteral("w3"));
+    QVERIFY(view.currentPaneId().isEmpty());
+    QCOMPARE(consoleTree(view)->currentItem()->data(0, kIdRole).toString(), QStringLiteral("w3"));
+}
+
+void TestConsoleView::spacesAreSortedAlphabetically()
+{
+    herdr::Snapshot snapshot;
+    snapshot.workspaces = {
+        makeWorkspace(QStringLiteral("w1"), QStringLiteral("beta"), 1, true, herdr::AgentStatus::Idle),
+        makeWorkspace(QStringLiteral("w2"), QStringLiteral("Zulu"), 2, false, herdr::AgentStatus::Idle),
+        makeWorkspace(QStringLiteral("w3"), QStringLiteral("\u00c1baco"), 3, false, herdr::AgentStatus::Idle),
+        makeWorkspace(QStringLiteral("w4"), QStringLiteral("alfa"), 4, false, herdr::AgentStatus::Idle),
+    };
+    snapshot.agents = {
+        makeAgent(QStringLiteral("w2:p2"), QStringLiteral("w2"), QStringLiteral("second"), herdr::AgentStatus::Idle),
+        makeAgent(QStringLiteral("w2:p1"), QStringLiteral("w2"), QStringLiteral("first"), herdr::AgentStatus::Idle),
+    };
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(snapshot);
+
+    QTreeWidget* tree = consoleTree(view);
+    QCOMPARE(tree->topLevelItemCount(), 4);
+    QCOMPARE(tree->topLevelItem(0)->data(0, kIdRole).toString(), QStringLiteral("w3"));
+    QCOMPARE(tree->topLevelItem(1)->data(0, kIdRole).toString(), QStringLiteral("w4"));
+    QCOMPARE(tree->topLevelItem(2)->data(0, kIdRole).toString(), QStringLiteral("w1"));
+    QCOMPARE(tree->topLevelItem(3)->data(0, kIdRole).toString(), QStringLiteral("w2"));
+    QCOMPARE(tree->topLevelItem(3)->child(0)->data(0, kIdRole).toString(), QStringLiteral("w2:p2"));
+    QCOMPARE(tree->topLevelItem(3)->child(1)->data(0, kIdRole).toString(), QStringLiteral("w2:p1"));
+}
+
+void TestConsoleView::emptySpaceOffersCreateAgentRow()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshotWithIdleSpace());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    QTreeWidgetItem* idle = nullptr;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        if (tree->topLevelItem(i)->data(0, kIdRole).toString() == QStringLiteral("w3"))
+            idle = tree->topLevelItem(i);
+    }
+    QVERIFY(idle);
+    QVERIFY(idle->isExpanded());
+    QCOMPARE(idle->childCount(), 1);
+    QTreeWidgetItem* create = idle->child(0);
+    QCOMPARE(create->text(0), QStringLiteral("Criar agente"));
+
+    QSignalSpy requested(&view, &ConsoleView::newAgentRequested);
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(create).center());
+    QCOMPARE(requested.count(), 1);
+    QCOMPARE(requested.first().first().toString(), QStringLiteral("w3"));
+
+    herdr::Snapshot withAgent = makeSnapshotWithIdleSpace();
+    withAgent.agents.append(makeAgent(QStringLiteral("w3:p1"), QStringLiteral("w3"), QStringLiteral("novo"),
+                                      herdr::AgentStatus::Idle));
+    view.setSnapshot(withAgent);
+    idle = nullptr;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        if (tree->topLevelItem(i)->data(0, kIdRole).toString() == QStringLiteral("w3"))
+            idle = tree->topLevelItem(i);
+    }
+    QVERIFY(idle);
+    QCOMPARE(idle->childCount(), 1);
+    QCOMPARE(idle->child(0)->data(0, kIdRole).toString(), QStringLiteral("w3:p1"));
 }
 
 int brightestRed(QTreeWidget* tree, QTreeWidgetItem* item)
@@ -713,7 +792,7 @@ int brightestRed(QTreeWidget* tree, QTreeWidgetItem* item)
     return brightest;
 }
 
-void TestConsoleView::idleSpaceNameIsDimmed()
+void TestConsoleView::idleSpaceLooksLikeOtherSpaces()
 {
     ConsoleView view;
     view.setAttachEnabled(false);
@@ -723,15 +802,12 @@ void TestConsoleView::idleSpaceNameIsDimmed()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
 
     QTreeWidget* tree = consoleTree(view);
-    QTreeWidgetItem* group = tree->topLevelItem(2);
-    group->setExpanded(true);
-    QTreeWidgetItem* idle = group->child(0);
+    QTreeWidgetItem* idle = itemWithId(tree, QStringLiteral("w3"));
     QCOMPARE(idle->data(0, kStatusRole).toInt(), -1);
     QTreeWidgetItem* busy = itemWithId(tree, QStringLiteral("w1"));
     QVERIFY(busy->data(0, kStatusRole).toInt() >= 0);
 
-    const int dim = belka::theme::textDim.red();
-    QVERIFY(qAbs(brightestRed(tree, idle) - dim) <= 8);
+    QVERIFY(brightestRed(tree, idle) >= 0xD0);
     QVERIFY(brightestRed(tree, busy) >= 0xD0);
 }
 
@@ -1348,7 +1424,6 @@ void TestConsoleView::treePolishSnapshot()
         QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG da árvore polida do Console");
 
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
-    settings.setValue(QStringLiteral("console/noAgentsExpanded"), true);
 
     herdr::Snapshot snapshot = makeSnapshotWithIdleSpace();
     snapshot.agents[1].cwd = QStringLiteral("/work/w1-other");

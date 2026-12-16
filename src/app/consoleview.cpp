@@ -9,6 +9,7 @@
 
 #include <QAbstractItemView>
 #include <QAction>
+#include <algorithm>
 #include <QDesktopServices>
 #include <QEvent>
 #include <QFrame>
@@ -79,11 +80,21 @@ constexpr int kKindRole = Qt::UserRole + 8;
 constexpr int kPlainRole = Qt::UserRole + 9;
 constexpr int kDeadRole = Qt::UserRole + 10;
 
-enum class RowKind { Space, Agent, Group };
+enum class RowKind { Space, Agent, Create };
 
 RowKind kindOf(const QVariant& value)
 {
     return static_cast<RowKind>(value.toInt());
+}
+
+QString sortKey(const QString& label)
+{
+    QString key;
+    for (const QChar c : label.normalized(QString::NormalizationForm_D)) {
+        if (c.category() != QChar::Mark_NonSpacing)
+            key += c;
+    }
+    return key.toLower();
 }
 
 template <typename Parent>
@@ -98,7 +109,7 @@ QTreeWidgetItem* makeSpaceItem(Parent* parent, const QString& id)
 const QColor kIconNeutral(0x9D, 0xA0, 0xA8);
 const QColor kSpaceText(0xDF, 0xE1, 0xE5);
 const QColor kCloseHover(0xB9, 0x53, 0x4F);
-const QString kNoAgentsExpandedKey = QStringLiteral("console/noAgentsExpanded");
+const QColor kIdleSpaceDot(0x3A, 0x3E, 0x46);
 const QString kSidebarCollapsedKey = QStringLiteral("console/sidebarCollapsed");
 const QString kExpandedPrefix = QStringLiteral("console/expanded/");
 const QString kSidebarWidthKey = QStringLiteral("console/sidebarWidth");
@@ -129,6 +140,8 @@ QString consoleStyleSheet()
         QToolButton#newSpaceButton:hover { background: %6; color: #DFE1E5; }
         QWidget#tabStrip { background: %2; border-bottom: 1px solid %4; }
         QTabBar#consoleTabs { background: transparent; border: none; }
+        QTabBar#consoleTabs QToolButton { background: #2B2D30; border: none; }
+        QTabBar#consoleTabs QToolButton:hover { background: #393B40; }
         QToolButton#tabStripPlus { background: transparent; color: #9DA0A8; border: none; border-radius: 4px;
                                    padding: 2px 12px; margin: 4px 2px; }
         QToolButton#tabStripPlus:hover:enabled { background: %6; color: #DFE1E5; }
@@ -443,22 +456,27 @@ public:
     {
         const QRect rect = option.rect.adjusted(0, gapBefore(index), 0, 0);
         const bool selected = option.state.testFlag(QStyle::State_Selected);
+        const RowKind kind = kindOf(index.data(kKindRole));
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setPen(Qt::NoPen);
+        if (kind == RowKind::Create) {
+            paintCreate(painter, rect, option);
+            painter->restore();
+            return;
+        }
         if (selected || option.state.testFlag(QStyle::State_MouseOver)) {
             painter->setBrush(selected ? theme::selection : theme::hover);
             painter->drawRoundedRect(QRectF(0, rect.top(), rect.right() + 1, rect.height()), kRowRadius, kRowRadius);
         }
-        switch (kindOf(index.data(kKindRole))) {
+        switch (kind) {
         case RowKind::Space:
             paintSpace(painter, rect, option, index);
             break;
-        case RowKind::Group:
-            paintGroup(painter, rect, option, index);
-            break;
         case RowKind::Agent:
             paintAgent(painter, rect, index);
+            break;
+        case RowKind::Create:
             break;
         }
         painter->restore();
@@ -471,6 +489,26 @@ private:
                             chevronPixmap(!option.state.testFlag(QStyle::State_Open)));
     }
 
+    static void paintCreate(QPainter* painter, const QRect& rect, const QStyleOptionViewItem& option)
+    {
+        const QColor accent(0x8D, 0xB7, 0xF0);
+        if (option.state.testFlag(QStyle::State_MouseOver)) {
+            painter->setBrush(QColor(0x35, 0x74, 0xF0, 26));
+            painter->drawRoundedRect(QRectF(0, rect.top(), rect.right() + 1, rect.height()), kRowRadius, kRowRadius);
+        }
+        const int box = 14;
+        const QRect frame(kChevronInset + kAgentIndent, rect.top() + (rect.height() - box) / 2, box, box);
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(accent, 1, Qt::DashLine));
+        painter->drawRoundedRect(QRectF(frame).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+        painter->setPen(accent);
+        painter->setFont(theme::uiFont(10));
+        painter->drawText(frame, Qt::AlignCenter, QStringLiteral("+"));
+        const int left = frame.right() + 1 + kTextGap;
+        painter->drawText(QRect(left, rect.top(), rect.right() - kRowPadding - left, rect.height()),
+                          Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Criar agente"));
+    }
+
     static void paintSpace(QPainter* painter, const QRect& rect, const QStyleOptionViewItem& option,
                            const QModelIndex& index)
     {
@@ -480,8 +518,7 @@ private:
         const QFontMetrics metrics(regular);
         const int status = index.data(kStatusRole).toInt();
         const bool idle = status < 0;
-        const QFont& nameFont = idle ? regular : semibold;
-        const QFontMetrics nameMetrics(nameFont);
+        const QFontMetrics nameMetrics(semibold);
         painter->setFont(regular);
         if (index.model()->hasChildren(index))
             paintChevron(painter, rect, option);
@@ -490,7 +527,11 @@ private:
         const int padRight = rect.right() - kRowPadding - (closable ? kCloseSlot : 0);
         const int dotLeft = kChevronInset + kChevronSize + kTextGap;
         const int nameLeft = dotLeft + kTabDotSize + kTextGap;
-        if (!idle) {
+        if (idle) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(kIdleSpaceDot);
+            painter->drawEllipse(QRect(dotLeft, rect.top(), kTabDotSize, rect.height()).center(), 4, 4);
+        } else {
             const auto state = static_cast<herdr::AgentStatus>(status);
             painter->setPen(statusColor(state));
             painter->drawText(QRect(dotLeft, rect.top(), kTabDotSize, rect.height()), Qt::AlignCenter,
@@ -518,8 +559,8 @@ private:
             right = drawRight(painter, rect, right, metrics, elided(metrics, branch, budget - kRightGap),
                               theme::textDim, kRightGap);
 
-        painter->setFont(nameFont);
-        painter->setPen(idle ? theme::textDim : kSpaceText);
+        painter->setFont(semibold);
+        painter->setPen(kSpaceText);
         painter->drawText(QRect(nameLeft, rect.top(), right - nameLeft, rect.height()),
                           Qt::AlignLeft | Qt::AlignVCenter, elided(nameMetrics, name, right - nameLeft));
     }
@@ -540,21 +581,6 @@ private:
                              kCloseIconSize, kCloseIconSize);
         icons::icon(icons::Icon::Trash, hovered ? kCloseHover : theme::textDim, kCloseIconSize)
             .paint(painter, iconRect);
-    }
-
-    static void paintGroup(QPainter* painter, const QRect& rect, const QStyleOptionViewItem& option,
-                           const QModelIndex& index)
-    {
-        const QFont font = theme::uiFont(10);
-        painter->setFont(font);
-        if (index.model()->hasChildren(index))
-            paintChevron(painter, rect, option);
-
-        const int left = kChevronInset + kChevronSize + kTextGap;
-        const int width = rect.right() - kRowPadding - left;
-        painter->setPen(theme::textDim);
-        painter->drawText(QRect(left, rect.top(), width, rect.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                          elided(QFontMetrics(font), index.data(kLeadRole).toString(), width));
     }
 
     static void paintAgent(QPainter* painter, const QRect& rect, const QModelIndex& index)
@@ -728,6 +754,7 @@ struct ConsoleView::Private {
     ConsoleView::HerdrState herdrState = ConsoleView::HerdrState::Connected;
     QHash<QString, QWidget*> agentViews;
     QHash<QString, QWidget*> shellViews;
+    QString pendingWorkspace;
 
     const herdr::Workspace* workspace(const QString& id) const
     {
@@ -807,17 +834,8 @@ struct ConsoleView::Private {
     QStringList spaceOrderInTree() const
     {
         QStringList order;
-        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-            QTreeWidgetItem* top = tree->topLevelItem(i);
-            if (kindOf(top->data(0, kKindRole)) == RowKind::Space) {
-                order << top->data(0, kIdRole).toString();
-                continue;
-            }
-            if (kindOf(top->data(0, kKindRole)) != RowKind::Group)
-                continue;
-            for (int j = 0; j < top->childCount(); ++j)
-                order << top->child(j)->data(0, kIdRole).toString();
-        }
+        for (int i = 0; i < tree->topLevelItemCount(); ++i)
+            order << tree->topLevelItem(i)->data(0, kIdRole).toString();
         return order;
     }
 
@@ -871,26 +889,12 @@ struct ConsoleView::Private {
         settings.setValue(kExpandedPrefix + ws, open);
     }
 
-    bool groupExpanded() const
-    {
-        return sidebarSettings().value(kNoAgentsExpandedKey, false).toBool();
-    }
-
-    void setGroupExpanded(bool open)
-    {
-        QSettings settings = sidebarSettings();
-        settings.setValue(kNoAgentsExpandedKey, open);
-    }
-
     void moveTo(const QString& ws, const QString& pane)
     {
         const QString previousWorkspace = workspaceId;
         const QString previousPane = paneId;
         workspaceId = ws;
         paneId = pane;
-        const bool changed = workspaceId != previousWorkspace || paneId != previousPane;
-        if (changed && paneId.isEmpty() && hasWorkspace(ws) && panesOf(ws).isEmpty())
-            setGroupExpanded(true);
         refresh();
         if (workspaceId != previousWorkspace)
             emit q->currentWorkspaceChanged(workspaceId);
@@ -975,13 +979,17 @@ struct ConsoleView::Private {
     {
         tree->clear();
         QHash<QString, QTreeWidgetItem*> spaceItems;
-        QList<const herdr::Workspace*> idle;
-        for (const herdr::Workspace& ws : snapshot.workspaces) {
-            if (panesOf(ws.id).isEmpty()) {
-                idle.append(&ws);
-                continue;
-            }
-            spaceItems.insert(ws.id, makeSpaceItem(tree, ws.id));
+        std::vector<const herdr::Workspace*> sorted;
+        for (const herdr::Workspace& ws : snapshot.workspaces)
+            sorted.push_back(&ws);
+        std::stable_sort(sorted.begin(), sorted.end(), [](const herdr::Workspace* a, const herdr::Workspace* b) {
+            return sortKey(a->label) < sortKey(b->label);
+        });
+        for (const herdr::Workspace* ws : sorted) {
+            QTreeWidgetItem* space = makeSpaceItem(tree, ws->id);
+            spaceItems.insert(ws->id, space);
+            if (panesOf(ws->id).isEmpty())
+                addCreateRow(space, ws->id);
         }
         for (const herdr::Agent& a : snapshot.agents) {
             QTreeWidgetItem* space = spaceItems.value(a.workspaceId, nullptr);
@@ -991,12 +999,14 @@ struct ConsoleView::Private {
             item->setData(0, kIdRole, a.paneId);
             item->setData(0, kKindRole, static_cast<int>(RowKind::Agent));
         }
-        if (idle.isEmpty())
-            return;
-        auto* group = new QTreeWidgetItem(tree);
-        group->setData(0, kKindRole, static_cast<int>(RowKind::Group));
-        for (const herdr::Workspace* ws : idle)
-            makeSpaceItem(group, ws->id);
+    }
+
+    void addCreateRow(QTreeWidgetItem* space, const QString& ws)
+    {
+        auto* item = new QTreeWidgetItem(space);
+        item->setText(0, QStringLiteral("Criar agente"));
+        item->setData(0, kIdRole, ws);
+        item->setData(0, kKindRole, static_cast<int>(RowKind::Create));
     }
 
     void refreshItems()
@@ -1004,9 +1014,8 @@ struct ConsoleView::Private {
         for (int i = 0; i < tree->topLevelItemCount(); ++i) {
             QTreeWidgetItem* top = tree->topLevelItem(i);
             applyItem(top);
-            const bool open = kindOf(top->data(0, kKindRole)) == RowKind::Group
-                ? groupExpanded()
-                : expandedFor(top->data(0, kIdRole).toString());
+            const QString id = top->data(0, kIdRole).toString();
+            const bool open = panesOf(id).isEmpty() || expandedFor(id);
             if (top->isExpanded() != open)
                 top->setExpanded(open);
             for (int j = 0; j < top->childCount(); ++j)
@@ -1024,8 +1033,7 @@ struct ConsoleView::Private {
         case RowKind::Agent:
             applyAgent(item, id);
             break;
-        case RowKind::Group:
-            applyGroup(item);
+        case RowKind::Create:
             break;
         }
     }
@@ -1076,13 +1084,6 @@ struct ConsoleView::Private {
         item->setToolTip(0, a->title);
     }
 
-    void applyGroup(QTreeWidgetItem* item)
-    {
-        const QString label = QStringLiteral("Sem agentes (%1)").arg(item->childCount());
-        item->setText(0, label);
-        item->setData(0, kLeadRole, label);
-    }
-
     QString sharedChangesText(const QList<herdr::Agent>& agents) const
     {
         if (agents.isEmpty() || !sameCwd(agents))
@@ -1123,7 +1124,7 @@ struct ConsoleView::Private {
     void selectCurrent()
     {
         QTreeWidgetItem* target = paneId.isEmpty() ? findItem(workspaceId) : findItem(paneId);
-        if (target && kindOf(target->data(0, kKindRole)) != RowKind::Group)
+        if (target)
             tree->setCurrentItem(target);
         else
             tree->clearSelection();
@@ -1133,15 +1134,15 @@ struct ConsoleView::Private {
     {
         const QString id = item->data(0, kIdRole).toString();
         switch (kindOf(item->data(0, kKindRole))) {
-        case RowKind::Group:
-            toggleItem(item);
-            break;
         case RowKind::Space:
             setExpandedState(id, true);
             q->selectWorkspace(id);
             break;
         case RowKind::Agent:
             q->selectAgent(id);
+            break;
+        case RowKind::Create:
+            emit q->newAgentRequested(id);
             break;
         }
     }
@@ -1156,14 +1157,12 @@ struct ConsoleView::Private {
     void recordExpanded(QTreeWidgetItem* item, bool open)
     {
         switch (kindOf(item->data(0, kKindRole))) {
-        case RowKind::Group:
-            setGroupExpanded(open);
-            break;
         case RowKind::Space:
             if (!item->parent())
                 setExpandedState(item->data(0, kIdRole).toString(), open);
             break;
         case RowKind::Agent:
+        case RowKind::Create:
             break;
         }
     }
@@ -1179,7 +1178,7 @@ struct ConsoleView::Private {
     void showMenu(const QPoint& pos)
     {
         QTreeWidgetItem* item = tree->itemAt(pos);
-        if (!item || kindOf(item->data(0, kKindRole)) == RowKind::Group)
+        if (!item || kindOf(item->data(0, kKindRole)) == RowKind::Create)
             return;
         const bool space = kindOf(item->data(0, kKindRole)) == RowKind::Space;
         const QString id = item->data(0, kIdRole).toString();
@@ -1555,6 +1554,12 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tabs->setFont(theme::monoFont(10));
     d->tabs->setExpanding(false);
     d->tabs->setUsesScrollButtons(true);
+    for (QToolButton* arrow : d->tabs->findChildren<QToolButton*>()) {
+        QPalette palette = arrow->palette();
+        palette.setColor(QPalette::ButtonText, QColor(0xC8, 0xCC, 0xD4));
+        palette.setColor(QPalette::WindowText, QColor(0xC8, 0xCC, 0xD4));
+        arrow->setPalette(palette);
+    }
     d->tabs->setDrawBase(false);
     d->tabs->setFixedHeight(kTabStripHeight - 1);
     d->tabStrip = styledWidget(QStringLiteral("tabStrip"));
@@ -1688,10 +1693,8 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(d->newSpace, &QToolButton::clicked, this, &ConsoleView::newSpaceRequested);
     connect(d->tree, &QTreeWidget::itemClicked, this,
             [this](QTreeWidgetItem* item, int) { d->chooseItem(item); });
-    connect(d->tree, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item, int) {
-        if (kindOf(item->data(0, kKindRole)) != RowKind::Group)
-            d->chooseItem(item);
-    });
+    connect(d->tree, &QTreeWidget::itemActivated, this,
+            [this](QTreeWidgetItem* item, int) { d->chooseItem(item); });
     connect(d->tree, &QTreeWidget::itemExpanded, this,
             [this](QTreeWidgetItem* item) { d->recordExpanded(item, true); });
     connect(d->tree, &QTreeWidget::itemCollapsed, this,
@@ -1699,7 +1702,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tree->onToggle = [p = d.get()](QTreeWidgetItem* item) { p->toggleItem(item); };
     d->tree->onRename = [p = d.get()](QTreeWidgetItem* item) {
         const RowKind kind = kindOf(item->data(0, kKindRole));
-        if (kind != RowKind::Group)
+        if (kind != RowKind::Create)
             p->requestRename(kind == RowKind::Space, item->data(0, kIdRole).toString());
     };
     d->tree->onClose = [this](QTreeWidgetItem* item) {
@@ -1776,9 +1779,13 @@ void ConsoleView::setSnapshot(const herdr::Snapshot& snapshot)
     d->dropVanishedViews();
     d->expandNewlyBlocked(blockedBefore);
 
-    const QString ws = d->hasWorkspace(d->workspaceId)
+    QString ws = d->hasWorkspace(d->workspaceId)
         ? d->workspaceId
         : d->neighborSpace(spacesBefore, d->workspaceId);
+    if (d->hasWorkspace(d->pendingWorkspace)) {
+        ws = d->pendingWorkspace;
+        d->pendingWorkspace.clear();
+    }
     d->moveTo(ws, d->paneAfterSnapshot(ws));
 }
 
@@ -1823,8 +1830,11 @@ QString ConsoleView::currentPaneId() const
 
 void ConsoleView::selectWorkspace(const QString& workspaceId)
 {
-    if (!d->hasWorkspace(workspaceId))
+    if (!d->hasWorkspace(workspaceId)) {
+        d->pendingWorkspace = workspaceId;
         return;
+    }
+    d->pendingWorkspace.clear();
     d->moveTo(workspaceId, d->firstPaneOf(workspaceId));
 }
 
