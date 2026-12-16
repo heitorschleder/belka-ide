@@ -82,7 +82,79 @@ QStringList stringList(const QJsonObject& params, const QString& key)
     return list;
 }
 
-Response dispatch(ServerState& state, const QString& method, const QJsonObject& params)
+bool inOwnSpace(const ServerState& state, const ClientScope& scope, const QString& terminalId)
+{
+    const Result<protocol::Terminal> terminal = state.findTerminal(terminalId);
+    return terminal.ok() && terminal.value.spaceId == scope.spaceId;
+}
+
+QString forbiddenReason(const ServerState& state, const ClientScope& scope, const QString& method,
+                        const QJsonObject& params)
+{
+    if (!scope.identified) {
+        return {};
+    }
+    static const QStringList windowOnly {
+        QStringLiteral("space.create"),     QStringLiteral("space.rename"),    QStringLiteral("space.close"),
+        QStringLiteral("terminal.create"),  QStringLiteral("terminal.close"),  QStringLiteral("terminal.restart"),
+        QStringLiteral("server.shutdown"),
+    };
+    if (windowOnly.contains(method)) {
+        return QStringLiteral("só a janela pode fazer isso");
+    }
+    static const QStringList terminalScoped {
+        QStringLiteral("terminal.read"), QStringLiteral("terminal.attach"), QStringLiteral("terminal.resize"),
+        QStringLiteral("agent.prompt"),  QStringLiteral("terminal.rename"),
+    };
+    if (terminalScoped.contains(method)) {
+        return inOwnSpace(state, scope, text(params, QStringLiteral("terminalId")))
+                   ? QString()
+                   : QStringLiteral("fora do space deste terminal");
+    }
+    if (method == QLatin1String("agent.report") && text(params, QStringLiteral("terminalId")) != scope.terminalId) {
+        return QStringLiteral("só vale para o próprio terminal");
+    }
+    return {};
+}
+
+protocol::Snapshot visibleSnapshot(const ServerState& state, const ClientScope& scope)
+{
+    const protocol::Snapshot all = state.snapshot();
+    if (!scope.identified) {
+        return all;
+    }
+    protocol::Snapshot visible;
+    for (const protocol::Space& space : all.spaces) {
+        if (space.id == scope.spaceId) {
+            visible.spaces.append(space);
+        }
+    }
+    for (const protocol::Terminal& terminal : all.terminals) {
+        if (terminal.spaceId == scope.spaceId) {
+            visible.terminals.append(terminal);
+        }
+    }
+    return visible;
+}
+
+QString eventSpaceId(const ServerState& state, const QString& event, const QJsonObject& data)
+{
+    if (event == QLatin1String("space.created") || event == QLatin1String("space.updated")) {
+        return text(data, QStringLiteral("id"));
+    }
+    if (event == QLatin1String("terminal.status_changed")) {
+        const Result<protocol::Terminal> terminal = state.findTerminal(text(data, QStringLiteral("terminalId")));
+        return terminal.ok() ? terminal.value.spaceId : QString();
+    }
+    return text(data, QStringLiteral("spaceId"));
+}
+
+bool visibleTo(const ServerState& state, const ClientScope& scope, const QString& event, const QJsonObject& data)
+{
+    return !scope.identified || eventSpaceId(state, event, data) == scope.spaceId;
+}
+
+Response dispatch(ServerState& state, const ClientScope& scope, const QString& method, const QJsonObject& params)
 {
     if (method == QLatin1String("server.info")) {
         return ok({{QStringLiteral("version"), QLatin1String(kServerVersion)},
@@ -94,7 +166,7 @@ Response dispatch(ServerState& state, const QString& method, const QJsonObject& 
         return ok({});
     }
     if (method == QLatin1String("state.snapshot")) {
-        return ok(protocol::toJson(state.snapshot()));
+        return ok(protocol::toJson(visibleSnapshot(state, scope)));
     }
     if (method == QLatin1String("space.create")) {
         return mapped(state.createSpace(text(params, QStringLiteral("name")), text(params, QStringLiteral("cwd"))),
@@ -254,6 +326,16 @@ bool ControlServer::handleLine(QLocalSocket* socket, const QByteArray& line)
     const QString method = request.value(QStringLiteral("method")).toString();
     const QJsonObject params = request.value(QStringLiteral("params")).toObject();
 
+    if (method == QLatin1String("session.identify")) {
+        identify(socket, id, params);
+        return false;
+    }
+    const ClientScope scope = m_clients.value(socket).scope;
+    const QString denial = forbiddenReason(*m_state, scope, method, params);
+    if (!denial.isEmpty()) {
+        send(socket, envelope(id, fail(QStringLiteral("forbidden"), denial)));
+        return false;
+    }
     if (method == QLatin1String("terminal.attach")) {
         return attachTerminal(socket, id, params);
     }
@@ -263,13 +345,30 @@ bool ControlServer::handleLine(QLocalSocket* socket, const QByteArray& line)
         return false;
     }
 
-    const Response response = dispatch(*m_state, method, params);
+    const Response response = dispatch(*m_state, scope, method, params);
     send(socket, envelope(id, response));
     if (method == QLatin1String("server.shutdown") && response.ok()) {
         socket->waitForBytesWritten(1000);
         emit shutdownRequested();
     }
     return false;
+}
+
+void ControlServer::identify(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& params)
+{
+    Client& client = m_clients[socket];
+    if (client.scope.identified) {
+        send(socket, envelope(id, fail(QStringLiteral("forbidden"), QStringLiteral("conexão já identificada"))));
+        return;
+    }
+    const Result<protocol::Terminal> terminal = m_state->terminalByToken(text(params, QStringLiteral("token")));
+    if (!terminal.ok()) {
+        send(socket, envelope(id, fail(terminal.code, terminal.message)));
+        return;
+    }
+    client.scope = ClientScope {true, terminal.value.id, terminal.value.spaceId};
+    send(socket, envelope(id, ok({{QStringLiteral("terminalId"), terminal.value.id},
+                                  {QStringLiteral("spaceId"), terminal.value.spaceId}})));
 }
 
 bool ControlServer::attachTerminal(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& params)
@@ -308,7 +407,7 @@ void ControlServer::broadcast(const QString& event, const QJsonObject& data)
 {
     const QByteArray line = protocol::encodeLine({{QStringLiteral("event"), event}, {QStringLiteral("data"), data}});
     for (auto it = m_clients.constBegin(); it != m_clients.constEnd(); ++it) {
-        if (it->subscribed) {
+        if (it->subscribed && visibleTo(*m_state, it->scope, event, data)) {
             it.key()->write(line);
         }
     }

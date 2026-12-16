@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -76,6 +77,7 @@ public:
 
     void sendRaw(const QByteArray& data) { m_socket.write(data); }
     QByteArray raw() const { return m_raw; }
+    QList<QJsonObject> events() const { return m_events; }
 
 private:
     bool hasEvent(const QString& name) const
@@ -180,6 +182,51 @@ QString readText(TestClient& client, const QString& terminalId)
         .toString();
 }
 
+QString readTokenFile(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return QString::fromUtf8(file.readAll());
+}
+
+struct Spawned {
+    QString terminalId;
+    QString token;
+};
+
+Spawned spawnAgentTerminal(TestClient& client, const Harness& harness, const QString& spaceId, const QString& tag)
+{
+    const QString tokenFile = harness.workDir + QStringLiteral("/token-") + tag;
+    const QString terminalId = createTerminal(client, spaceId,
+                                              {QStringLiteral("/bin/sh"), QStringLiteral("-c"),
+                                               QStringLiteral("printf %s \"$BELKA_TERMINAL_TOKEN\" > \"$0\"; sleep 5"),
+                                               tokenFile});
+    QString token;
+    waitUntil([&] {
+        token = readTokenFile(tokenFile);
+        return token.size() == 64;
+    });
+    return {terminalId, token};
+}
+
+QJsonObject identify(TestClient& client, const QString& token)
+{
+    return client.request(QStringLiteral("session.identify"), {{QStringLiteral("token"), token}});
+}
+
+bool sawEvent(const TestClient& client, const QString& name, const QString& key, const QString& id)
+{
+    for (const QJsonObject& event : client.events()) {
+        if (event.value(QStringLiteral("event")).toString() == name
+            && event.value(QStringLiteral("data")).toObject().value(key).toString() == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }
 
 class TstServer : public QObject {
@@ -191,6 +238,10 @@ private slots:
     void attachedClientReachesProcess();
     void promptIsRefusedWhenAgentBlocked();
     void stateSurvivesRestartWithTerminalsDead();
+    void identifyRequiresValidToken();
+    void identifiedClientSeesOnlyItsSpace();
+    void identifiedClientIsRefusedOutsideItsSpace();
+    void identifiedClientReceivesOnlyItsEvents();
 };
 
 void TstServer::controlProtocolAndSpaceEvents()
@@ -316,6 +367,138 @@ void TstServer::stateSurvivesRestartWithTerminalsDead()
                                                            {QStringLiteral("rows"), 24}}));
     QCOMPARE(restarted.value(QStringLiteral("id")).toString(), terminalId);
     QVERIFY(restarted.value(QStringLiteral("alive")).toBool());
+}
+
+void TstServer::identifyRequiresValidToken()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceId = createSpace(control, harness);
+    const Spawned agent = spawnAgentTerminal(control, harness, spaceId, QStringLiteral("a"));
+    QVERIFY(!agent.token.isEmpty());
+
+    TestClient rogue(harness.socketPath);
+    QCOMPARE(errorCodeOf(identify(rogue, QStringLiteral("0123"))), QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(identify(rogue, QString())), QStringLiteral("forbidden"));
+
+    const QJsonObject identified = identify(rogue, agent.token);
+    QCOMPARE(resultOf(identified).value(QStringLiteral("terminalId")).toString(), agent.terminalId);
+    QCOMPARE(resultOf(identified).value(QStringLiteral("spaceId")).toString(), spaceId);
+    QCOMPARE(errorCodeOf(identify(rogue, agent.token)), QStringLiteral("forbidden"));
+}
+
+void TstServer::identifiedClientSeesOnlyItsSpace()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceA = createSpace(control, harness);
+    const QString spaceB = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, spaceA, QStringLiteral("a"));
+    const Spawned b = spawnAgentTerminal(control, harness, spaceB, QStringLiteral("b"));
+    QCOMPARE(resultOf(control.request(QStringLiteral("state.snapshot"))).value(QStringLiteral("spaces")).toArray().size(),
+             2);
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+    const QJsonObject snapshot = resultOf(agent.request(QStringLiteral("state.snapshot")));
+    const QJsonArray spaces = snapshot.value(QStringLiteral("spaces")).toArray();
+    QCOMPARE(spaces.size(), 1);
+    QCOMPARE(spaces.first().toObject().value(QStringLiteral("id")).toString(), spaceA);
+    const QJsonArray terminals = snapshot.value(QStringLiteral("terminals")).toArray();
+    QCOMPARE(terminals.size(), 1);
+    QCOMPARE(terminals.first().toObject().value(QStringLiteral("id")).toString(), a.terminalId);
+    QVERIFY(b.token != a.token);
+}
+
+void TstServer::identifiedClientIsRefusedOutsideItsSpace()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceA = createSpace(control, harness);
+    const QString spaceB = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, spaceA, QStringLiteral("a"));
+    const Spawned b = spawnAgentTerminal(control, harness, spaceB, QStringLiteral("b"));
+    const QString otherA = createTerminal(control, spaceA,
+                                          {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+
+    const QString forbidden = QStringLiteral("forbidden");
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("agent.prompt"),
+                                       {{QStringLiteral("terminalId"), b.terminalId},
+                                        {QStringLiteral("text"), QStringLiteral("oi")}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("terminal.read"),
+                                       {{QStringLiteral("terminalId"), b.terminalId}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("terminal.attach"),
+                                       {{QStringLiteral("terminalId"), b.terminalId}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("terminal.rename"),
+                                       {{QStringLiteral("terminalId"), b.terminalId},
+                                        {QStringLiteral("name"), QStringLiteral("x")}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("terminal.resize"),
+                                       {{QStringLiteral("terminalId"), b.terminalId},
+                                        {QStringLiteral("cols"), 80},
+                                        {QStringLiteral("rows"), 24}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("space.create"),
+                                       {{QStringLiteral("name"), QStringLiteral("x")},
+                                        {QStringLiteral("cwd"), harness.workDir}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("terminal.create"),
+                                       {{QStringLiteral("spaceId"), spaceA},
+                                        {QStringLiteral("command"), QJsonArray {QStringLiteral("/bin/sh")}},
+                                        {QStringLiteral("cols"), 80},
+                                        {QStringLiteral("rows"), 24}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("terminal.close"),
+                                       {{QStringLiteral("terminalId"), otherA}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("agent.report"),
+                                       {{QStringLiteral("terminalId"), otherA},
+                                        {QStringLiteral("status"), QStringLiteral("blocked")}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("server.shutdown"))), forbidden);
+    QCOMPARE(errorCodeOf(identify(agent, b.token)), forbidden);
+
+    QVERIFY(agent.request(QStringLiteral("terminal.read"), {{QStringLiteral("terminalId"), a.terminalId}})
+                .contains(QStringLiteral("result")));
+    QVERIFY(agent.request(QStringLiteral("agent.report"),
+                          {{QStringLiteral("terminalId"), a.terminalId}, {QStringLiteral("status"), QStringLiteral("idle")}})
+                .contains(QStringLiteral("result")));
+}
+
+void TstServer::identifiedClientReceivesOnlyItsEvents()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceA = createSpace(control, harness);
+    const QString spaceB = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, spaceA, QStringLiteral("a"));
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+    QVERIFY(agent.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+
+    const QString sleepCommand = QStringLiteral("sleep 5");
+    const QString bTerminal = createTerminal(control, spaceB,
+                                             {QStringLiteral("/bin/sh"), QStringLiteral("-c"), sleepCommand});
+    const QString aTerminal = createTerminal(control, spaceA,
+                                             {QStringLiteral("/bin/sh"), QStringLiteral("-c"), sleepCommand});
+    QVERIFY(waitUntil([&] { return sawEvent(agent, QStringLiteral("terminal.created"), QStringLiteral("id"), aTerminal); }));
+    QVERIFY(!sawEvent(agent, QStringLiteral("terminal.created"), QStringLiteral("id"), bTerminal));
+
+    QVERIFY(control.request(QStringLiteral("terminal.close"), {{QStringLiteral("terminalId"), bTerminal}})
+                .contains(QStringLiteral("result")));
+    QVERIFY(control.request(QStringLiteral("terminal.close"), {{QStringLiteral("terminalId"), aTerminal}})
+                .contains(QStringLiteral("result")));
+    QVERIFY(waitUntil([&] {
+        return sawEvent(agent, QStringLiteral("terminal.closed"), QStringLiteral("terminalId"), aTerminal);
+    }));
+    QVERIFY(!sawEvent(agent, QStringLiteral("terminal.closed"), QStringLiteral("terminalId"), bTerminal));
 }
 
 QTEST_GUILESS_MAIN(TstServer)

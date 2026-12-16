@@ -16,6 +16,12 @@ namespace belka::server {
 
 class ServerState;
 
+struct ClientScope {
+    bool identified = false;
+    QString terminalId;
+    QString spaceId;
+};
+
 class ControlServer : public QObject {
     Q_OBJECT
 
@@ -32,11 +38,13 @@ private:
     struct Client {
         QByteArray buffer;
         bool subscribed = false;
+        ClientScope scope;
     };
 
     void acceptConnection();
     void readFrom(QLocalSocket* socket);
     bool handleLine(QLocalSocket* socket, const QByteArray& line);
+    void identify(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& params);
     bool attachTerminal(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& params);
     void dropClient(QLocalSocket* socket);
     void send(QLocalSocket* socket, const QJsonObject& message);
