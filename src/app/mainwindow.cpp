@@ -26,6 +26,7 @@
 #include <QApplication>
 #include <QCursor>
 #include <QDialog>
+#include <QMessageBox>
 #include <QDir>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -251,6 +252,20 @@ void MainWindow::connectHerdr()
         m_serverStarting = false;
         m_connectionLabel->setText(connectionText(m_backend->isConnected()));
         showStatus(m_backend->name() + QStringLiteral(": ") + message, kStatusMessageMs);
+    });
+
+    connect(m_backend, &backend::AgentBackend::serverOutdated, this, [this](const QString& detail) {
+        showStatus(detail, kStatusMessageMs);
+        auto* belka = qobject_cast<backend::BelkaBackend*>(m_backend);
+        if (!belka || m_outdatedAsked)
+            return;
+        m_outdatedAsked = true;
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("Servidor desatualizado"), detail, QMessageBox::NoButton, this);
+        auto* restart = box.addButton(QStringLiteral("Reiniciar servidor"), QMessageBox::AcceptRole);
+        box.addButton(QStringLiteral("Agora não"), QMessageBox::RejectRole);
+        box.exec();
+        if (box.clickedButton() == restart)
+            belka->restartServer();
     });
 
     connect(m_scanner, &git::WorktreeScanner::finished, this, &MainWindow::onScanFinished);

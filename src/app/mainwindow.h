@@ -81,6 +81,7 @@ private:
 
     backend::AgentBackend* m_backend = nullptr;
     bool m_serverStarting = false;
+    bool m_outdatedAsked = false;
     git::WorktreeScanner* m_scanner = nullptr;
     QTimer* m_scanTimer = nullptr;
     QHash<QString, git::WorktreeInfo> m_worktrees;
