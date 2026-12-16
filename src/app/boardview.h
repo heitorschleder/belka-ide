@@ -86,8 +86,10 @@ private:
     QString terminalName(const QString& paneId) const;
     QString ownerText(const protocol::Note& note, QColor* dot) const;
     void rebuildBoardBox();
-    void layoutQueue(const QString& draggedId = QString(), int gapIndex = -1);
+    void layoutQueue();
     void updateSectionCounts();
+    void beginItemDrag(const QString& noteId);
+    void showVacancy(const protocol::Note& note);
     void updateQueueDrag();
     void finishItemDrag(const QString& noteId, const QPoint& position);
     bool handleItemEvent(NoteItem* item, QEvent* event);
@@ -95,6 +97,7 @@ private:
     int queueSlotAt(const QPoint& pointer, const QString& draggedId) const;
     int finalPosition(const protocol::Note& dragged, int slot) const;
     QList<const protocol::Note*> queuedNotes(const QString& excludeId = QString()) const;
+    void applyQueueMove(const QString& noteId, int to, const QPoint& spot);
     void queueNote(const QString& noteId);
     void reorderQueued(const QString& noteId, int position);
     void dropFromQueue(const QString& noteId, const QPoint& position);

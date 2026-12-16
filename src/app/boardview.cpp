@@ -201,6 +201,7 @@ QString boardStyleSheet()
         QLabel#queueLabel { color: #C8CCD4; font-weight: bold; }
         #dequeueNote { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 5px 12px; }
         #dequeueNote:hover { background: #4A5466; }
+        #noteVacancy { background: transparent; border: 2px dashed #3A3E46; border-radius: 4px; }
         #undoCapsule, #toastCapsule { background: #3A3E46; border-radius: 6px; }
         #undoCapsule QLabel, #toastCapsule QLabel { color: #C8CCD4; background: transparent; }
         #toastDot { background: #73BD79; border-radius: 4px; }
@@ -290,6 +291,9 @@ struct BoardView::Private {
     QString dragId;
     QPoint dragPointer;
     QPoint dragGrab;
+    bool dragging = false;
+    int dropGap = -1;
+    QFrame* vacancy = nullptr;
     bool queueHover = false;
     QLabel* queueLabel = nullptr;
     QPushButton* dequeueButton = nullptr;
@@ -876,13 +880,14 @@ void BoardView::rebuildItems()
             connect(item, &NoteItem::selected, this, [this](const QString& id) { openPanel(id, false); });
             connect(item, &NoteItem::opened, this, [this](const QString& id) { openPanel(id, false); });
             connect(item, &NoteItem::doneRequested, this, [this](const QString& id) { doneNote(id); });
+            connect(item, &NoteItem::dragStarted, this, [this](const QString& id) { beginItemDrag(id); });
             connect(item, &NoteItem::dragFinished, this,
                     [this](const QString& id, const QPoint& position) { finishItemDrag(id, position); });
             d->items.insert(note.id, item);
         }
         item->setNote(note);
         QWidget* area = note.queuePosition > 0 ? static_cast<QWidget*>(d->queueRow) : d->mural;
-        if (item->parentWidget() != area)
+        if (item->parentWidget() != area && !item->isDragging())
             item->setParent(area);
         if (note.queuePosition == 0 && !item->isDragging())
             item->move(note.x, note.y);
@@ -897,6 +902,8 @@ void BoardView::rebuildItems()
             ++it;
             continue;
         }
+        if (it.key() == d->dragId)
+            d->dragging = false;
         it.value()->hide();
         it.value()->deleteLater();
         it = d->items.erase(it);
@@ -1368,14 +1375,49 @@ void BoardView::moveNote(const QString& noteId, const QPoint& position)
     });
 }
 
+void BoardView::beginItemDrag(const QString& noteId)
+{
+    const protocol::Note* note = findNote(noteId);
+    NoteItem* item = d->items.value(noteId);
+    if (!note || !item)
+        return;
+    d->dragging = true;
+    d->dragId = noteId;
+    const QPoint onBoard = mapFromGlobal(item->mapToGlobal(QPoint(0, 0)));
+    item->setParent(this);
+    item->move(onBoard);
+    item->show();
+    item->raise();
+    if (note->queuePosition == 0)
+        showVacancy(*note);
+    updateQueueDrag();
+}
+
+void BoardView::showVacancy(const protocol::Note& note)
+{
+    if (!d->vacancy) {
+        d->vacancy = new QFrame(d->mural);
+        d->vacancy->setObjectName(QStringLiteral("noteVacancy"));
+    }
+    d->vacancy->setGeometry(note.x, note.y, NoteItem::kWidth, NoteItem::kHeight);
+    d->vacancy->show();
+    d->vacancy->lower();
+}
+
 void BoardView::finishItemDrag(const QString& noteId, const QPoint& position)
 {
+    d->dragging = false;
     d->queueHover = false;
+    d->dropGap = -1;
+    if (d->vacancy)
+        d->vacancy->hide();
     const protocol::Note* note = findNote(noteId);
-    if (!note) {
-        layoutQueue();
+    NoteItem* item = d->items.value(noteId);
+    if (!note || !item) {
+        rebuildItems();
         return;
     }
+    const QPoint spot = item->parentWidget() ? d->mural->mapFrom(item->parentWidget(), position) : position;
     const bool wasQueued = note->queuePosition > 0;
     const bool overQueue = pointerOverQueue(d->dragPointer);
     if (overQueue && !wasQueued) {
@@ -1385,12 +1427,11 @@ void BoardView::finishItemDrag(const QString& noteId, const QPoint& position)
         if (target != note->queuePosition)
             reorderQueued(noteId, target);
     } else if (wasQueued) {
-        const QPoint topLeft = d->dragPointer - d->dragGrab;
-        dropFromQueue(noteId, d->mural->mapFromGlobal(topLeft));
+        dropFromQueue(noteId, spot);
     } else {
-        moveNote(noteId, position);
+        moveNote(noteId, spot);
     }
-    layoutQueue();
+    rebuildItems();
 }
 
 bool BoardView::handleItemEvent(NoteItem* item, QEvent* event)
@@ -1414,11 +1455,12 @@ bool BoardView::handleItemEvent(NoteItem* item, QEvent* event)
 void BoardView::updateQueueDrag()
 {
     const protocol::Note* note = findNote(d->dragId);
-    if (!note)
+    if (!d->dragging || !note)
         return;
     const bool inside = pointerOverQueue(d->dragPointer);
     if (note->queuePosition > 0) {
-        layoutQueue(note->id, inside ? queueSlotAt(d->dragPointer, note->id) : -1);
+        d->dropGap = inside ? queueSlotAt(d->dragPointer, note->id) : -1;
+        layoutQueue();
         return;
     }
     if (inside != d->queueHover) {
@@ -1470,24 +1512,27 @@ QList<const protocol::Note*> BoardView::queuedNotes(const QString& excludeId) co
     return queued;
 }
 
-void BoardView::layoutQueue(const QString& draggedId, int gapIndex)
+void BoardView::layoutQueue()
 {
     if (!d->queueRow)
         return;
-    const QList<const protocol::Note*> others = queuedNotes(draggedId);
+    const protocol::Note* dragged = d->dragging ? findNote(d->dragId) : nullptr;
+    const bool draggedQueued = dragged && dragged->queuePosition > 0;
+    const QList<const protocol::Note*> others = queuedNotes(draggedQueued ? dragged->id : QString());
     int total = 0;
     for (const protocol::Note& note : d->notes) {
         if (note.queuePosition > 0)
             ++total;
     }
+    const int gapIndex = draggedQueued ? d->dropGap : -1;
     for (int i = 0; i < others.size(); ++i) {
         const int slot = gapIndex >= 0 && i >= gapIndex ? i + 1 : i;
         d->items.value(others.at(i)->id)->move(kStripMargin + slot * kStepX, kStripMargin);
     }
 
     const int count = others.size();
-    const bool showSlot = d->queueHover && draggedId.isEmpty();
-    const int slotCount = count + (showSlot || !draggedId.isEmpty() ? 1 : 0);
+    const bool showSlot = d->queueHover && !draggedQueued;
+    const int slotCount = count + (showSlot || draggedQueued ? 1 : 0);
     const int viewportWidth = d->queueScroll->viewport()->width();
 
     d->queueSlot->setVisible(showSlot);
@@ -1519,8 +1564,45 @@ void BoardView::updateSectionCounts()
     d->ideasCount->setText(QStringLiteral("· %1 soltas").arg(ideas));
 }
 
+void BoardView::applyQueueMove(const QString& noteId, int to, const QPoint& spot)
+{
+    const protocol::Note* dragged = findNote(noteId);
+    if (!dragged)
+        return;
+    const int from = dragged->queuePosition;
+    for (protocol::Note& note : d->notes) {
+        if (note.id == noteId || from == 0)
+            continue;
+        if (to == 0) {
+            if (note.queuePosition > from)
+                --note.queuePosition;
+        } else if (to < from) {
+            if (note.queuePosition >= to && note.queuePosition < from)
+                ++note.queuePosition;
+        } else if (note.queuePosition > from && note.queuePosition <= to) {
+            --note.queuePosition;
+        }
+    }
+    for (protocol::Note& note : d->notes) {
+        if (note.id != noteId)
+            continue;
+        note.queuePosition = to;
+        if (to == 0) {
+            note.x = spot.x();
+            note.y = spot.y();
+        }
+        break;
+    }
+}
+
 void BoardView::queueNote(const QString& noteId)
 {
+    int total = 0;
+    for (const protocol::Note& note : d->notes) {
+        if (note.queuePosition > 0)
+            ++total;
+    }
+    applyQueueMove(noteId, total + 1, QPoint());
     if (!d->backend)
         return;
     QPointer<BoardView> self(this);
@@ -1532,6 +1614,7 @@ void BoardView::queueNote(const QString& noteId)
 
 void BoardView::reorderQueued(const QString& noteId, int position)
 {
+    applyQueueMove(noteId, position, QPoint());
     if (!d->backend)
         return;
     QPointer<BoardView> self(this);
@@ -1543,14 +1626,15 @@ void BoardView::reorderQueued(const QString& noteId, int position)
 
 void BoardView::dropFromQueue(const QString& noteId, const QPoint& position)
 {
+    const QPoint spot(std::max(0, position.x()), std::max(0, position.y()));
+    applyQueueMove(noteId, 0, spot);
     if (!d->backend)
         return;
     QPointer<BoardView> self(this);
-    d->backend->dequeueNote(noteId, std::max(0, position.x()), std::max(0, position.y()),
-                            [self](bool ok, const QList<protocol::Note>& notes, const QString& error) {
-                                if (self)
-                                    self->queueReply(ok, notes, error);
-                            });
+    d->backend->dequeueNote(noteId, spot.x(), spot.y(), [self](bool ok, const QList<protocol::Note>& notes, const QString& error) {
+        if (self)
+            self->queueReply(ok, notes, error);
+    });
 }
 
 void BoardView::queueReply(bool ok, const QList<protocol::Note>& notes, const QString& error)

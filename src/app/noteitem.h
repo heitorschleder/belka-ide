@@ -33,6 +33,7 @@ signals:
     void selected(const QString& noteId);
     void opened(const QString& noteId);
     void doneRequested(const QString& noteId);
+    void dragStarted(const QString& noteId);
     void dragFinished(const QString& noteId, const QPoint& position);
 
 protected:
