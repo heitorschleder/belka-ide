@@ -9,7 +9,6 @@
 #include "theme.h"
 
 #include <QAction>
-#include <QActionGroup>
 #include <QButtonGroup>
 #include <QCursor>
 #include <QElapsedTimer>
@@ -43,6 +42,7 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 #include <QtConcurrent>
 
 #include <algorithm>
@@ -55,6 +55,7 @@ namespace {
 constexpr int kSideView = 0;
 constexpr int kUnifiedView = 1;
 constexpr int kMessageView = 2;
+constexpr int kEmptyView = 3;
 constexpr int kNameColumn = 0;
 constexpr int kPathRole = Qt::UserRole;
 constexpr int kKindRole = Qt::UserRole + 1;
@@ -805,7 +806,12 @@ struct GitToolView::Private {
     ElidedLabel* agentName = nullptr;
     QLabel* agentCountLabel = nullptr;
     QMenu* agentMenu = nullptr;
-    QActionGroup* agentGroup = nullptr;
+    QHash<QString, QToolButton*> rowLabels;
+    bool unsupported = false;
+    QWidget* emptyPage = nullptr;
+    QLabel* emptyTitle = nullptr;
+    QLabel* emptyCommand = nullptr;
+    QPushButton* emptyAddButton = nullptr;
     ElidedLabel* branchLabel = nullptr;
     QLabel* worktreeLabel = nullptr;
     QTreeWidget* tree = nullptr;
@@ -858,15 +864,45 @@ struct GitToolView::Private {
     void rebuildAgentMenu()
     {
         agentMenu->clear();
+        rowLabels.clear();
         for (const auto& target : targets) {
-            QAction* action = agentMenu->addAction(targetLabel(target));
-            action->setCheckable(true);
-            action->setData(target.paneId);
-            agentGroup->addAction(action);
-            QObject::connect(action, &QAction::triggered, q, [this, paneId = target.paneId] {
+            auto* row = new QWidget(agentMenu);
+            auto* rowLayout = new QHBoxLayout(row);
+            rowLayout->setContentsMargins(4, 0, 2, 0);
+            rowLayout->setSpacing(2);
+            auto* label = new QToolButton(row);
+            label->setObjectName(QStringLiteral("worktreeRow"));
+            label->setText(targetLabel(target));
+            label->setCheckable(true);
+            label->setAutoRaise(true);
+            label->setToolButtonStyle(Qt::ToolButtonTextOnly);
+            rowLayout->addWidget(label, 1);
+            auto* remove = new QToolButton(row);
+            remove->setObjectName(QStringLiteral("worktreeRemove"));
+            remove->setText(QStringLiteral("×"));
+            remove->setToolTip(QStringLiteral("Tirar esta worktree"));
+            remove->setAutoRaise(true);
+            rowLayout->addWidget(remove);
+            auto* action = new QWidgetAction(agentMenu);
+            action->setDefaultWidget(row);
+            agentMenu->addAction(action);
+            rowLabels.insert(target.paneId, label);
+            const QString paneId = target.paneId;
+            QObject::connect(label, &QToolButton::clicked, q, [this, paneId] {
+                agentMenu->close();
                 if (paneId != currentPane)
                     openTarget(paneId, false);
             });
+            QObject::connect(remove, &QToolButton::clicked, q, [this, paneId] {
+                agentMenu->close();
+                emit q->clearWorktreeRequested(paneId);
+            });
+        }
+        if (!unsupported) {
+            if (!targets.isEmpty())
+                agentMenu->addSeparator();
+            QAction* add = agentMenu->addAction(QStringLiteral("Adicionar worktree…"));
+            QObject::connect(add, &QAction::triggered, q, [this] { emit q->addWorktreeRequested(); });
         }
         updateAgentSelector();
     }
@@ -879,8 +915,8 @@ struct GitToolView::Private {
         agentSelector->setEnabled(!targets.isEmpty());
         agentCountLabel->setText(targets.size() == 1 ? QStringLiteral("1 agente")
                                                      : QStringLiteral("%1 agentes").arg(targets.size()));
-        for (QAction* action : agentGroup->actions())
-            action->setChecked(action->data().toString() == currentPane);
+        for (auto it = rowLabels.constBegin(); it != rowLabels.constEnd(); ++it)
+            it.value()->setChecked(it.key() == currentPane);
     }
 
     void updateBranch()
@@ -1269,6 +1305,16 @@ struct GitToolView::Private {
         stack->setCurrentIndex(kMessageView);
     }
 
+    void showNoTargets()
+    {
+        clear();
+        emptyTitle->setText(unsupported ? QStringLiteral("A revisão precisa do servidor da Belka.")
+                                        : QStringLiteral("Nenhum agente informou a worktree em que está trabalhando."));
+        emptyCommand->setVisible(!unsupported);
+        emptyAddButton->setVisible(!unsupported);
+        stack->setCurrentIndex(kEmptyView);
+    }
+
     bool sideActive() const
     {
         return sideButton->isChecked();
@@ -1428,8 +1474,6 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     headerLayout->addLayout(viewRow);
 
     d->agentMenu = new QMenu(header);
-    d->agentGroup = new QActionGroup(d->agentMenu);
-    d->agentGroup->setExclusive(true);
     d->agentSelector = new QToolButton(header);
     d->agentSelector->setObjectName(QStringLiteral("agentSelector"));
     d->agentSelector->setPopupMode(QToolButton::InstantPopup);
@@ -1584,6 +1628,24 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->stack->addWidget(d->sideView);
     d->stack->addWidget(d->unifiedView);
     d->stack->addWidget(d->messageLabel);
+    d->emptyPage = new QWidget(d->stack);
+    d->emptyPage->setObjectName(QStringLiteral("gitEmpty"));
+    auto* emptyLayout = new QVBoxLayout(d->emptyPage);
+    emptyLayout->setAlignment(Qt::AlignCenter);
+    emptyLayout->setSpacing(12);
+    d->emptyTitle = makeLabel(QString());
+    d->emptyTitle->setAlignment(Qt::AlignCenter);
+    d->emptyTitle->setWordWrap(true);
+    d->emptyCommand = makeLabel(QStringLiteral("Peça ao agente: set_worktree(\"<caminho da worktree>\")"), true);
+    d->emptyCommand->setFont(theme::monoFont());
+    d->emptyCommand->setAlignment(Qt::AlignCenter);
+    d->emptyCommand->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    d->emptyAddButton = makeButton(QStringLiteral("Adicionar worktree…"), QStringLiteral("addWorktree"));
+    emptyLayout->addWidget(d->emptyTitle);
+    emptyLayout->addWidget(d->emptyCommand);
+    emptyLayout->addWidget(d->emptyAddButton, 0, Qt::AlignHCenter);
+    connect(d->emptyAddButton, &QPushButton::clicked, this, &GitToolView::addWorktreeRequested);
+    d->stack->addWidget(d->emptyPage);
     areaLayout->addWidget(d->stack, 1);
 
     auto* sideIsland = new Island(sidebar, this);
@@ -1685,6 +1747,7 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(sendButton, &QPushButton::clicked, this, [this] { emit sendReviewRequested(d->currentPane); });
     connect(approveButton, &QPushButton::clicked, this, [this] { emit approveRequested(d->currentPane); });
 
+    d->showNoTargets();
     d->updateControls();
 }
 
@@ -1716,8 +1779,18 @@ void GitToolView::setTargets(const QList<ReviewTarget>& targets)
     } else if (!targets.isEmpty()) {
         d->openTarget(targets.first().paneId, false);
     } else {
-        d->clear();
+        d->showNoTargets();
     }
+}
+
+void GitToolView::setUnsupported(bool unsupported)
+{
+    if (d->unsupported == unsupported)
+        return;
+    d->unsupported = unsupported;
+    d->rebuildAgentMenu();
+    if (d->targets.isEmpty())
+        d->showNoTargets();
 }
 
 void GitToolView::showTarget(const QString& paneId)
