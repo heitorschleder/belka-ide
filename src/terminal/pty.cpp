@@ -164,5 +164,6 @@ void Pty::terminate()
 
 bool Pty::isRunning() const { return d->running; }
 qint64 Pty::pid() const { return d->pid; }
+int Pty::masterFd() const { return d->masterFd; }
 
 }

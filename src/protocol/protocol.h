@@ -1,0 +1,59 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+#include <optional>
+
+namespace belka::protocol {
+
+constexpr int kVersion = 1;
+
+enum class Status { Idle, Working, Blocked, Done, Unknown };
+
+QString statusToString(Status status);
+Status statusFromString(QStringView value);
+
+struct Space {
+    QString id;
+    QString name;
+    QString cwd;
+    int order = 0;
+};
+
+struct Terminal {
+    QString id;
+    QString spaceId;
+    QString name;
+    QString cwd;
+    int cols = 80;
+    int rows = 24;
+    bool alive = true;
+    std::optional<int> exitCode;
+    QString agent;
+    Status status = Status::Unknown;
+    QString agentSession;
+    QString title;
+    int order = 0;
+};
+
+struct Snapshot {
+    QList<Space> spaces;
+    QList<Terminal> terminals;
+};
+
+QJsonObject toJson(const Space& space);
+QJsonObject toJson(const Terminal& terminal);
+QJsonObject toJson(const Snapshot& snapshot);
+std::optional<Space> spaceFromJson(const QJsonObject& object);
+std::optional<Terminal> terminalFromJson(const QJsonObject& object);
+std::optional<Snapshot> snapshotFromJson(const QJsonObject& object);
+
+QString defaultSocketPath();
+QString defaultDataDir();
+
+QByteArray encodeLine(const QJsonObject& message);
+
+}

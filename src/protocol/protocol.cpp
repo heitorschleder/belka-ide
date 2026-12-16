@@ -1,0 +1,172 @@
+#include "protocol/protocol.h"
+
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QStandardPaths>
+
+namespace belka::protocol {
+
+namespace {
+
+struct StatusName {
+    Status status;
+    const char* name;
+};
+
+constexpr StatusName kStatusNames[] = {
+    {Status::Idle, "idle"},       {Status::Working, "working"}, {Status::Blocked, "blocked"},
+    {Status::Done, "done"},       {Status::Unknown, "unknown"},
+};
+
+QString stateBase()
+{
+#ifdef Q_OS_MACOS
+    return QDir::homePath() + QStringLiteral("/Library/Application Support/belka");
+#else
+    return QString();
+#endif
+}
+
+}
+
+QString statusToString(Status status)
+{
+    for (const StatusName& entry : kStatusNames) {
+        if (entry.status == status)
+            return QString::fromLatin1(entry.name);
+    }
+    return QStringLiteral("unknown");
+}
+
+Status statusFromString(QStringView value)
+{
+    for (const StatusName& entry : kStatusNames) {
+        if (value == QLatin1String(entry.name))
+            return entry.status;
+    }
+    return Status::Unknown;
+}
+
+QJsonObject toJson(const Space& space)
+{
+    return {{QStringLiteral("id"), space.id},
+            {QStringLiteral("name"), space.name},
+            {QStringLiteral("cwd"), space.cwd},
+            {QStringLiteral("order"), space.order}};
+}
+
+QJsonObject toJson(const Terminal& terminal)
+{
+    auto orNull = [](const QString& value) { return value.isEmpty() ? QJsonValue() : QJsonValue(value); };
+    return {{QStringLiteral("id"), terminal.id},
+            {QStringLiteral("spaceId"), terminal.spaceId},
+            {QStringLiteral("name"), terminal.name},
+            {QStringLiteral("cwd"), terminal.cwd},
+            {QStringLiteral("cols"), terminal.cols},
+            {QStringLiteral("rows"), terminal.rows},
+            {QStringLiteral("alive"), terminal.alive},
+            {QStringLiteral("exitCode"), terminal.exitCode ? QJsonValue(*terminal.exitCode) : QJsonValue()},
+            {QStringLiteral("agent"), orNull(terminal.agent)},
+            {QStringLiteral("status"), statusToString(terminal.status)},
+            {QStringLiteral("agentSession"), orNull(terminal.agentSession)},
+            {QStringLiteral("title"), terminal.title},
+            {QStringLiteral("order"), terminal.order}};
+}
+
+QJsonObject toJson(const Snapshot& snapshot)
+{
+    QJsonArray spaces;
+    for (const Space& space : snapshot.spaces)
+        spaces.append(toJson(space));
+    QJsonArray terminals;
+    for (const Terminal& terminal : snapshot.terminals)
+        terminals.append(toJson(terminal));
+    return {{QStringLiteral("spaces"), spaces}, {QStringLiteral("terminals"), terminals}};
+}
+
+std::optional<Space> spaceFromJson(const QJsonObject& object)
+{
+    const QString id = object.value(QStringLiteral("id")).toString();
+    if (id.isEmpty())
+        return std::nullopt;
+    Space space;
+    space.id = id;
+    space.name = object.value(QStringLiteral("name")).toString();
+    space.cwd = object.value(QStringLiteral("cwd")).toString();
+    space.order = object.value(QStringLiteral("order")).toInt();
+    return space;
+}
+
+std::optional<Terminal> terminalFromJson(const QJsonObject& object)
+{
+    const QString id = object.value(QStringLiteral("id")).toString();
+    const QString spaceId = object.value(QStringLiteral("spaceId")).toString();
+    if (id.isEmpty() || spaceId.isEmpty())
+        return std::nullopt;
+    Terminal terminal;
+    terminal.id = id;
+    terminal.spaceId = spaceId;
+    terminal.name = object.value(QStringLiteral("name")).toString();
+    terminal.cwd = object.value(QStringLiteral("cwd")).toString();
+    terminal.cols = object.value(QStringLiteral("cols")).toInt(80);
+    terminal.rows = object.value(QStringLiteral("rows")).toInt(24);
+    terminal.alive = object.value(QStringLiteral("alive")).toBool(true);
+    const QJsonValue exitCode = object.value(QStringLiteral("exitCode"));
+    if (exitCode.isDouble())
+        terminal.exitCode = exitCode.toInt();
+    terminal.agent = object.value(QStringLiteral("agent")).toString();
+    terminal.status = statusFromString(object.value(QStringLiteral("status")).toString());
+    terminal.agentSession = object.value(QStringLiteral("agentSession")).toString();
+    terminal.title = object.value(QStringLiteral("title")).toString();
+    terminal.order = object.value(QStringLiteral("order")).toInt();
+    return terminal;
+}
+
+std::optional<Snapshot> snapshotFromJson(const QJsonObject& object)
+{
+    if (!object.value(QStringLiteral("spaces")).isArray() || !object.value(QStringLiteral("terminals")).isArray())
+        return std::nullopt;
+    Snapshot snapshot;
+    for (const QJsonValue& value : object.value(QStringLiteral("spaces")).toArray()) {
+        if (auto space = spaceFromJson(value.toObject()))
+            snapshot.spaces.append(*space);
+    }
+    for (const QJsonValue& value : object.value(QStringLiteral("terminals")).toArray()) {
+        if (auto terminal = terminalFromJson(value.toObject()))
+            snapshot.terminals.append(*terminal);
+    }
+    return snapshot;
+}
+
+QString defaultSocketPath()
+{
+    const QString overridePath = qEnvironmentVariable("BELKA_SOCKET_PATH");
+    if (!overridePath.isEmpty())
+        return overridePath;
+    QString base = stateBase();
+    if (base.isEmpty()) {
+        const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+        base = runtime.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/state/belka")
+                                 : runtime + QStringLiteral("/belka");
+    }
+    return base + QStringLiteral("/belka.sock");
+}
+
+QString defaultDataDir()
+{
+    const QString overrideDir = qEnvironmentVariable("BELKA_DATA_DIR");
+    if (!overrideDir.isEmpty())
+        return overrideDir;
+    const QString base = stateBase();
+    if (!base.isEmpty())
+        return base;
+    return QDir::homePath() + QStringLiteral("/.local/share/belka");
+}
+
+QByteArray encodeLine(const QJsonObject& message)
+{
+    return QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
+}
+
+}

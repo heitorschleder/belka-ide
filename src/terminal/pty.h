@@ -16,6 +16,7 @@ public:
     explicit Pty(QObject* parent = nullptr);
     ~Pty() override;
 
+    void setExtraEnvironment(const QStringList& keyValues);
     bool start(const QString& program, const QStringList& arguments, const QString& workingDirectory, QSize cells);
     void write(const QByteArray& data);
     void resize(QSize cells);
@@ -23,6 +24,7 @@ public:
 
     bool isRunning() const;
     qint64 pid() const;
+    int masterFd() const;
 
 signals:
     void dataReceived(const QByteArray& data);
