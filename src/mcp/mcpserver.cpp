@@ -8,6 +8,8 @@
 #include <QJsonDocument>
 #include <QStringList>
 
+#include <algorithm>
+
 namespace belka::mcp {
 
 namespace {
@@ -211,7 +213,9 @@ QJsonObject McpServer::initialize(const QJsonValue& id, const QJsonObject& param
                                                     {QStringLiteral("version"), m_version}}},
         {QStringLiteral("instructions"), QStringLiteral(
             "Quadro de post-its e lista de atividades da Belka IDE. Post-its: use para anotar pendências, "
-            "ideias e decisões em vez de listá-las no chat; assuma um post-it (assign_to_me) ao começar a "
+            "ideias e decisões em vez de listá-las no chat; os post-its com `fila: N` são a ordem de "
+            "implantação definida pela pessoa, o próximo trabalho é o `fila: 1` e só a pessoa mexe na fila; "
+            "assuma um post-it (assign_to_me) ao começar a "
             "trabalhar nele e marque-o como feito (done_note) ao entregar: ele some do quadro. Atividades: "
             "mantenha a sua lista em dia, com uma atividade por tarefa que vai fazer; marque-a com "
             "start_activity ao começar e conclua com done_activity ao terminar.")},
@@ -242,7 +246,7 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
 
     QJsonArray tools;
     tools.append(tool(QStringLiteral("list_notes"),
-        QStringLiteral("Lista os post-its do quadro, um por linha: [id] título · tags · responsável: nome · autor: nome. Quem é \"pessoa\" foi criado pela pessoa; \"(você)\" é o seu terminal. Use para ver o que já está anotado antes de criar um post-it repetido."),
+        QStringLiteral("Lista os post-its do quadro, um por linha: [id] título · fila: N · tags · responsável: nome · autor: nome. Os priorizados vêm primeiro, na ordem da fila: `fila: N` é a ordem de implantação definida pela pessoa, e o `fila: 1` é o próximo trabalho. Só a pessoa mexe na fila; não há ferramenta para isso. Quem é \"pessoa\" foi criado pela pessoa; \"(você)\" é o seu terminal. Use para ver o que já está anotado antes de criar um post-it repetido."),
         listProps, {}));
     tools.append(tool(QStringLiteral("add_note"),
         QStringLiteral("Cria um post-it. Use para anotar uma pendência, ideia ou decisão que não cabe agora, em vez de listá-la no chat."),
@@ -323,12 +327,22 @@ void McpServer::listNotes(const QString& board, const QJsonObject& args, const A
         return;
     }
     const QString tag = args.value(QStringLiteral("tag")).toString();
-    QStringList lines;
+    QList<protocol::Note> notes;
     for (const QJsonValue& value : reply.result.value(QStringLiteral("notes")).toArray()) {
         const std::optional<protocol::Note> note = protocol::noteFromJson(value.toObject());
         if (note && (tag.isEmpty() || note->tags.contains(tag))) {
-            lines.append(noteLine(*note, actors));
+            notes.append(*note);
         }
+    }
+    std::stable_sort(notes.begin(), notes.end(), [](const protocol::Note& a, const protocol::Note& b) {
+        if ((a.queuePosition > 0) != (b.queuePosition > 0)) {
+            return a.queuePosition > 0;
+        }
+        return a.queuePosition > 0 && a.queuePosition < b.queuePosition;
+    });
+    QStringList lines;
+    for (const protocol::Note& note : notes) {
+        lines.append(noteLine(note, actors));
     }
     *text = lines.isEmpty() ? QStringLiteral("Nenhum post-it.") : lines.join(QLatin1Char('\n'));
 }
@@ -506,8 +520,11 @@ QString McpServer::activityFailure(const QString& code, const QString& message)
 QString McpServer::noteLine(const protocol::Note& note, const Actors& actors) const
 {
     const QString tags = note.tags.isEmpty() ? QStringLiteral("sem tags") : note.tags.join(QStringLiteral(", "));
+    const QString title = note.queuePosition > 0
+        ? QStringLiteral("%1 · fila: %2").arg(note.title).arg(note.queuePosition)
+        : note.title;
     return QStringLiteral("[%1] %2 · %3 · responsável: %4 · autor: %5")
-        .arg(note.id, note.title, tags, actors.assignee(note.assignee), actors.author(note.author));
+        .arg(note.id, title, tags, actors.assignee(note.assignee), actors.author(note.author));
 }
 
 McpServer::Actors McpServer::actors() const

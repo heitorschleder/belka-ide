@@ -120,13 +120,18 @@ private:
         }
         if (method == QLatin1String("note.list")) {
             const QString boardId = params.value(QStringLiteral("boardId")).toString();
+            QJsonObject second = noteObject(QStringLiteral("q2"), boardId, QStringLiteral("Depois"), {QStringLiteral("feature")});
+            second.insert(QStringLiteral("queuePosition"), 2);
+            QJsonObject first = noteObject(QStringLiteral("q1"), boardId, QStringLiteral("Próximo"), {});
+            first.insert(QStringLiteral("queuePosition"), 1);
             return resultReply(id, {{QStringLiteral("notes"),
                                      QJsonArray {noteObject(QStringLiteral("n1"), boardId, QStringLiteral("Primeiro"),
                                                             {QStringLiteral("bug")}),
                                                  noteObject(QStringLiteral("n2"), boardId, QStringLiteral("Segundo"), {},
                                                             QStringLiteral("t7"), QStringLiteral("t3")),
                                                  noteObject(QStringLiteral("n3"), boardId, QStringLiteral("Orfão"), {},
-                                                            QStringLiteral("user"), QStringLiteral("t9"))}}});
+                                                            QStringLiteral("user"), QStringLiteral("t9")),
+                                                 second, first}}});
         }
         if (method == QLatin1String("state.snapshot")) {
             return resultReply(id, {{QStringLiteral("spaces"), QJsonArray()},
@@ -384,10 +389,33 @@ private slots:
         }, kToken);
         const QStringList lines = resultText(run.replyFor(1).value(QStringLiteral("result")).toObject()).split(QLatin1Char('\n'));
         QCOMPARE(lines, (QStringList {
+            QStringLiteral("[q1] Próximo · fila: 1 · sem tags · responsável: ninguém · autor: pessoa"),
+            QStringLiteral("[q2] Depois · fila: 2 · feature · responsável: ninguém · autor: pessoa"),
             QStringLiteral("[n1] Primeiro · bug · responsável: ninguém · autor: pessoa"),
             QStringLiteral("[n2] Segundo · sem tags · responsável: agent-belka-worker1 (você) · autor: agent-belka-worker2"),
             QStringLiteral("[n3] Orfão · sem tags · responsável: t9 · autor: pessoa"),
         }));
+    }
+
+    void listNotesOutsideQueueHasNoFila()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("list_notes"), {{QStringLiteral("tag"), QStringLiteral("bug")}}),
+        }, kToken);
+        const QString text = resultText(run.replyFor(1).value(QStringLiteral("result")).toObject());
+        QVERIFY(!text.contains(QStringLiteral("fila")));
+    }
+
+    void instructionsExplainQueueIsSetByPerson()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            request(1, QStringLiteral("initialize"), {{QStringLiteral("protocolVersion"), QStringLiteral("2025-06-18")}}),
+        }, kToken);
+        const QString instructions = run.replyFor(1).value(QStringLiteral("result")).toObject()
+                                         .value(QStringLiteral("instructions")).toString();
+        QVERIFY(instructions.contains(QStringLiteral("fila: N")));
+        QVERIFY(instructions.contains(QStringLiteral("fila: 1")));
+        QVERIFY(instructions.contains(QStringLiteral("só a pessoa mexe na fila")));
     }
 
     void doneNoteSendsNoteDone()
