@@ -2,6 +2,7 @@
 
 #include "theme.h"
 
+#include "app/dialogframe.h"
 #include "app/importdialog.h"
 #include "backend/agentbackend.h"
 #include "herdr/herdrclient.h"
@@ -62,8 +63,6 @@ QString backendKind()
 
 namespace {
 
-constexpr int kWidth = 420;
-constexpr int kHeight = 400;
 constexpr int kMargin = 20;
 constexpr int kHerdrWaitMs = 3000;
 
@@ -154,13 +153,7 @@ SettingsDialog::SettingsDialog(backend::AgentBackend* backend, QWidget* parent)
 void SettingsDialog::build()
 {
     setWindowTitle(QStringLiteral("Configurações"));
-    setFixedSize(kWidth, kHeight);
     setFont(theme::uiFont(10));
-
-    QPalette palette = this->palette();
-    palette.setColor(QPalette::Window, theme::island);
-    setPalette(palette);
-    setAutoFillBackground(true);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
@@ -269,6 +262,8 @@ void SettingsDialog::build()
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     footer->addWidget(close);
     root->addLayout(footer);
+
+    applyDialogFrame(this, DialogSizing::Resizable, QStringLiteral("settings"));
 }
 
 void SettingsDialog::confirmShutdown()

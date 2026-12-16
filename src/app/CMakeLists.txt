@@ -5,6 +5,8 @@ add_library(belka_app STATIC
     topbar.h topbar.cpp
     frameless.h frameless.cpp
     island.h island.cpp
+    dialogframe.h dialogframe.cpp
+    namedialog.h namedialog.cpp
     settingsdialog.h settingsdialog.cpp
     ${CMAKE_SOURCE_DIR}/resources/belka.qrc
     consoleview.h consoleview.cpp

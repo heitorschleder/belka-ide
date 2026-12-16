@@ -65,7 +65,6 @@ SendReviewDialog::SendReviewDialog(const ReviewSession& session, const QString& 
     d->worktree = worktree;
 
     setWindowTitle(tr("Enviar revisão"));
-    resize(640, 480);
     setStyleSheet(QStringLiteral(
         "QDialog { background: #2B2D30; }"
         "QLabel, QRadioButton { color: #C8CCD4; background: transparent; }"

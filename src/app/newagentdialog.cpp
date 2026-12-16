@@ -1,5 +1,7 @@
 #include "newagentdialog.h"
 
+#include "dialogframe.h"
+
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -34,7 +36,6 @@ NewAgentDialog::NewAgentDialog(const QString& defaultFolder, QWidget* parent, bo
     : QDialog(parent)
 {
     setWindowTitle(plainTerminals ? QStringLiteral("Novo terminal") : QStringLiteral("Novo agente"));
-    setStyleSheet(QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; }"));
 
     auto* form = new QFormLayout(this);
     m_name = new QLineEdit;
@@ -60,10 +61,13 @@ NewAgentDialog::NewAgentDialog(const QString& defaultFolder, QWidget* parent, bo
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Criar"));
+    buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("primary"));
     buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     form->addRow(buttons);
+
+    applyDialogFrame(this, DialogSizing::Content);
 }
 
 QString NewAgentDialog::agentName() const
