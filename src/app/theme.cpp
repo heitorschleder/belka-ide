@@ -27,6 +27,17 @@ FontSize& currentFontSize()
 
 }
 
+void loadBundledFonts()
+{
+    const char* const files[] {
+        "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "JetBrainsMono-Italic.ttf",
+        "JetBrainsMono-BoldItalic.ttf", "Inter-Regular.ttf", "Inter-Medium.ttf",
+        "Inter-SemiBold.ttf", "Inter-Bold.ttf",
+    };
+    for (const char* file : files)
+        QFontDatabase::addApplicationFont(QStringLiteral(":/belka/fonts/") + QLatin1String(file));
+}
+
 QFont monoFont(int pointSize)
 {
     QFont font(QStringLiteral("JetBrains Mono"), qRound(pointSize * fontScale()));

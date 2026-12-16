@@ -142,6 +142,13 @@ O contexto das decisões de design está em [docs/contexto-inicial.md](docs/cont
 
 A Belka IDE é um projeto independente, sem ligação oficial com o herdr.
 
+## Fontes
+
+A interface e o terminal usam duas fontes livres, embutidas no app:
+
+- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), de JetBrains, sob a SIL Open Font License 1.1 (`resources/fonts/OFL-JetBrainsMono.txt`).
+- [Inter](https://github.com/rsms/inter), de The Inter Project Authors, sob a SIL Open Font License 1.1 (`resources/fonts/OFL-Inter.txt`).
+
 ## Licença
 
 MIT. Veja [LICENSE](LICENSE).

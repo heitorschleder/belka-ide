@@ -38,6 +38,7 @@ int px(int basePixels);
 
 QFont monoFont(int pointSize = 10);
 QFont uiFont(int pointSize = 10);
+void loadBundledFonts();
 
 class ThemeNotifier : public QObject {
     Q_OBJECT

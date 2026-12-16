@@ -90,6 +90,7 @@ private slots:
     void doubleClickSelectsWord();
     void hiddenCursorKeepsScreen();
     void partialUpdateRepaintsOnlyChangedCells();
+    void bulkFeedPaintsOnce();
     void biggerFontShrinksGrid();
     void ctrlCSendsEtxToProgram();
     void dragCopiesSelectionToClipboard();
@@ -278,6 +279,26 @@ void TstTerminalWidget::partialUpdateRepaintsOnlyChangedCells()
     QVERIFY(area.height() < widget.height() / 4);
     QVERIFY(area.top() > 0);
     QCOMPARE(area.left(), 0);
+}
+
+void TstTerminalWidget::bulkFeedPaintsOnce()
+{
+    RecordingTerminal widget;
+    widget.resize(800, 480);
+    widget.show();
+    widget.feed("warm up\r\n");
+    QTRY_VERIFY(!widget.paints.isEmpty());
+    QTest::qWait(50);
+    widget.paints.clear();
+
+    QByteArray bulk;
+    for (int line = 0; line < 2000; ++line) {
+        bulk += "line " + QByteArray::number(line) + "\r\n";
+    }
+    widget.feed(bulk);
+    QTest::qWait(50);
+    QCOMPARE(widget.paints.size(), qsizetype {1});
+    QVERIFY(widget.screenText().contains(QStringLiteral("line 1999")));
 }
 
 void TstTerminalWidget::biggerFontShrinksGrid()
