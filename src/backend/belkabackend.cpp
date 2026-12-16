@@ -121,6 +121,7 @@ herdr::Snapshot toHerdr(const protocol::Snapshot& state)
         agent.status = herdr::agentStatusFromString(protocol::statusToString(terminal.status));
         agent.alive = terminal.alive;
         agent.agentSession = terminal.agentSession;
+        agent.canWriteGeneral = terminal.canWriteGeneral;
         snapshot.agents.append(agent);
     }
     return snapshot;
@@ -261,6 +262,23 @@ void BelkaBackend::closeTerminal(const QString& paneId, Done done)
                 removeById(m_state.terminals, paneId);
                 rebuildSnapshot();
                 emit snapshotChanged();
+            });
+}
+
+void BelkaBackend::setTerminalPermissions(const QString& paneId, bool canWriteGeneral, Done done)
+{
+    request(QStringLiteral("terminal.setPermissions"),
+            {{QStringLiteral("terminalId"), paneId}, {QStringLiteral("canWriteGeneral"), canWriteGeneral}},
+            [this, done, paneId](const QJsonObject& response) {
+                finish(response, done, paneId);
+                if (response.contains(QStringLiteral("error"))) {
+                    return;
+                }
+                if (const auto terminal = protocol::terminalFromJson(response.value(QStringLiteral("result")).toObject())) {
+                    upsert(m_state.terminals, *terminal);
+                    rebuildSnapshot();
+                    emit snapshotChanged();
+                }
             });
 }
 

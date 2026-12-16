@@ -82,6 +82,7 @@ private slots:
     void attachCommandConnectsTerminalToServer();
     void closeTerminalRemovesFromSnapshot();
     void closeSpaceRemovesSpaceAndTerminals();
+    void setTerminalPermissionsUpdatesSnapshot();
     void restartTerminalRevivesDeadTerminal();
     void agentCwdFollowsForegroundDirectory();
     void configureSpaceUpdatesWorkspacePatterns();
@@ -230,6 +231,36 @@ void TstBelkaBackend::closeSpaceRemovesSpaceAndTerminals()
     QTRY_VERIFY(closed);
     QTRY_VERIFY(fixture.agentBackend->snapshot().workspaces.isEmpty());
     QVERIFY(fixture.agentBackend->snapshot().agents.isEmpty());
+}
+
+void TstBelkaBackend::setTerminalPermissionsUpdatesSnapshot()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+    QString paneId;
+    createShellThrough(*fixture.agentBackend, spaceId, paneId);
+    const auto canWrite = [&fixture, &paneId] {
+        const herdr::Agent* agent = fixture.agentBackend->snapshot().findAgent(paneId);
+        return agent != nullptr && agent->canWriteGeneral;
+    };
+    QVERIFY(!canWrite());
+
+    bool granted = false;
+    fixture.agentBackend->setTerminalPermissions(paneId, true, [&granted](bool ok, const QString&, const QString&) {
+        granted = ok;
+    });
+    QTRY_VERIFY(granted);
+    QTRY_VERIFY(canWrite());
+
+    bool revoked = false;
+    fixture.agentBackend->setTerminalPermissions(paneId, false, [&revoked](bool ok, const QString&, const QString&) {
+        revoked = ok;
+    });
+    QTRY_VERIFY(revoked);
+    QTRY_VERIFY(!canWrite());
 }
 
 void TstBelkaBackend::restartTerminalRevivesDeadTerminal()
