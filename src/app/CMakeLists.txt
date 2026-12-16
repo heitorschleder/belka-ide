@@ -8,7 +8,7 @@ add_library(belka_app STATIC
     dialogframe.h dialogframe.cpp
     namedialog.h namedialog.cpp
     mcpsetup.h mcpsetup.cpp
-    settingsdialog.h settingsdialog.cpp
+    settingsview.h settingsview.cpp
     ${CMAKE_SOURCE_DIR}/resources/belka.qrc
     consoleview.h consoleview.cpp
     gittoolview.h gittoolview.cpp

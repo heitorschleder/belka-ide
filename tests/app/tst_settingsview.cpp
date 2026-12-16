@@ -1,9 +1,11 @@
 #include "app/mainwindow.h"
-#include "app/settingsdialog.h"
+#include "app/settingsview.h"
 #include "backend/agentbackend.h"
 
 #include <QCheckBox>
+#include <QLabel>
 #include <QListWidget>
+#include <QSignalSpy>
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -41,6 +43,8 @@ public:
         emit connectedChanged(connected);
     }
 
+    void setConnectedSilently(bool connected) { m_connected = connected; }
+
 private:
     bool m_connected = false;
     belka::herdr::Snapshot m_snapshot;
@@ -51,6 +55,16 @@ QPushButton* buttonWithText(QWidget* parent, const QString& text)
     for (QPushButton* button : parent->findChildren<QPushButton*>()) {
         if (button->text() == text) {
             return button;
+        }
+    }
+    return nullptr;
+}
+
+QLabel* labelWithText(QWidget* parent, const QString& text)
+{
+    for (QLabel* label : parent->findChildren<QLabel*>()) {
+        if (label->text() == text) {
+            return label;
         }
     }
     return nullptr;
@@ -71,7 +85,7 @@ const QString kSplashText = QStringLiteral("Mostrar tela de abertura");
 
 }
 
-class TstSettingsDialog : public QObject {
+class TstSettingsView : public QObject {
     Q_OBJECT
 
 private slots:
@@ -88,31 +102,34 @@ private slots:
     void importButtonFollowsBackendConnection();
     void sectionsListShowsThreeSections();
     void lastSectionIsRemembered();
+    void escapeRequestsBack();
+    void showReloadsServerStatus();
+    void showSectionSelectsRow();
 
 private:
     QTemporaryDir m_dir;
 };
 
-void TstSettingsDialog::initTestCase()
+void TstSettingsView::initTestCase()
 {
     QVERIFY(m_dir.isValid());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
 }
 
-void TstSettingsDialog::init()
+void TstSettingsView::init()
 {
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     settings.clear();
     qputenv("BELKA_BACKEND", QByteArray());
 }
 
-void TstSettingsDialog::defaultBackendIsBelka()
+void TstSettingsView::defaultBackendIsBelka()
 {
     QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("belka"));
     QCOMPARE(app::settings::backendKind(), QStringLiteral("belka"));
 }
 
-void TstSettingsDialog::storedChoiceIsSavedAndRead()
+void TstSettingsView::storedChoiceIsSavedAndRead()
 {
     app::settings::setStoredBackendKind(QStringLiteral("belka"));
     QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("belka"));
@@ -125,14 +142,14 @@ void TstSettingsDialog::storedChoiceIsSavedAndRead()
     QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("herdr"));
 }
 
-void TstSettingsDialog::invalidStoredValueFallsBackToBelka()
+void TstSettingsView::invalidStoredValueFallsBackToBelka()
 {
     QSettings raw(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     raw.setValue(QStringLiteral("backend/kind"), QStringLiteral("xyz"));
     QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("belka"));
 }
 
-void TstSettingsDialog::environmentOverridesStoredChoice()
+void TstSettingsView::environmentOverridesStoredChoice()
 {
     app::settings::setStoredBackendKind(QStringLiteral("herdr"));
     qputenv("BELKA_BACKEND", "belka");
@@ -143,14 +160,14 @@ void TstSettingsDialog::environmentOverridesStoredChoice()
     QVERIFY(!belka->isConnected());
 }
 
-void TstSettingsDialog::invalidEnvironmentValueIsIgnored()
+void TstSettingsView::invalidEnvironmentValueIsIgnored()
 {
     app::settings::setStoredBackendKind(QStringLiteral("belka"));
     qputenv("BELKA_BACKEND", "outro");
     QCOMPARE(app::settings::backendKind(), QStringLiteral("belka"));
 }
 
-void TstSettingsDialog::factoryBuildsBackendForKind()
+void TstSettingsView::factoryBuildsBackendForKind()
 {
     std::unique_ptr<backend::AgentBackend> herdr(app::createBackend(QStringLiteral("herdr"), nullptr));
     QCOMPARE(herdr->name(), QStringLiteral("herdr"));
@@ -158,9 +175,9 @@ void TstSettingsDialog::factoryBuildsBackendForKind()
     QCOMPARE(belka->name(), QStringLiteral("belka"));
 }
 
-void TstSettingsDialog::splashBoxIsOnByDefaultAndStoresChoice()
+void TstSettingsView::splashBoxIsOnByDefaultAndStoresChoice()
 {
-    app::SettingsDialog dialog(nullptr);
+    app::SettingsView dialog(nullptr);
     QCheckBox* box = checkBoxWithText(&dialog, kSplashText);
     QVERIFY(box);
     QVERIFY(box->isChecked());
@@ -173,24 +190,24 @@ void TstSettingsDialog::splashBoxIsOnByDefaultAndStoresChoice()
     QCOMPARE(raw.value(QStringLiteral("appearance/splash")).toBool(), true);
 }
 
-void TstSettingsDialog::importButtonAppearsOnlyWithBelkaBackend()
+void TstSettingsView::importButtonAppearsOnlyWithBelkaBackend()
 {
-    app::SettingsDialog withoutBackend(nullptr);
+    app::SettingsView withoutBackend(nullptr);
     QPushButton* absent = buttonWithText(&withoutBackend, kImportText);
     QVERIFY(absent);
     QVERIFY(absent->isHidden());
 
     FakeBelkaBackend belka;
-    app::SettingsDialog withBackend(&belka, nullptr);
+    app::SettingsView withBackend(&belka, nullptr);
     QPushButton* shown = buttonWithText(&withBackend, kImportText);
     QVERIFY(shown);
     QVERIFY(!shown->isHidden());
 }
 
-void TstSettingsDialog::importButtonFollowsBackendConnection()
+void TstSettingsView::importButtonFollowsBackendConnection()
 {
     FakeBelkaBackend belka;
-    app::SettingsDialog dialog(&belka, nullptr);
+    app::SettingsView dialog(&belka, nullptr);
     QPushButton* button = buttonWithText(&dialog, kImportText);
     QVERIFY(button);
     QVERIFY(!button->isEnabled());
@@ -202,9 +219,9 @@ void TstSettingsDialog::importButtonFollowsBackendConnection()
     QVERIFY(!button->isEnabled());
 }
 
-void TstSettingsDialog::sectionsListShowsThreeSections()
+void TstSettingsView::sectionsListShowsThreeSections()
 {
-    app::SettingsDialog dialog(nullptr);
+    app::SettingsView dialog(nullptr);
     QListWidget* sections = dialog.findChild<QListWidget*>();
     QVERIFY(sections);
     QCOMPARE(sections->count(), 3);
@@ -213,15 +230,48 @@ void TstSettingsDialog::sectionsListShowsThreeSections()
     QCOMPARE(sections->item(2)->text(), QStringLiteral("Agentes e MCP"));
 }
 
-void TstSettingsDialog::lastSectionIsRemembered()
+void TstSettingsView::lastSectionIsRemembered()
 {
     {
-        app::SettingsDialog dialog(nullptr);
+        app::SettingsView dialog(nullptr);
         dialog.findChild<QListWidget*>()->setCurrentRow(2);
     }
-    app::SettingsDialog reopened(nullptr);
+    app::SettingsView reopened(nullptr);
     QCOMPARE(reopened.findChild<QListWidget*>()->currentRow(), 2);
 }
 
-QTEST_MAIN(TstSettingsDialog)
-#include "tst_settingsdialog.moc"
+void TstSettingsView::escapeRequestsBack()
+{
+    app::SettingsView view(nullptr);
+    view.resize(900, 600);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowActive(&view));
+
+    QSignalSpy back(&view, &app::SettingsView::backRequested);
+    QTest::keyClick(&view, Qt::Key_Escape);
+    QCOMPARE(back.count(), 1);
+}
+
+void TstSettingsView::showReloadsServerStatus()
+{
+    FakeBelkaBackend belka;
+    app::SettingsView view(&belka, nullptr);
+    QLabel* status = labelWithText(&view, QStringLiteral("Servidor da Belka: desconectado"));
+    QVERIFY(status);
+
+    belka.setConnectedSilently(true);
+    view.show();
+    QCOMPARE(status->text(), QStringLiteral("Servidor da Belka: conectado"));
+}
+
+void TstSettingsView::showSectionSelectsRow()
+{
+    app::SettingsView view(nullptr);
+    view.showSection(1);
+    QCOMPARE(view.findChild<QListWidget*>()->currentRow(), 1);
+    view.showSection(99);
+    QCOMPARE(view.findChild<QListWidget*>()->currentRow(), 2);
+}
+
+QTEST_MAIN(TstSettingsView)
+#include "tst_settingsview.moc"

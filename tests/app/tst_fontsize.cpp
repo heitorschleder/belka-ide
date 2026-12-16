@@ -17,7 +17,7 @@ private slots:
     void initTestCase();
     void defaultIsSmall();
     void largeScalesFontsAndEmitsOnce();
-    void settingsButtonEmitsSignal();
+    void settingsButtonSelectsSettingsTool();
 
 private:
     QTemporaryDir m_dir;
@@ -54,7 +54,7 @@ void TstFontSize::largeScalesFontsAndEmitsOnce()
     theme::setFontSize(theme::FontSize::Small);
 }
 
-void TstFontSize::settingsButtonEmitsSignal()
+void TstFontSize::settingsButtonSelectsSettingsTool()
 {
     ToolRail rail;
     QToolButton* settings = nullptr;
@@ -65,11 +65,18 @@ void TstFontSize::settingsButtonEmitsSignal()
         }
     }
     QVERIFY(settings != nullptr);
-    QVERIFY(!settings->isCheckable());
+    QVERIFY(settings->isCheckable());
 
-    QSignalSpy spy(&rail, &ToolRail::settingsRequested);
+    int selections = 0;
+    ToolRail::Tool selected = ToolRail::Tool::Console;
+    QObject::connect(&rail, &ToolRail::toolSelected, &rail, [&](ToolRail::Tool tool) {
+        ++selections;
+        selected = tool;
+    });
     QTest::mouseClick(settings, Qt::LeftButton);
-    QCOMPARE(spy.count(), 1);
+    QCOMPARE(selections, 1);
+    QCOMPARE(selected, ToolRail::Tool::Settings);
+    QVERIFY(settings->isChecked());
 }
 
 QTEST_MAIN(TstFontSize)

@@ -1,7 +1,7 @@
 #include "app/mcpsetup.h"
 #include "app/namedialog.h"
 #include "app/newagentdialog.h"
-#include "app/settingsdialog.h"
+#include "app/settingsview.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -188,7 +188,7 @@ void TstMcpSetup::hooksSnippetNamesTheServer()
 
 void TstMcpSetup::missingMcpBinaryIsWarned()
 {
-    SettingsDialog dialog(nullptr);
+    SettingsView dialog(nullptr);
     QLabel* warning = labelWithText(&dialog, QStringLiteral("belka-mcp ainda não instalado"));
     QVERIFY(warning);
     QVERIFY(!warning->isHidden());
@@ -211,7 +211,7 @@ void TstMcpSetup::configureNowRunsClaudeAddWithoutShell()
     const QString log = makeFakeClaude(fake.path());
     qputenv("PATH", (fake.path() + QStringLiteral("/bin")).toUtf8());
 
-    SettingsDialog dialog(nullptr);
+    SettingsView dialog(nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(labelWithText(&dialog, QStringLiteral("Configurado")) != nullptr, 5000);
 
     QPushButton* configure = buttonWithText(&dialog, QStringLiteral("Configurar agora"));
@@ -230,7 +230,7 @@ void TstMcpSetup::claudeMissingDisablesConfiguration()
     QVERIFY(empty.isValid());
     qputenv("PATH", empty.path().toUtf8());
 
-    SettingsDialog dialog(nullptr);
+    SettingsView dialog(nullptr);
     QVERIFY(labelWithText(&dialog, QStringLiteral("Claude Code não encontrado")));
     QPushButton* configure = buttonWithText(&dialog, QStringLiteral("Configurar agora"));
     QVERIFY(configure);
@@ -248,7 +248,7 @@ void TstMcpSetup::screenshotsWhenRequested()
     makeFakeClaude(fake.path());
     qputenv("PATH", (fake.path() + QStringLiteral("/bin")).toUtf8());
 
-    SettingsDialog dialog(nullptr);
+    SettingsView dialog(nullptr);
     dialog.resize(640, 400);
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));

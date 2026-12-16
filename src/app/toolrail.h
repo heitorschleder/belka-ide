@@ -10,7 +10,7 @@ class ToolRail : public QWidget {
     Q_OBJECT
 
 public:
-    enum class Tool { Console = 0, Git = 1, Channel = 2, Board = 3 };
+    enum class Tool { Console = 0, Git = 1, Channel = 2, Board = 3, Settings = 4 };
 
     explicit ToolRail(QWidget* parent = nullptr);
     ~ToolRail() override;
@@ -22,7 +22,6 @@ public:
 
 signals:
     void toolSelected(belka::app::ToolRail::Tool tool);
-    void settingsRequested();
 
 private:
     struct Private;

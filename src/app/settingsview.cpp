@@ -1,8 +1,7 @@
-#include "settingsdialog.h"
+#include "settingsview.h"
 
 #include "theme.h"
 
-#include "app/dialogframe.h"
 #include "app/importdialog.h"
 #include "app/mcpsetup.h"
 #include "backend/agentbackend.h"
@@ -15,7 +14,10 @@
 #include <QTextOption>
 #include <QGuiApplication>
 #include <QClipboard>
+#include <QKeySequence>
 #include <QPlainTextEdit>
+#include <QShortcut>
+#include <QShowEvent>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QHBoxLayout>
@@ -76,11 +78,12 @@ QString backendKind()
 
 namespace {
 
-constexpr int kMargin = 20;
+constexpr int kMargin = 24;
+constexpr int kPageWidth = 760;
 
-constexpr int kSectionsWidth = 180;
+constexpr int kSectionsWidth = 200;
 constexpr int kSnippetMaxLines = 14;
-constexpr int kSnippetTextWidth = 400;
+constexpr int kSnippetTextWidth = 720;
 constexpr int kSnippetPadding = 16;
 constexpr int kClaudeOutputHeight = 96;
 constexpr int kClaudeCheckMs = 5000;
@@ -96,11 +99,23 @@ QWidget* pageTitle(const QString& text, QWidget* parent)
 
 QWidget* withScroll(QWidget* page)
 {
+    page->setMaximumWidth(kPageWidth);
+
+    auto* row = new QWidget;
+    row->setObjectName(QStringLiteral("settingsContent"));
+    row->setAttribute(Qt::WA_StyledBackground);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(page, 1);
+    layout->addStretch(0);
+
     auto* scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    scroll->viewport()->setAutoFillBackground(false);
-    scroll->setWidget(page);
+    scroll->viewport()->setObjectName(QStringLiteral("settingsContent"));
+    scroll->viewport()->setAttribute(Qt::WA_StyledBackground);
+    scroll->setStyleSheet(QStringLiteral("QScrollArea, QWidget#settingsContent { background: #1E2127; border: none; }"));
+    scroll->setWidget(row);
     return scroll;
 }
 
@@ -240,24 +255,30 @@ QPushButton* makeSegment(const QString& text, QWidget* parent)
 
 }
 
-SettingsDialog::SettingsDialog(QWidget* parent) : SettingsDialog(nullptr, parent) {}
+SettingsView::SettingsView(QWidget* parent) : SettingsView(nullptr, parent) {}
 
-SettingsDialog::SettingsDialog(backend::AgentBackend* backend, QWidget* parent)
-    : QDialog(parent), m_backend(backend)
+SettingsView::SettingsView(backend::AgentBackend* backend, QWidget* parent)
+    : QWidget(parent), m_backend(backend)
 {
     build();
 }
 
-void SettingsDialog::build()
+void SettingsView::build()
 {
-    setWindowTitle(QStringLiteral("Configurações"));
     setFont(theme::uiFont(10));
+    setObjectName(QStringLiteral("settingsView"));
+    setAttribute(Qt::WA_StyledBackground);
+    setStyleSheet(QStringLiteral(
+        "#settingsView { background: #1E2127; }"
+        "QPushButton { color: #C8CCD4; background: #3C3F41; border: none; border-radius: 4px; padding: 5px 14px; }"
+        "QPushButton:hover { background: #4A4E55; }"
+        "QPushButton:disabled { color: #7F8691; background: #35383D; }"));
 
     m_sections = new QListWidget(this);
     m_sections->setFixedWidth(kSectionsWidth);
     m_sections->setFrameShape(QFrame::NoFrame);
     m_sections->setStyleSheet(QStringLiteral(
-        "QListWidget { background: #25272B; color: #C8CCD4; outline: 0; }"
+        "QListWidget { background: #1E2127; color: #C8CCD4; outline: 0; }"
         "QListWidget::item { padding: 8px 14px; }"
         "QListWidget::item:selected { background: #343B47; color: #FFFFFF; }"));
     m_sections->addItem(QStringLiteral("Aparência"));
@@ -275,31 +296,42 @@ void SettingsDialog::build()
     });
     m_sections->setCurrentRow(std::clamp(storedSection(), 0, m_sections->count() - 1));
 
-    auto* body = new QHBoxLayout;
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(0);
-    body->addWidget(m_sections);
-    body->addWidget(m_pages, 1);
+    auto* back = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    back->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(back, &QShortcut::activated, this, &SettingsView::backRequested);
 
-    auto* footer = new QHBoxLayout;
-    footer->setContentsMargins(kMargin, 12, kMargin, kMargin);
-    footer->addStretch(1);
-    auto* close = new QPushButton(QStringLiteral("Fechar"), this);
-    close->setObjectName(QStringLiteral("primary"));
-    close->setDefault(true);
-    connect(close, &QPushButton::clicked, this, &QDialog::accept);
-    footer->addWidget(close);
-
-    auto* root = new QVBoxLayout(this);
+    auto* root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
-    root->addLayout(body, 1);
-    root->addLayout(footer);
-
-    applyDialogFrame(this, DialogSizing::Resizable, QStringLiteral("settings"));
+    root->addWidget(m_sections);
+    root->addWidget(m_pages, 1);
 }
 
-QWidget* SettingsDialog::buildAppearancePage()
+void SettingsView::showSection(int row)
+{
+    m_sections->setCurrentRow(std::clamp(row, 0, m_sections->count() - 1));
+}
+
+void SettingsView::refresh()
+{
+    refreshServerStatus();
+    refreshClaudeStatus();
+    refreshMcpStatus();
+
+    const bool belkaActive = m_backend && m_backend->name() == QLatin1String("belka");
+    m_importButton->setVisible(belkaActive);
+    m_importButton->setEnabled(belkaActive && m_backend->isConnected());
+    m_shutdown->setVisible(m_backend && settings::storedBackendKind() == QLatin1String("belka"));
+}
+
+void SettingsView::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    refresh();
+    m_sections->setFocus(Qt::OtherFocusReason);
+}
+
+QWidget* SettingsView::buildAppearancePage()
 {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
@@ -352,7 +384,7 @@ QWidget* SettingsDialog::buildAppearancePage()
     return page;
 }
 
-QWidget* SettingsDialog::buildServerPage()
+QWidget* SettingsView::buildServerPage()
 {
     auto* page = new QWidget;
     auto* root = new QVBoxLayout(page);
@@ -375,19 +407,19 @@ QWidget* SettingsDialog::buildServerPage()
     root->addWidget(hint);
 
     auto* serverRow = new QHBoxLayout;
-    auto* importButton = new QPushButton(QStringLiteral("Importar do herdr…"), page);
-    importButton->setCursor(Qt::PointingHandCursor);
+    m_importButton = new QPushButton(QStringLiteral("Importar do herdr…"), page);
+    m_importButton->setCursor(Qt::PointingHandCursor);
     const bool belkaActive = m_backend && m_backend->name() == QLatin1String("belka");
-    importButton->setVisible(belkaActive);
-    importButton->setEnabled(belkaActive && m_backend->isConnected());
+    m_importButton->setVisible(belkaActive);
+    m_importButton->setEnabled(belkaActive && m_backend->isConnected());
     if (belkaActive) {
-        connect(m_backend, &backend::AgentBackend::connectedChanged, importButton,
-                [importButton](bool connected) { importButton->setEnabled(connected); });
+        connect(m_backend, &backend::AgentBackend::connectedChanged, m_importButton,
+                [importButton = m_importButton](bool connected) { importButton->setEnabled(connected); });
     }
-    connect(importButton, &QPushButton::clicked, this, [this, importButton] {
-        importFromHerdr(this, m_backend, importButton);
+    connect(m_importButton, &QPushButton::clicked, this, [this] {
+        importFromHerdr(this, m_backend, m_importButton);
     });
-    serverRow->addWidget(importButton);
+    serverRow->addWidget(m_importButton);
 
     m_shutdown = new QPushButton(QStringLiteral("Encerrar servidor"), page);
     m_shutdown->setCursor(Qt::PointingHandCursor);
@@ -407,7 +439,7 @@ QWidget* SettingsDialog::buildServerPage()
     return page;
 }
 
-QWidget* SettingsDialog::buildAgentsPage()
+QWidget* SettingsView::buildAgentsPage()
 {
     auto* page = new QWidget;
     auto* root = new QVBoxLayout(page);
@@ -415,37 +447,29 @@ QWidget* SettingsDialog::buildAgentsPage()
     root->setSpacing(10);
     root->addWidget(pageTitle(QStringLiteral("Agentes e MCP"), page));
 
-    auto* serverStatus = new QLabel(page);
-    const auto refreshServer = [this, serverStatus] {
-        const bool connected = m_backend && m_backend->name() == QLatin1String("belka") && m_backend->isConnected();
-        serverStatus->setText(connected ? QStringLiteral("Servidor da Belka: conectado")
-                                        : QStringLiteral("Servidor da Belka: desconectado"));
-        serverStatus->setStyleSheet(connected ? QStringLiteral("color: #73BD79;")
-                                              : QStringLiteral("color: #8A919C;"));
-    };
-    refreshServer();
+    m_serverStatus = new QLabel(page);
     if (m_backend) {
-        connect(m_backend, &backend::AgentBackend::connectedChanged, serverStatus,
-                [refreshServer](bool) { refreshServer(); });
+        connect(m_backend, &backend::AgentBackend::connectedChanged, this, [this](bool) { refreshServerStatus(); });
     }
-    root->addWidget(serverStatus);
+    refreshServerStatus();
+    root->addWidget(m_serverStatus);
 
-    const mcp::Launcher launcher = mcp::launcher();
-    auto* mcpLine = new QLabel(QStringLiteral("MCP: %1").arg(mcp::commandText(launcher)), page);
-    mcpLine->setWordWrap(true);
-    mcpLine->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    root->addWidget(mcpLine);
+    m_mcpLine = new QLabel(page);
+    m_mcpLine->setWordWrap(true);
+    m_mcpLine->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    root->addWidget(m_mcpLine);
 
-    auto* missing = new QLabel(QStringLiteral("belka-mcp ainda não instalado"), page);
-    missing->setStyleSheet(QStringLiteral("color: #E5A23B;"));
-    missing->setVisible(!mcp::isInstalled(launcher));
-    root->addWidget(missing);
+    m_mcpMissing = new QLabel(QStringLiteral("belka-mcp ainda não instalado"), page);
+    m_mcpMissing->setStyleSheet(QStringLiteral("color: #E5A23B;"));
+    root->addWidget(m_mcpMissing);
+    refreshMcpStatus();
 
     auto* tabs = new QTabWidget(page);
     tabs->setStyleSheet(QStringLiteral(
         "QTabWidget::pane { border: 1px solid #3C3E42; }"
         "QTabBar::tab { background: #262A31; color: #C8CCD4; padding: 6px 14px; }"
         "QTabBar::tab:selected { background: #4A5466; }"));
+    const mcp::Launcher launcher = mcp::launcher();
     tabs->addTab(buildClaudeTab(tabs), QStringLiteral("Claude Code"));
     tabs->addTab(snippetBlock(QStringLiteral("Cole este trecho em ~/.codex/config.toml:"),
                               mcp::codexSnippet(launcher), tabs),
@@ -475,7 +499,7 @@ QWidget* SettingsDialog::buildAgentsPage()
     return page;
 }
 
-QWidget* SettingsDialog::buildClaudeTab(QWidget* parent)
+QWidget* SettingsView::buildClaudeTab(QWidget* parent)
 {
     QWidget* block = snippetBlock(QStringLiteral("Rode este comando uma vez, ou use Configurar agora. Ele vale "
                                                  "para todos os seus projetos."),
@@ -502,7 +526,25 @@ QWidget* SettingsDialog::buildClaudeTab(QWidget* parent)
     return block;
 }
 
-void SettingsDialog::refreshClaudeStatus()
+void SettingsView::refreshServerStatus()
+{
+    if (!m_serverStatus)
+        return;
+    const bool connected = m_backend && m_backend->name() == QLatin1String("belka") && m_backend->isConnected();
+    m_serverStatus->setText(connected ? QStringLiteral("Servidor da Belka: conectado")
+                                      : QStringLiteral("Servidor da Belka: desconectado"));
+    m_serverStatus->setStyleSheet(connected ? QStringLiteral("color: #73BD79;")
+                                            : QStringLiteral("color: #8A919C;"));
+}
+
+void SettingsView::refreshMcpStatus()
+{
+    const mcp::Launcher launcher = mcp::launcher();
+    m_mcpLine->setText(QStringLiteral("MCP: %1").arg(mcp::commandText(launcher)));
+    m_mcpMissing->setVisible(!mcp::isInstalled(launcher));
+}
+
+void SettingsView::refreshClaudeStatus()
 {
     if (QStandardPaths::findExecutable(QStringLiteral("claude")).isEmpty()) {
         m_claudeStatus->setText(QStringLiteral("Claude Code não encontrado"));
@@ -511,7 +553,7 @@ void SettingsDialog::refreshClaudeStatus()
     }
     m_configureClaude->setEnabled(true);
     m_claudeStatus->setText(QStringLiteral("Verificando…"));
-    const QPointer<SettingsDialog> self(this);
+    const QPointer<SettingsView> self(this);
     mcp::runCommand(QStringLiteral("claude"),
                     {QStringLiteral("mcp"), QStringLiteral("get"), QStringLiteral("belka")}, kClaudeCheckMs,
                     [self](const mcp::CommandResult& result) {
@@ -521,13 +563,13 @@ void SettingsDialog::refreshClaudeStatus()
                     });
 }
 
-void SettingsDialog::addClaudeServer()
+void SettingsView::addClaudeServer()
 {
     const QStringList args = mcp::claudeAddArguments(mcp::launcher());
     m_configureClaude->setEnabled(false);
     m_claudeOutput->setPlainText(QStringLiteral("Executando: claude %1").arg(args.join(QLatin1Char(' '))));
     m_claudeOutput->setVisible(true);
-    const QPointer<SettingsDialog> self(this);
+    const QPointer<SettingsView> self(this);
     mcp::runCommand(QStringLiteral("claude"), args, kClaudeAddMs, [self](const mcp::CommandResult& result) {
         if (!self)
             return;
@@ -538,7 +580,7 @@ void SettingsDialog::addClaudeServer()
     });
 }
 
-void SettingsDialog::confirmShutdown()
+void SettingsView::confirmShutdown()
 {
     const QString title = QStringLiteral("Encerrar servidor");
     const auto answer = QMessageBox::question(this, title,
@@ -546,7 +588,7 @@ void SettingsDialog::confirmShutdown()
                                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes)
         return;
-    QPointer<SettingsDialog> guard(this);
+    QPointer<SettingsView> guard(this);
     m_backend->shutdownServer([guard, title](bool ok, const QString&, const QString& error) {
         if (!ok && guard)
             QMessageBox::warning(guard, title, error);

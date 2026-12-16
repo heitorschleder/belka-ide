@@ -5,7 +5,7 @@
 #include "consoleview.h"
 #include "frameless.h"
 #include "icons.h"
-#include "settingsdialog.h"
+#include "settingsview.h"
 #include "toolrail.h"
 #include "topbar.h"
 #include "gittoolview.h"
@@ -176,6 +176,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_board->setBackend(m_backend);
     m_board->setSnapshot(m_backend->snapshot());
     m_tools->addWidget(m_board);
+    m_settings = new SettingsView(m_backend, nullptr);
+    m_tools->addWidget(m_settings);
     body->addWidget(m_tools, 1);
     body->setContentsMargins(0, 0, theme::islandGap, 0);
     outer->addLayout(body, 1);
@@ -201,6 +203,9 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::showTool(Tool tool)
 {
+    if (tool == Tool::Settings && m_tool != Tool::Settings)
+        m_toolBeforeSettings = m_tool;
+    m_tool = tool;
     const int index = static_cast<int>(tool);
     m_tools->setCurrentIndex(index);
     m_rail->setCurrent(static_cast<ToolRail::Tool>(index));
@@ -575,7 +580,7 @@ void MainWindow::connectChrome()
     connect(m_topBar, &TopBar::minimizeRequested, this, &QWidget::showMinimized);
     connect(m_topBar, &TopBar::maximizeToggled, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
     connect(m_topBar, &TopBar::closeRequested, this, &QWidget::close);
-    connect(m_rail, &ToolRail::settingsRequested, this, [this] { SettingsDialog(m_backend, this).exec(); });
+    connect(m_settings, &SettingsView::backRequested, this, [this] { showTool(m_toolBeforeSettings); });
     connect(m_git, &GitToolView::backToConsoleRequested, this, [this](const QString& paneId) {
         showTool(Tool::Console);
         if (!paneId.isEmpty())

@@ -38,6 +38,7 @@ icons::Icon iconFor(ToolRail::Tool tool)
     case ToolRail::Tool::Git: return icons::Icon::GitCompare;
     case ToolRail::Tool::Channel: return icons::Icon::Message;
     case ToolRail::Tool::Board: return icons::Icon::Board;
+    case ToolRail::Tool::Settings: return icons::Icon::Settings;
     }
     return icons::Icon::Terminal;
 }
@@ -49,6 +50,7 @@ QString labelFor(ToolRail::Tool tool)
     case ToolRail::Tool::Git: return QStringLiteral("Git");
     case ToolRail::Tool::Channel: return QStringLiteral("Canal");
     case ToolRail::Tool::Board: return QStringLiteral("Quadro");
+    case ToolRail::Tool::Settings: return QStringLiteral("Configurações");
     }
     return {};
 }
@@ -119,8 +121,7 @@ private:
 
 struct ToolRail::Private {
     Tool current = Tool::Console;
-    std::array<ToolButton*, 4> buttons{};
-    QToolButton* settingsButton = nullptr;
+    std::array<ToolButton*, 5> buttons{};
     QButtonGroup group;
 };
 
@@ -135,9 +136,12 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Privat
     layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
     layout->setSpacing(kSpacing);
 
-    const std::array<Tool, 4> tools{Tool::Console, Tool::Git, Tool::Channel, Tool::Board};
+    const std::array<Tool, 5> tools{Tool::Console, Tool::Git, Tool::Channel, Tool::Board, Tool::Settings};
     for (const Tool tool : tools) {
         const int index = static_cast<int>(tool);
+        if (tool == Tool::Settings) {
+            layout->addStretch(1);
+        }
         auto* button = new ToolButton(this);
         button->setCheckable(true);
         button->setToolTip(labelFor(tool));
@@ -159,18 +163,6 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Privat
         });
     }
     d->group.setExclusive(true);
-    layout->addStretch(1);
-
-    d->settingsButton = new QToolButton(this);
-    d->settingsButton->setToolTip(QStringLiteral("Configurações"));
-    d->settingsButton->setFixedSize(kButtonSize, kButtonSize);
-    d->settingsButton->setIconSize(QSize(kIconSize, kIconSize));
-    d->settingsButton->setIcon(icons::icon(icons::Icon::Settings, kIconIdle, kIconSize));
-    d->settingsButton->setStyleSheet(QStringLiteral(
-        "QToolButton { border: none; border-radius: 6px; background: transparent; }"
-        "QToolButton:hover { background: #393B40; }"));
-    layout->addWidget(d->settingsButton);
-    connect(d->settingsButton, &QToolButton::clicked, this, &ToolRail::settingsRequested);
 
     setCurrent(Tool::Console);
 
