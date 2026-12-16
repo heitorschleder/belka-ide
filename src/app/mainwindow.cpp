@@ -743,10 +743,13 @@ void MainWindow::createSpace()
     if (dialog.exec() != QDialog::Accepted || label->text().trimmed().isEmpty())
         return;
 
-    m_backend->createSpace(label->text().trimmed(), folder->text(), [this](bool ok, const QString&, const QString& error) {
+    m_backend->createSpace(label->text().trimmed(), folder->text(),
+                           [this](bool ok, const QString& id, const QString& error) {
+        if (ok)
+            m_console->selectWorkspace(id);
         showStatus(ok ? QStringLiteral("Space criado")
-                                    : QStringLiteral("Falha ao criar o space: %1").arg(error),
-                                 kStatusMessageMs);
+                      : QStringLiteral("Falha ao criar o space: %1").arg(error),
+                   kStatusMessageMs);
     });
 }
 
