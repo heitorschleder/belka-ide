@@ -85,6 +85,7 @@ signals:
     void noteChanged(const belka::protocol::Note& note);
     void noteDone(const QString& noteId, const QString& boardId, const QString& title, const QString& byTerminalId);
     void connectedChanged(bool connected);
+    void serverOutdated(const QString& detail);
     void snapshotChanged();
     void agentStatusChanged(const QString& paneId, belka::herdr::AgentStatus status);
     void errorOccurred(const QString& message);

@@ -5,6 +5,7 @@
 #include "server/terminalsession.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -18,6 +19,12 @@ namespace belka::server {
 namespace {
 
 using Response = Result<QJsonObject>;
+
+QDateTime& startedAtUtc()
+{
+    static QDateTime startedAt;
+    return startedAt;
+}
 
 Response fail(const QString& code, const QString& message)
 {
@@ -249,7 +256,9 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
     if (method == QLatin1String("server.info")) {
         return ok({{QStringLiteral("version"), QLatin1String(kServerVersion)},
                    {QStringLiteral("protocol"), protocol::kVersion},
-                   {QStringLiteral("pid"), static_cast<int>(QCoreApplication::applicationPid())}});
+                   {QStringLiteral("pid"), static_cast<int>(QCoreApplication::applicationPid())},
+                   {QStringLiteral("executable"), QCoreApplication::applicationFilePath()},
+                   {QStringLiteral("startedAt"), startedAtUtc().toString(Qt::ISODateWithMs)}});
     }
     if (method == QLatin1String("server.shutdown")) {
         state.shutdown();
@@ -401,6 +410,7 @@ bool ControlServer::start(const QString& socketPath, QString* errorMessage)
         *errorMessage = m_server.errorString();
         return false;
     }
+    startedAtUtc() = QDateTime::currentDateTimeUtc();
     return true;
 }
 
