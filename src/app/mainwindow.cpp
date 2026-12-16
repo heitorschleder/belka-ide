@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include "activityview.h"
+#include "agentinstructions.h"
 #include "closespacedialog.h"
 #include "boardview.h"
 #include "consoleview.h"
@@ -287,6 +288,7 @@ void MainWindow::connectHerdr()
         refreshAgentWorktrees(m_console->currentWorkspaceId());
         scanWorktrees();
         updateGitTargets();
+        updateSpaceControls();
     });
     connect(m_console, &ConsoleView::currentAgentChanged, this, [this] { updateTopBar(); });
     connect(m_console, &ConsoleView::currentWorkspaceChanged, this, [this] {
@@ -359,6 +361,14 @@ void MainWindow::connectReview()
     connect(m_sender, &review::ReviewSender::finished, this,
             [this](bool, const QString& message) { showStatus(message, kStatusMessageMs); });
     connect(m_git, &GitToolView::addWorktreeRequested, this, &MainWindow::addWorktree);
+    connect(m_git, &GitToolView::setWorktreePromptRequested, this, [this](const QString& paneId) {
+        m_backend->prompt(paneId, agentinstructions::promptText(), [this](bool ok, const QString&, const QString& error) {
+            if (!ok)
+                showStatus(QStringLiteral("Falha ao enviar ao agente: %1").arg(error), kStatusMessageMs);
+        });
+        showTool(Tool::Console);
+        m_console->selectAgent(paneId);
+    });
     connect(m_git, &GitToolView::clearWorktreeRequested, this, &MainWindow::clearWorktree);
 }
 
@@ -371,6 +381,7 @@ void MainWindow::onSnapshotChanged()
     updateTopBar();
     syncAgentWorktrees();
     scanWorktrees();
+    updateSpaceControls();
     if (!m_pendingAgentPane.isEmpty() && m_backend->snapshot().findAgent(m_pendingAgentPane)) {
         m_console->selectAgent(m_pendingAgentPane);
         m_pendingAgentPane.clear();
@@ -508,6 +519,24 @@ void MainWindow::updateGitTargets()
         return (a.changedFiles > 0) > (b.changedFiles > 0);
     });
     m_git->setTargets(targets);
+}
+
+void MainWindow::updateSpaceControls()
+{
+    const QString workspaceId = m_console->currentWorkspaceId();
+    const herdr::Snapshot& snapshot = m_backend->snapshot();
+    QList<PromptAgent> agents;
+    for (const herdr::Agent& agent : snapshot.agents) {
+        if (agent.workspaceId == workspaceId)
+            agents.append({agent.paneId, agent.title, agent.status == herdr::AgentStatus::Blocked});
+    }
+    m_git->setPromptAgents(agents);
+    QString folder;
+    for (const herdr::Workspace& workspace : snapshot.workspaces) {
+        if (workspace.id == workspaceId)
+            folder = workspace.cwd;
+    }
+    m_settings->setSpaceFolder(folder);
 }
 
 QString MainWindow::primaryWorktree(const QString& terminalId) const

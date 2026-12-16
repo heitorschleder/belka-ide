@@ -76,6 +76,7 @@ private:
     void publishWorktrees();
     void updateTopBar();
     void updateGitTargets();
+    void updateSpaceControls();
     QString primaryWorktree(const QString& terminalId) const;
     QString terminalOfWorktree(const QString& worktree) const;
     QString ownerName(const QString& worktree) const;

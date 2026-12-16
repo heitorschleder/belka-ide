@@ -4,13 +4,17 @@
 #include "diff/unifieddiffview.h"
 #include "git/documentbuilder.h"
 #include "git/repository.h"
+#include "agentinstructions.h"
 #include "icons.h"
 #include "island.h"
 #include "theme.h"
 
 #include <QAction>
 #include <QButtonGroup>
+#include <QClipboard>
+#include <QComboBox>
 #include <QCursor>
+#include <QGuiApplication>
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFontMetrics>
@@ -816,6 +820,12 @@ struct GitToolView::Private {
     QLabel* emptyTitle = nullptr;
     QLabel* emptyCommand = nullptr;
     QPushButton* emptyAddButton = nullptr;
+    QWidget* promptRow = nullptr;
+    QComboBox* promptAgentBox = nullptr;
+    QPushButton* sendPromptButton = nullptr;
+    QPushButton* copyPromptButton = nullptr;
+    QLabel* promptHint = nullptr;
+    QList<PromptAgent> promptAgents;
     ElidedLabel* branchLabel = nullptr;
     QLabel* worktreeLabel = nullptr;
     QTreeWidget* tree = nullptr;
@@ -1315,8 +1325,48 @@ struct GitToolView::Private {
         emptyTitle->setText(unsupported ? QStringLiteral("A revisão precisa do servidor da Belka.")
                                         : QStringLiteral("Nenhum agente informou a worktree em que está trabalhando."));
         emptyCommand->setVisible(!unsupported);
+        promptRow->setVisible(!unsupported);
         emptyAddButton->setVisible(!unsupported);
+        updatePromptControls();
         stack->setCurrentIndex(kEmptyView);
+    }
+
+    void rebuildPromptAgents(const QList<PromptAgent>& agents)
+    {
+        const QString previous = promptAgentBox->currentData().toString();
+        promptAgents = agents;
+        const QSignalBlocker blocker(promptAgentBox);
+        promptAgentBox->clear();
+        for (const PromptAgent& agent : agents) {
+            const QString label = agent.blocked ? QStringLiteral("%1 (bloqueado)").arg(agent.name) : agent.name;
+            promptAgentBox->addItem(label, agent.paneId);
+        }
+        const int restored = promptAgentBox->findData(previous);
+        if (restored >= 0)
+            promptAgentBox->setCurrentIndex(restored);
+        updatePromptControls();
+    }
+
+    const PromptAgent* selectedPromptAgent() const
+    {
+        const int index = promptAgentBox->currentIndex();
+        return index >= 0 && index < promptAgents.size() ? &promptAgents.at(index) : nullptr;
+    }
+
+    void updatePromptControls()
+    {
+        const PromptAgent* agent = selectedPromptAgent();
+        const bool canSend = agent && !agent->blocked;
+        promptAgentBox->setEnabled(!promptAgents.isEmpty());
+        sendPromptButton->setEnabled(canSend);
+        copyPromptButton->setEnabled(!unsupported);
+        QString hint;
+        if (promptAgents.isEmpty())
+            hint = QStringLiteral("Nenhum agente neste space.");
+        else if (agent && agent->blocked)
+            hint = QStringLiteral("Este agente está num diálogo de permissão. Responda no terminal dele antes.");
+        promptHint->setText(hint);
+        promptHint->setVisible(!hint.isEmpty());
     }
 
     bool sideActive() const
@@ -1645,10 +1695,32 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->emptyCommand->setAlignment(Qt::AlignCenter);
     d->emptyCommand->setTextInteractionFlags(Qt::TextSelectableByMouse);
     d->emptyAddButton = makeButton(QStringLiteral("Adicionar worktree…"), QStringLiteral("addWorktree"));
+    d->promptRow = new QWidget(d->emptyPage);
+    auto* promptLayout = new QHBoxLayout(d->promptRow);
+    promptLayout->setContentsMargins(0, 0, 0, 0);
+    d->promptAgentBox = new QComboBox(d->promptRow);
+    d->promptAgentBox->setObjectName(QStringLiteral("gitPromptAgent"));
+    d->sendPromptButton = makeButton(QStringLiteral("Enviar ao agente"), QStringLiteral("sendPrompt"));
+    d->copyPromptButton = makeButton(QStringLiteral("Copiar"), QStringLiteral("copyPrompt"));
+    promptLayout->addWidget(d->promptAgentBox, 1);
+    promptLayout->addWidget(d->sendPromptButton);
+    promptLayout->addWidget(d->copyPromptButton);
+    d->promptHint = makeLabel(QString(), true);
+    d->promptHint->setAlignment(Qt::AlignCenter);
+    d->promptHint->setWordWrap(true);
     emptyLayout->addWidget(d->emptyTitle);
     emptyLayout->addWidget(d->emptyCommand);
+    emptyLayout->addWidget(d->promptRow);
+    emptyLayout->addWidget(d->promptHint);
     emptyLayout->addWidget(d->emptyAddButton, 0, Qt::AlignHCenter);
     connect(d->emptyAddButton, &QPushButton::clicked, this, &GitToolView::addWorktreeRequested);
+    connect(d->promptAgentBox, &QComboBox::currentIndexChanged, this, [this] { d->updatePromptControls(); });
+    connect(d->sendPromptButton, &QPushButton::clicked, this, [this] {
+        if (const PromptAgent* agent = d->selectedPromptAgent(); agent && !agent->blocked)
+            emit setWorktreePromptRequested(agent->paneId);
+    });
+    connect(d->copyPromptButton, &QPushButton::clicked, this,
+            [] { QGuiApplication::clipboard()->setText(agentinstructions::promptText()); });
     d->stack->addWidget(d->emptyPage);
     areaLayout->addWidget(d->stack, 1);
 
@@ -1785,6 +1857,11 @@ void GitToolView::setTargets(const QList<ReviewTarget>& targets)
     } else {
         d->showNoTargets();
     }
+}
+
+void GitToolView::setPromptAgents(const QList<PromptAgent>& agents)
+{
+    d->rebuildPromptAgents(agents);
 }
 
 void GitToolView::setUnsupported(bool unsupported)

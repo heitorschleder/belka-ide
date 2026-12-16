@@ -33,6 +33,12 @@ struct ReviewTarget {
     int changedFiles = 0;
 };
 
+struct PromptAgent {
+    QString paneId;
+    QString name;
+    bool blocked = false;
+};
+
 class GitToolView : public QWidget {
     Q_OBJECT
 
@@ -49,6 +55,7 @@ public:
     void refresh();
     void setPendingCommentCount(int count);
     void setUnsupported(bool unsupported);
+    void setPromptAgents(const QList<PromptAgent>& agents);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -62,6 +69,7 @@ signals:
     void approveRequested(const QString& paneId);
     void addWorktreeRequested();
     void clearWorktreeRequested(const QString& worktree);
+    void setWorktreePromptRequested(const QString& paneId);
 
 private:
     struct Private;

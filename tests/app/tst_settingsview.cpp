@@ -1,11 +1,17 @@
+#include "app/agentinstructions.h"
 #include "app/island.h"
 #include "app/mainwindow.h"
 #include "app/mcpsetup.h"
 #include "app/settingsview.h"
 #include "backend/agentbackend.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QFile>
 #include <QLabel>
+#include <QMessageBox>
+#include <QTimer>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QScrollBar>
@@ -109,6 +115,9 @@ private slots:
     void escapeRequestsBack();
     void showReloadsServerStatus();
     void showSectionSelectsRow();
+    void instructionsInstallAndRemoveKeepRestOfFile();
+    void instructionsOutdatedBlockIsReplaced();
+    void instructionsSpaceTargetFollowsSpaceFolder();
     void usesTwoIslands();
     void rightTitleFollowsSection();
     void narrowWindowUsesOneColumn();
@@ -120,6 +129,18 @@ private slots:
 private:
     QTemporaryDir m_dir;
 };
+
+namespace {
+
+void confirmNextMessageBox()
+{
+    QTimer::singleShot(0, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Ok)->click();
+    });
+}
+
+}
 
 void TstSettingsView::initTestCase()
 {
@@ -399,6 +420,85 @@ void TstSettingsView::screenshotsWhenRequested()
         QTest::qWait(50);
         QVERIFY(view.grab().save(QStringLiteral("%1/83-secao-%2.png").arg(dir, names.at(row))));
     }
+}
+
+void TstSettingsView::instructionsInstallAndRemoveKeepRestOfFile()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("novo/AGENTS.md"));
+    app::SettingsView view(nullptr);
+    auto* target = view.findChild<QComboBox*>(QStringLiteral("instructionsTarget"));
+    auto* state = view.findChild<QLabel*>(QStringLiteral("instructionsState"));
+    auto* install = view.findChild<QPushButton*>(QStringLiteral("instructionsInstall"));
+    auto* remove = view.findChild<QPushButton*>(QStringLiteral("instructionsRemove"));
+    QVERIFY(target && state && install && remove);
+
+    QCOMPARE(state->text(), QStringLiteral("escolha o destino"));
+    QVERIFY(!install->isEnabled());
+    target->setEditText(path);
+    QCOMPARE(state->text(), QStringLiteral("não instalado"));
+    QVERIFY(!remove->isEnabled());
+
+    confirmNextMessageBox();
+    install->click();
+    QCOMPARE(state->text(), QStringLiteral("instalado"));
+    QCOMPARE(app::agentinstructions::blockState(app::agentinstructions::readFile(path)),
+             app::agentinstructions::BlockState::Installed);
+    QVERIFY(remove->isEnabled());
+
+    confirmNextMessageBox();
+    install->click();
+    QCOMPARE(app::agentinstructions::readFile(path).count(QStringLiteral("<!-- belka:begin -->")), 1);
+
+    confirmNextMessageBox();
+    remove->click();
+    QCOMPARE(state->text(), QStringLiteral("não instalado"));
+    QVERIFY(!app::agentinstructions::readFile(path).contains(QStringLiteral("belka:begin")));
+}
+
+void TstSettingsView::instructionsOutdatedBlockIsReplaced()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("AGENTS.md"));
+    const QString old = QStringLiteral("# Regras\n\n<!-- belka:begin -->\ntexto antigo\n<!-- belka:end -->\n");
+    QString error;
+    QVERIFY2(app::agentinstructions::writeFile(path, old, &error), qPrintable(error));
+
+    app::SettingsView view(nullptr);
+    auto* target = view.findChild<QComboBox*>(QStringLiteral("instructionsTarget"));
+    auto* state = view.findChild<QLabel*>(QStringLiteral("instructionsState"));
+    auto* install = view.findChild<QPushButton*>(QStringLiteral("instructionsInstall"));
+    QVERIFY(target && state && install);
+
+    target->setEditText(path);
+    QCOMPARE(state->text(), QStringLiteral("desatualizado"));
+    confirmNextMessageBox();
+    install->click();
+    QCOMPARE(state->text(), QStringLiteral("instalado"));
+    const QString content = app::agentinstructions::readFile(path);
+    QVERIFY(content.startsWith(QStringLiteral("# Regras\n\n")));
+    QVERIFY(!content.contains(QStringLiteral("texto antigo")));
+}
+
+void TstSettingsView::instructionsSpaceTargetFollowsSpaceFolder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    app::SettingsView view(nullptr);
+    auto* target = view.findChild<QComboBox*>(QStringLiteral("instructionsTarget"));
+    auto* state = view.findChild<QLabel*>(QStringLiteral("instructionsState"));
+    QVERIFY(target && state);
+
+    target->setCurrentIndex(target->findText(QStringLiteral("AGENTS.md na pasta do space atual")));
+    QCOMPARE(state->text(), QStringLiteral("escolha um space na Console"));
+    view.setSpaceFolder(dir.path());
+    QCOMPARE(state->text(), QStringLiteral("não instalado"));
+    confirmNextMessageBox();
+    view.findChild<QPushButton*>(QStringLiteral("instructionsInstall"))->click();
+    QVERIFY(QFile::exists(dir.filePath(QStringLiteral("AGENTS.md"))));
+    QCOMPARE(state->text(), QStringLiteral("instalado"));
 }
 
 QTEST_MAIN(TstSettingsView)

@@ -2,6 +2,7 @@
 
 #include "theme.h"
 
+#include "agentinstructions.h"
 #include "app/importdialog.h"
 #include "app/island.h"
 #include "app/mcpsetup.h"
@@ -10,6 +11,9 @@
 
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QFileDialog>
 #include <QFrame>
 #include <QFontMetrics>
 #include <QGridLayout>
@@ -89,6 +93,12 @@ constexpr int kTwoColumnsWidth = 1100;
 
 constexpr int kSectionsWidth = 200;
 constexpr int kSnippetMaxLines = 14;
+constexpr int kInstructionsPreviewHeight = 210;
+constexpr auto kInstructionsTargetKey = "agents/instructionsTarget";
+constexpr auto kSpaceTargetLabel = "AGENTS.md na pasta do space atual";
+constexpr auto kOtherTargetLabel = "Outro arquivo…";
+constexpr auto kSpaceTargetData = "space";
+constexpr auto kOtherTargetData = "other";
 constexpr int kSnippetPadding = 28;
 constexpr int kClaudeOutputHeight = 96;
 constexpr int kClaudeCheckMs = 5000;
@@ -629,6 +639,70 @@ QWidget* SettingsView::buildAgentsPage()
                                                      "Cole em ~/.claude/settings.json; a Belka não edita arquivos seus."),
                                       mcp::hooksSnippet(), page));
 
+    auto* instructionsCard = grid->addCard(true);
+    auto* instructionsTitle = new QLabel(QStringLiteral("Instruções para os agentes"), page);
+    instructionsTitle->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold;"));
+    instructionsCard->addWidget(instructionsTitle);
+    auto* instructionsHelp = new QLabel(QStringLiteral(
+        "Um bloco curto que diz ao agente como usar a Belka: worktree, atividades e quadro. Grave-o no arquivo "
+        "que o agente lê ao começar. A Belka só muda o trecho entre os marcadores e deixa o resto como está."),
+        page);
+    instructionsHelp->setWordWrap(true);
+    instructionsCard->addWidget(instructionsHelp);
+    auto* preview = snippetBox(agentinstructions::instructionsText(), page);
+    preview->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    preview->setFixedHeight(kInstructionsPreviewHeight);
+    instructionsCard->addWidget(preview);
+    auto* copyInstructions = new QPushButton(QStringLiteral("Copiar"), page);
+    copyInstructions->setCursor(Qt::PointingHandCursor);
+    connect(copyInstructions, &QPushButton::clicked, this,
+            [] { QGuiApplication::clipboard()->setText(agentinstructions::instructionsText()); });
+    auto* copyRow = new QHBoxLayout;
+    copyRow->addStretch(1);
+    copyRow->addWidget(copyInstructions);
+    instructionsCard->addLayout(copyRow);
+
+    m_instructionsTarget = new QComboBox(page);
+    m_instructionsTarget->setObjectName(QStringLiteral("instructionsTarget"));
+    m_instructionsTarget->setEditable(true);
+    m_instructionsTarget->addItem(QStringLiteral("~/.codex/AGENTS.md"));
+    m_instructionsTarget->addItem(QStringLiteral("~/.claude/CLAUDE.md"));
+    m_instructionsTarget->addItem(QLatin1String(kSpaceTargetLabel), QLatin1String(kSpaceTargetData));
+    m_instructionsTarget->addItem(QLatin1String(kOtherTargetLabel), QLatin1String(kOtherTargetData));
+    QSettings stored(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    const QString lastTarget = stored.value(QLatin1String(kInstructionsTargetKey)).toString();
+    const int lastIndex = m_instructionsTarget->findText(lastTarget);
+    m_instructionsTarget->setCurrentIndex(lastIndex);
+    if (lastIndex < 0)
+        m_instructionsTarget->setEditText(lastTarget);
+    m_instructionsState = new QLabel(page);
+    m_instructionsState->setObjectName(QStringLiteral("instructionsState"));
+    auto* targetRow = new QHBoxLayout;
+    targetRow->addWidget(m_instructionsTarget, 1);
+    targetRow->addWidget(m_instructionsState);
+    instructionsCard->addLayout(targetRow);
+
+    m_instructionsRemove = new QPushButton(QStringLiteral("Remover"), page);
+    m_instructionsRemove->setObjectName(QStringLiteral("instructionsRemove"));
+    m_instructionsRemove->setCursor(Qt::PointingHandCursor);
+    m_instructionsInstall = new QPushButton(QStringLiteral("Instalar"), page);
+    m_instructionsInstall->setObjectName(QStringLiteral("instructionsInstall"));
+    m_instructionsInstall->setCursor(Qt::PointingHandCursor);
+    auto* buttonRow = new QHBoxLayout;
+    buttonRow->addStretch(1);
+    buttonRow->addWidget(m_instructionsRemove);
+    buttonRow->addWidget(m_instructionsInstall);
+    instructionsCard->addLayout(buttonRow);
+    connect(m_instructionsInstall, &QPushButton::clicked, this, [this] { installInstructions(); });
+    connect(m_instructionsRemove, &QPushButton::clicked, this, [this] { removeInstructions(); });
+    connect(m_instructionsTarget, &QComboBox::activated, this, [this](int index) {
+        if (m_instructionsTarget->itemData(index).toString() == QLatin1String(kOtherTargetData))
+            chooseOtherInstructionsFile();
+    });
+    connect(m_instructionsTarget, &QComboBox::currentTextChanged, this, [this] { refreshInstructions(); });
+    connect(m_instructionsTarget, &QComboBox::currentIndexChanged, this, [this] { refreshInstructions(); });
+    refreshInstructions();
+
     auto* note = new QLabel(QStringLiteral("O MCP da Belka só funciona dentro de um terminal da Belka, e cada agente "
                                            "só vê o quadro do próprio space."),
                             page);
@@ -718,6 +792,124 @@ void SettingsView::addClaudeServer()
             QStringLiteral("Código de saída: %1\n%2").arg(result.exitCode).arg(result.output));
         self->refreshClaudeStatus();
     });
+}
+
+void SettingsView::setSpaceFolder(const QString& folder)
+{
+    if (m_spaceFolder == folder)
+        return;
+    m_spaceFolder = folder;
+    refreshInstructions();
+}
+
+QString SettingsView::instructionsPath() const
+{
+    if (!m_instructionsTarget)
+        return {};
+    const int index = m_instructionsTarget->currentIndex();
+    const QString text = m_instructionsTarget->currentText().trimmed();
+    if (index >= 0 && text == m_instructionsTarget->itemText(index)) {
+        const QString kind = m_instructionsTarget->itemData(index).toString();
+        if (kind == QLatin1String(kOtherTargetData))
+            return {};
+        if (kind == QLatin1String(kSpaceTargetData))
+            return m_spaceFolder.isEmpty() ? QString() : m_spaceFolder + QStringLiteral("/AGENTS.md");
+    }
+    return text.isEmpty() ? QString() : agentinstructions::expandHome(text);
+}
+
+void SettingsView::refreshInstructions()
+{
+    if (!m_instructionsState)
+        return;
+    const QString path = instructionsPath();
+    const bool hasPath = !path.isEmpty();
+    const agentinstructions::BlockState state = hasPath ? agentinstructions::blockState(agentinstructions::readFile(path))
+                                                        : agentinstructions::BlockState::NotInstalled;
+    m_instructionsInstall->setEnabled(hasPath);
+    m_instructionsRemove->setEnabled(hasPath && state != agentinstructions::BlockState::NotInstalled);
+    QString text;
+    QString color;
+    switch (state) {
+    case agentinstructions::BlockState::Installed:
+        text = QStringLiteral("instalado");
+        color = QStringLiteral("#73BD79");
+        break;
+    case agentinstructions::BlockState::Outdated:
+        text = QStringLiteral("desatualizado");
+        color = QStringLiteral("#E5A23B");
+        break;
+    case agentinstructions::BlockState::NotInstalled:
+        text = hasPath ? QStringLiteral("não instalado") : QStringLiteral("escolha o destino");
+        color = QStringLiteral("#8A919C");
+        break;
+    }
+    if (!hasPath && m_instructionsTarget->currentIndex() >= 0
+        && m_instructionsTarget->itemData(m_instructionsTarget->currentIndex()).toString() == QLatin1String(kSpaceTargetData))
+        text = QStringLiteral("escolha um space na Console");
+    m_instructionsState->setText(text);
+    m_instructionsState->setStyleSheet(QStringLiteral("color: %1;").arg(color));
+}
+
+void SettingsView::installInstructions()
+{
+    const QString path = instructionsPath();
+    if (path.isEmpty())
+        return;
+    const QString next = agentinstructions::installBlock(agentinstructions::readFile(path));
+    if (!confirmInstructions(QStringLiteral("Gravar as instruções da Belka em %1?"), path,
+                             agentinstructions::blockText()))
+        return;
+    writeInstructions(path, next);
+}
+
+void SettingsView::removeInstructions()
+{
+    const QString path = instructionsPath();
+    if (path.isEmpty())
+        return;
+    const QString current = agentinstructions::readFile(path);
+    if (agentinstructions::blockState(current) == agentinstructions::BlockState::NotInstalled)
+        return;
+    if (!confirmInstructions(QStringLiteral("Remover o bloco da Belka de %1?"), path,
+                             agentinstructions::blockText()))
+        return;
+    writeInstructions(path, agentinstructions::removeBlock(current));
+}
+
+void SettingsView::writeInstructions(const QString& path, const QString& content)
+{
+    QString error;
+    if (!agentinstructions::writeFile(path, content, &error)) {
+        QMessageBox::warning(this, QStringLiteral("Instruções para os agentes"), error);
+        return;
+    }
+    QSettings stored(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    stored.setValue(QLatin1String(kInstructionsTargetKey), m_instructionsTarget->currentText().trimmed());
+    refreshInstructions();
+}
+
+bool SettingsView::confirmInstructions(const QString& question, const QString& path, const QString& preview)
+{
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("Instruções para os agentes"));
+    box.setText(question.arg(path));
+    box.setInformativeText(QStringLiteral("Só o trecho entre os marcadores da Belka muda. O resto do arquivo fica como está."));
+    box.setDetailedText(preview);
+    box.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
+    box.button(QMessageBox::Ok)->setText(QStringLiteral("Confirmar"));
+    box.button(QMessageBox::Cancel)->setText(QStringLiteral("Cancelar"));
+    box.setDefaultButton(QMessageBox::Cancel);
+    return box.exec() == QMessageBox::Ok;
+}
+
+void SettingsView::chooseOtherInstructionsFile()
+{
+    const QString chosen = QFileDialog::getSaveFileName(this, QStringLiteral("Escolher o arquivo de instruções"),
+                                                        QDir::homePath() + QStringLiteral("/AGENTS.md"),
+                                                        QStringLiteral("Markdown (*.md);;Todos os arquivos (*)"));
+    if (!chosen.isEmpty())
+        m_instructionsTarget->setEditText(chosen);
 }
 
 void SettingsView::confirmShutdown()

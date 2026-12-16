@@ -1,8 +1,12 @@
+#include "app/agentinstructions.h"
 #include "app/gittoolview.h"
 #include "diff/sidebysidediffview.h"
 
 #include <QAbstractItemModel>
+#include <QClipboard>
+#include <QComboBox>
 #include <QDir>
+#include <QGuiApplication>
 #include <QFile>
 #include <QIODevice>
 #include <QLabel>
@@ -108,6 +112,8 @@ private:
 private slots:
     void initTestCase();
     void showsFirstFileOfTarget();
+    void promptAgentSendsOnlyToIdleAgent();
+    void copyPromptPutsTextInClipboard();
     void showsSideBySideDiff();
     void navigatesFilesWithoutWrapping();
     void reviewedStateSurvivesTargetSwitch();
@@ -175,6 +181,37 @@ void TstGitToolView::initTestCase()
     QFile a(m_path + "/a.txt");
     QVERIFY(a.open(QIODevice::Append));
     QCOMPARE(a.write("4\n"), qint64(2));
+}
+
+void TstGitToolView::promptAgentSendsOnlyToIdleAgent()
+{
+    GitToolView view;
+    view.setPromptAgents({{QStringLiteral("w1:p1"), QStringLiteral("alpha"), false},
+                          {QStringLiteral("w1:p2"), QStringLiteral("beta"), true}});
+    auto* box = view.findChild<QComboBox*>(QStringLiteral("gitPromptAgent"));
+    auto* send = view.findChild<QPushButton*>(QStringLiteral("sendPrompt"));
+    QVERIFY(box);
+    QVERIFY(send);
+    QSignalSpy spy(&view, &GitToolView::setWorktreePromptRequested);
+
+    QVERIFY(send->isEnabled());
+    send->click();
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.first().first().toString(), QStringLiteral("w1:p1"));
+
+    box->setCurrentIndex(1);
+    QVERIFY(!send->isEnabled());
+    send->click();
+    QCOMPARE(spy.count(), 1);
+}
+
+void TstGitToolView::copyPromptPutsTextInClipboard()
+{
+    GitToolView view;
+    auto* copy = view.findChild<QPushButton*>(QStringLiteral("copyPrompt"));
+    QVERIFY(copy);
+    copy->click();
+    QCOMPARE(QGuiApplication::clipboard()->text(), belka::app::agentinstructions::promptText());
 }
 
 void TstGitToolView::showsFirstFileOfTarget()
