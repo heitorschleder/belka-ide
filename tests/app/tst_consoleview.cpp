@@ -7,20 +7,25 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QLabel>
-#include <QListWidget>
 #include <QPushButton>
 #include <QSettings>
 #include <QToolButton>
 #include <QSignalSpy>
 #include <QSplitter>
+#include <QMenu>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 
 namespace herdr = belka::herdr;
 using belka::app::ConsoleView;
 
 namespace {
+
+constexpr int kIdRole = Qt::UserRole;
+constexpr int kStatusRole = Qt::UserRole + 4;
 
 herdr::Workspace makeWorkspace(const QString& id, const QString& label, int number, bool focused,
                                herdr::AgentStatus status)
@@ -76,6 +81,22 @@ QLabel* findLabel(QWidget* root, const QString& prefix)
     return nullptr;
 }
 
+QTreeWidget* consoleTree(ConsoleView& view)
+{
+    return view.findChild<QTreeWidget*>(QStringLiteral("consoleTree"));
+}
+
+QTreeWidgetItem* itemWithId(QTreeWidget* tree, const QString& id)
+{
+    QTreeWidgetItemIterator it(tree);
+    while (*it) {
+        if ((*it)->data(0, kIdRole).toString() == id)
+            return *it;
+        ++it;
+    }
+    return nullptr;
+}
+
 }
 
 class TestConsoleView : public QObject {
@@ -95,13 +116,18 @@ private slots:
     void snapshotWithoutCurrentPane();
     void sidebarCollapseEmitsOnlyOnChange();
     void collapsedSidebarHidesSpaceList();
-    void sidebarSplitsSpacesFromAgents();
+    void treeNestsAgentsUnderSpaces();
+    void spaceDotShowsMostUrgentStatus();
+    void clickAgentEmitsCurrentAgentChanged();
+    void clickChevronCollapsesSpace();
+    void f2AndMenuRequestRename();
+    void doubleClickTabRequestsRename();
+    void expandedStateIsRestored();
+    void blockedSpaceExpandsItself();
     void sidebarStateIsRestored();
     void shortcutTogglesSidebar();
     void sidebarSnapshots();
-    void sectionHeadersCollapseLists();
-    void sectionStateIsRestored();
-    void sectionSnapshots();
+    void treeSnapshot();
     void columnsSplitSidebarFromMain();
     void columnsAreIslands();
     void collapseKeepsSidebarWidth();
@@ -129,8 +155,7 @@ void TestConsoleView::init()
 {
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     settings.remove(QStringLiteral("console/sidebarCollapsed"));
-    settings.remove(QStringLiteral("console/spacesCollapsed"));
-    settings.remove(QStringLiteral("console/agentsCollapsed"));
+    settings.remove(QStringLiteral("console/expanded"));
     settings.remove(QStringLiteral("console/sidebarWidth"));
 }
 
@@ -282,29 +307,176 @@ void TestConsoleView::collapsedSidebarHidesSpaceList()
     ConsoleView view;
     view.setAttachEnabled(false);
     view.setSnapshot(makeSnapshot());
-    auto* spaces = view.findChild<QListWidget*>(QStringLiteral("spaceList"));
-    QVERIFY(spaces);
-    QVERIFY(spaces->isVisibleTo(&view));
+    auto* tree = consoleTree(view);
+    QVERIFY(tree);
+    QVERIFY(tree->isVisibleTo(&view));
 
     view.setSidebarCollapsed(true);
-    QVERIFY(!spaces->isVisibleTo(&view));
+    QVERIFY(!tree->isVisibleTo(&view));
 
     view.setSidebarCollapsed(false);
-    QVERIFY(spaces->isVisibleTo(&view));
+    QVERIFY(tree->isVisibleTo(&view));
 }
 
-void TestConsoleView::sidebarSplitsSpacesFromAgents()
+void TestConsoleView::treeNestsAgentsUnderSpaces()
 {
     ConsoleView view;
     view.setAttachEnabled(false);
     view.setSnapshot(makeSnapshot());
 
-    auto* split = view.findChild<QSplitter*>(QStringLiteral("sidebarSplit"));
-    QVERIFY(split);
-    QCOMPARE(split->orientation(), Qt::Vertical);
-    QCOMPARE(split->count(), 2);
-    QVERIFY(split->isAncestorOf(view.findChild<QListWidget*>(QStringLiteral("spaceList"))));
-    QVERIFY(split->isAncestorOf(view.findChild<QListWidget*>(QStringLiteral("agentList"))));
+    QTreeWidget* tree = consoleTree(view);
+    QVERIFY(tree);
+    QCOMPARE(tree->topLevelItemCount(), 2);
+    QCOMPARE(tree->topLevelItem(0)->data(0, kIdRole).toString(), QStringLiteral("w1"));
+    QCOMPARE(tree->topLevelItem(0)->childCount(), 2);
+    QCOMPARE(tree->topLevelItem(0)->child(0)->data(0, kIdRole).toString(), QStringLiteral("w1:p1"));
+    QCOMPARE(tree->topLevelItem(0)->child(1)->data(0, kIdRole).toString(), QStringLiteral("w1:p2"));
+    QCOMPARE(tree->topLevelItem(1)->data(0, kIdRole).toString(), QStringLiteral("w2"));
+    QCOMPARE(tree->topLevelItem(1)->childCount(), 1);
+    QCOMPARE(tree->topLevelItem(1)->child(0)->data(0, kIdRole).toString(), QStringLiteral("w2:p1"));
+}
+
+void TestConsoleView::spaceDotShowsMostUrgentStatus()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    QTreeWidget* tree = consoleTree(view);
+    QCOMPARE(tree->topLevelItem(0)->data(0, kStatusRole).toInt(), int(herdr::AgentStatus::Working));
+    QCOMPARE(tree->topLevelItem(0)->data(0, Qt::UserRole + 6).toInt(), 2);
+    QCOMPARE(tree->topLevelItem(1)->data(0, kStatusRole).toInt(), int(herdr::AgentStatus::Blocked));
+
+    view.setAgentStatus(QStringLiteral("w2:p1"), herdr::AgentStatus::Idle);
+    QCOMPARE(tree->topLevelItem(1)->data(0, kStatusRole).toInt(), int(herdr::AgentStatus::Idle));
+    QCOMPARE(tree->topLevelItem(1)->child(0)->data(0, kStatusRole).toInt(), int(herdr::AgentStatus::Idle));
+}
+
+void TestConsoleView::clickAgentEmitsCurrentAgentChanged()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    QTreeWidgetItem* beta = itemWithId(tree, QStringLiteral("w1:p2"));
+    QVERIFY(beta);
+    QSignalSpy agentSpy(&view, &ConsoleView::currentAgentChanged);
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(beta).center());
+
+    QCOMPARE(agentSpy.count(), 1);
+    QCOMPARE(agentSpy.first().first().toString(), QStringLiteral("w1:p2"));
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
+    QCOMPARE(tree->currentItem(), beta);
+}
+
+void TestConsoleView::clickChevronCollapsesSpace()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    QTreeWidgetItem* space = itemWithId(tree, QStringLiteral("w1"));
+    QVERIFY(space->isExpanded());
+    const QPoint chevron(12, tree->visualItemRect(space).center().y());
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, chevron);
+
+    QVERIFY(!space->isExpanded());
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    QVERIFY(!settings.value(QStringLiteral("console/expanded/w1"), true).toBool());
+}
+
+void TestConsoleView::f2AndMenuRequestRename()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    QSignalSpy spaceSpy(&view, &ConsoleView::renameSpaceRequested);
+    QSignalSpy agentSpy(&view, &ConsoleView::renameAgentRequested);
+
+    tree->setCurrentItem(itemWithId(tree, QStringLiteral("w2")));
+    QTest::keyClick(tree, Qt::Key_F2);
+    QCOMPARE(spaceSpy.count(), 1);
+    QCOMPARE(spaceSpy.first().first().toString(), QStringLiteral("w2"));
+
+    tree->setCurrentItem(itemWithId(tree, QStringLiteral("w1:p1")));
+    QTest::keyClick(tree, Qt::Key_F2);
+    QCOMPARE(agentSpy.count(), 1);
+    QCOMPARE(agentSpy.first().first().toString(), QStringLiteral("w1:p1"));
+
+    QTreeWidgetItem* alpha = itemWithId(tree, QStringLiteral("w1:p1"));
+    emit tree->customContextMenuRequested(tree->visualItemRect(alpha).center());
+    auto* menu = tree->findChild<QMenu*>();
+    QVERIFY(menu);
+    QCOMPARE(menu->actions().first()->text(), QStringLiteral("Renomear agente"));
+    menu->actions().first()->trigger();
+    QCOMPARE(agentSpy.count(), 2);
+    QCOMPARE(agentSpy.last().first().toString(), QStringLiteral("w1:p1"));
+}
+
+void TestConsoleView::doubleClickTabRequestsRename()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    auto* tabs = view.findChild<QTabBar*>();
+    QSignalSpy agentSpy(&view, &ConsoleView::renameAgentRequested);
+    QTest::mouseDClick(tabs, Qt::LeftButton, {}, tabs->tabRect(1).center());
+
+    QCOMPARE(agentSpy.count(), 1);
+    QCOMPARE(agentSpy.first().first().toString(), QStringLiteral("w1:p2"));
+
+    QSignalSpy newAgentSpy(&view, &ConsoleView::newAgentRequested);
+    QTest::mouseDClick(tabs, Qt::LeftButton, {}, tabs->tabRect(tabs->count() - 1).center());
+    QCOMPARE(agentSpy.count(), 1);
+    QCOMPARE(newAgentSpy.count(), 1);
+}
+
+void TestConsoleView::expandedStateIsRestored()
+{
+    {
+        QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+        settings.setValue(QStringLiteral("console/expanded/w1"), false);
+    }
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    QTreeWidget* tree = consoleTree(view);
+    QVERIFY(!itemWithId(tree, QStringLiteral("w1"))->isExpanded());
+    QVERIFY(itemWithId(tree, QStringLiteral("w2"))->isExpanded());
+}
+
+void TestConsoleView::blockedSpaceExpandsItself()
+{
+    {
+        QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+        settings.setValue(QStringLiteral("console/expanded/w2"), false);
+    }
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    QTreeWidget* tree = consoleTree(view);
+    QVERIFY(itemWithId(tree, QStringLiteral("w2"))->isExpanded());
 }
 
 void TestConsoleView::sidebarStateIsRestored()
@@ -318,7 +490,7 @@ void TestConsoleView::sidebarStateIsRestored()
     view.setAttachEnabled(false);
     view.setSnapshot(makeSnapshot());
     QVERIFY(view.isSidebarCollapsed());
-    QVERIFY(!view.findChild<QListWidget*>(QStringLiteral("spaceList"))->isVisibleTo(&view));
+    QVERIFY(!consoleTree(view)->isVisibleTo(&view));
 
     view.setSidebarCollapsed(false);
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
@@ -361,57 +533,6 @@ void TestConsoleView::sidebarSnapshots()
     view.setSidebarCollapsed(true);
     QTest::qWait(50);
     QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("14-sidebar-fechada.png"))));
-}
-
-void TestConsoleView::sectionHeadersCollapseLists()
-{
-    ConsoleView view;
-    view.setAttachEnabled(false);
-    view.setSnapshot(makeSnapshot());
-    view.resize(1200, 700);
-    view.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&view));
-
-    auto* agents = view.findChild<QListWidget*>(QStringLiteral("agentList"));
-    auto* spaces = view.findChild<QListWidget*>(QStringLiteral("spaceList"));
-    auto* agentsHeader = view.findChild<QWidget*>(QStringLiteral("agentsSection"));
-    auto* spacesHeader = view.findChild<QWidget*>(QStringLiteral("spacesSection"));
-    QVERIFY(agentsHeader && spacesHeader);
-
-    QVERIFY(agents->isVisibleTo(&view));
-    QTest::mouseClick(agentsHeader, Qt::LeftButton);
-    QVERIFY(!agents->isVisibleTo(&view));
-    QTest::mouseClick(agentsHeader, Qt::LeftButton);
-    QVERIFY(agents->isVisibleTo(&view));
-
-    QVERIFY(spaces->isVisibleTo(&view));
-    QTest::mouseClick(spacesHeader, Qt::LeftButton);
-    QVERIFY(!spaces->isVisibleTo(&view));
-    QVERIFY(!view.findChild<QWidget*>(QStringLiteral("sidebarFooter"))->isVisibleTo(&view));
-    QTest::mouseClick(spacesHeader, Qt::LeftButton);
-    QVERIFY(spaces->isVisibleTo(&view));
-}
-
-void TestConsoleView::sectionStateIsRestored()
-{
-    {
-        QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
-        settings.setValue(QStringLiteral("console/agentsCollapsed"), true);
-    }
-
-    ConsoleView view;
-    view.setAttachEnabled(false);
-    view.setSnapshot(makeSnapshot());
-    view.resize(1200, 700);
-    view.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&view));
-
-    QVERIFY(!view.findChild<QListWidget*>(QStringLiteral("agentList"))->isVisibleTo(&view));
-    QVERIFY(view.findChild<QListWidget*>(QStringLiteral("spaceList"))->isVisibleTo(&view));
-
-    QTest::mouseClick(view.findChild<QWidget*>(QStringLiteral("agentsSection")), Qt::LeftButton);
-    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
-    QVERIFY(!settings.value(QStringLiteral("console/agentsCollapsed")).toBool());
 }
 
 void TestConsoleView::columnsSplitSidebarFromMain()
@@ -511,24 +632,22 @@ void TestConsoleView::splitterSnapshot()
     QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("21-console-splitter.png"))));
 }
 
-void TestConsoleView::sectionSnapshots()
+void TestConsoleView::treeSnapshot()
 {
     const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
     if (dir.isEmpty())
-        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar os PNGs das seções");
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG da árvore do Console");
 
     ConsoleView view;
     view.setAttachEnabled(false);
     view.setSnapshot(makeSnapshot());
+    view.setBranches({{QStringLiteral("w1:p1"), QStringLiteral("feat/login")},
+                      {QStringLiteral("w2:p1"), QStringLiteral("main")}});
     view.resize(1200, 700);
     view.show();
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QTest::qWait(50);
-    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("17-normal.png"))));
-
-    QTest::mouseClick(view.findChild<QWidget*>(QStringLiteral("agentsSection")), Qt::LeftButton);
-    QTest::qWait(50);
-    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("17-agents-recolhido.png"))));
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("40-console-tree.png"))));
 }
 
 void TestConsoleView::headerHasNoCollapseButton()
