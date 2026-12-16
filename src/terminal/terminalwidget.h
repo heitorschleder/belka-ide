@@ -34,6 +34,7 @@ signals:
     void finished(int exitCode);
     void titleChanged(const QString& title);
     void linkActivated(const QUrl& url);
+    void copied(int characters, int lines);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -51,6 +52,8 @@ protected:
     bool focusNextPrevChild(bool next) override;
 
 private:
+    void copySelection();
+
     struct Private;
     std::unique_ptr<Private> d;
 };

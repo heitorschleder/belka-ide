@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QInputMethodEvent>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QRegion>
@@ -170,6 +171,10 @@ private slots:
     void ctrlCSendsEtxToProgram();
     void dragCopiesSelectionToClipboard();
     void clickKeepsClipboard();
+    void dragShowsCopiedToast();
+    void multiLineSelectionCountsLines();
+    void copiedToastHidesAfterDelay();
+    void clickWithoutSelectionShowsNoToast();
     void doubleClickCopiesWord();
     void urlWithTrailingPunctuation();
     void urlInParentheses();
@@ -788,6 +793,77 @@ void TstTerminalWidget::inputMethodReportsCursorCell()
     QCOMPARE(cursor.left(), 3 * cursor.width());
     QCOMPARE(cursor.top(), 0);
     QCOMPARE(cursor.height(), expectedCellSize().height());
+}
+
+void TstTerminalWidget::dragShowsCopiedToast()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("hello world");
+    QSignalSpy copies(&widget, &TerminalWidget::copied);
+    QTest::mousePress(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 0, 0));
+    sendMouse(widget, QEvent::MouseMove, cellCenter(widget, 4, 0), Qt::LeftButton);
+    QTest::mouseRelease(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 4, 0));
+
+    const QLabel* toast = widget.findChild<QLabel*>();
+    QVERIFY(toast);
+    QVERIFY(toast->isVisible());
+    QCOMPARE(toast->text(), QStringLiteral("Copiado"));
+    QCOMPARE(copies.count(), 1);
+    QCOMPARE(copies.first().at(0).toInt(), 5);
+    QCOMPARE(copies.first().at(1).toInt(), 1);
+}
+
+void TstTerminalWidget::multiLineSelectionCountsLines()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    feedNumberedLines(widget, 3);
+    QSignalSpy copies(&widget, &TerminalWidget::copied);
+    QTest::mousePress(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 0, 0));
+    sendMouse(widget, QEvent::MouseMove, cellCenter(widget, 4, 2), Qt::LeftButton);
+    QTest::mouseRelease(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 4, 2));
+
+    const QLabel* toast = widget.findChild<QLabel*>();
+    QVERIFY(toast);
+    QVERIFY(toast->isVisible());
+    QCOMPARE(toast->text(), QStringLiteral("Copiado (3 linhas)"));
+    QCOMPARE(copies.count(), 1);
+    QCOMPARE(copies.first().at(1).toInt(), 3);
+}
+
+void TstTerminalWidget::copiedToastHidesAfterDelay()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("hello world");
+    QTest::mousePress(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 0, 0));
+    sendMouse(widget, QEvent::MouseMove, cellCenter(widget, 4, 0), Qt::LeftButton);
+    QTest::mouseRelease(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 4, 0));
+
+    const QLabel* toast = widget.findChild<QLabel*>();
+    QVERIFY(toast);
+    QVERIFY(toast->isVisible());
+    QTest::qWait(1800);
+    QVERIFY(!toast->isVisible());
+}
+
+void TstTerminalWidget::clickWithoutSelectionShowsNoToast()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("hello world");
+    QSignalSpy copies(&widget, &TerminalWidget::copied);
+    QTest::mouseClick(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 3, 0));
+
+    const QLabel* toast = widget.findChild<QLabel*>();
+    QVERIFY(toast);
+    QVERIFY(!toast->isVisible());
+    QCOMPARE(copies.count(), 0);
 }
 
 QTEST_MAIN(TstTerminalWidget)
