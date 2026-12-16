@@ -105,6 +105,22 @@ QString nowIso()
     return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
 }
 
+QString worktreeKey(const QString& path)
+{
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    return canonical.isEmpty() ? path : canonical;
+}
+
+bool isGitWorktree(const QString& canonicalPath)
+{
+    return QFileInfo(canonicalPath).isDir() && QFileInfo::exists(canonicalPath + QStringLiteral("/.git"));
+}
+
+QJsonObject worktreeChange(const QString& spaceId)
+{
+    return {{QStringLiteral("spaceId"), spaceId}};
+}
+
 QString noteProblem(const protocol::Note& note)
 {
     if (note.title.trimmed().isEmpty()) {
@@ -284,9 +300,13 @@ Result<Empty> ServerState::closeSpace(const QString& spaceId)
     for (const QString& terminalId : owned) {
         closeTerminal(terminalId);
     }
+    const bool hadWorktrees = !m_store->loadAgentWorktreesOfSpace(spaceId).isEmpty();
     if (!m_store->deleteNotesOfBoard(spaceId) || !m_store->deleteActivitiesOfSpace(spaceId)
-        || !m_store->deleteSpace(spaceId)) {
+        || !m_store->deleteAgentWorktreesOfSpace(spaceId) || !m_store->deleteSpace(spaceId)) {
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    if (hadWorktrees) {
+        emit agentWorktreesChanged(worktreeChange(spaceId));
     }
     for (auto it = m_undos.begin(); it != m_undos.end();) {
         if (it->note.boardId == spaceId) {
@@ -385,7 +405,9 @@ Result<Empty> ServerState::closeTerminal(const QString& terminalId)
     if (it == m_terminals.constEnd()) {
         return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
     }
-    if (!m_store->deleteTerminal(terminalId) || !m_store->deleteActivitiesOfTerminal(terminalId)) {
+    const bool hadWorktrees = !m_store->loadAgentWorktrees(terminalId).isEmpty();
+    if (!m_store->deleteTerminal(terminalId) || !m_store->deleteActivitiesOfTerminal(terminalId)
+        || !m_store->deleteAgentWorktreesOfTerminal(terminalId)) {
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
     }
     for (auto undo = m_activityUndos.begin(); undo != m_activityUndos.end();) {
@@ -402,6 +424,9 @@ Result<Empty> ServerState::closeTerminal(const QString& terminalId)
         retire(session);
     }
     emit terminalClosed(QJsonObject {{QStringLiteral("terminalId"), terminalId}, {QStringLiteral("spaceId"), spaceId}});
+    if (hadWorktrees) {
+        emit agentWorktreesChanged(worktreeChange(spaceId));
+    }
     return R::success(Empty {});
 }
 
@@ -916,6 +941,69 @@ QString ServerState::activityUndoTerminal(const QString& undoToken) const
         return {};
     }
     return it->activity.terminalId;
+}
+
+Result<QList<protocol::AgentWorktree>> ServerState::listAgentWorktrees(const QString& spaceId) const
+{
+    using R = Result<QList<protocol::AgentWorktree>>;
+    if (!m_spaces.contains(spaceId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("space não encontrado"));
+    }
+    return R::success(m_store->loadAgentWorktreesOfSpace(spaceId));
+}
+
+Result<QList<protocol::AgentWorktree>> ServerState::setAgentWorktree(const QString& terminalId, const QString& path,
+                                                                     const QString& base)
+{
+    using R = Result<QList<protocol::AgentWorktree>>;
+    const auto it = m_terminals.constFind(terminalId);
+    if (it == m_terminals.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (!QFileInfo(path).isAbsolute()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("caminho da worktree precisa ser absoluto"));
+    }
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    if (canonical.isEmpty() || !isGitWorktree(canonical)) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("caminho não é uma worktree git"));
+    }
+    protocol::AgentWorktree worktree;
+    worktree.terminalId = terminalId;
+    worktree.spaceId = it->terminal.spaceId;
+    worktree.path = canonical;
+    worktree.base = base.trimmed();
+    worktree.createdAt = nowIso();
+    for (const protocol::AgentWorktree& existing : m_store->loadAgentWorktrees(terminalId)) {
+        if (existing.path == canonical) {
+            worktree.createdAt = existing.createdAt;
+        }
+    }
+    if (!m_store->saveAgentWorktree(worktree)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit agentWorktreesChanged(worktreeChange(worktree.spaceId));
+    return R::success(m_store->loadAgentWorktrees(terminalId));
+}
+
+Result<QList<protocol::AgentWorktree>> ServerState::clearAgentWorktree(const QString& terminalId, const QString& path)
+{
+    using R = Result<QList<protocol::AgentWorktree>>;
+    const auto it = m_terminals.constFind(terminalId);
+    if (it == m_terminals.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    const QString key = worktreeKey(path);
+    const QList<protocol::AgentWorktree> current = m_store->loadAgentWorktrees(terminalId);
+    const bool registered = std::any_of(current.cbegin(), current.cend(),
+                                        [&key](const protocol::AgentWorktree& worktree) { return worktree.path == key; });
+    if (!registered) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("worktree não informada por este terminal"));
+    }
+    if (!m_store->deleteAgentWorktree(terminalId, key)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit agentWorktreesChanged(worktreeChange(it->terminal.spaceId));
+    return R::success(m_store->loadAgentWorktrees(terminalId));
 }
 
 void ServerState::forgetExpiredActivityUndos()

@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
@@ -328,6 +329,15 @@ private slots:
     void queueUndoLeavesQueue();
     void queueIsRefusedForAgents();
     void noteUpdateIgnoresQueuePosition();
+    void worktreeSetValidatesPath();
+    void worktreeSetRepeatUpdatesBase();
+    void worktreeTwoOnSameTerminal();
+    void worktreeClearRemovesOne();
+    void worktreeListsOnlyItsSpace();
+    void worktreeChangedReachesSpace();
+    void worktreeScopeRefusesOtherTerminal();
+    void worktreesDieWithTerminalAndSpace();
+    void worktreesSurviveRestart();
     void activityCreateListAndStart();
     void activityRejectsBadInput();
     void activityDoneThenUndoRestoresSameId();
@@ -1409,6 +1419,223 @@ void TstServer::noteUpdateIgnoresQueuePosition()
                                                          {QStringLiteral("queuePosition"), 9}}));
     QCOMPARE(updated.value(QStringLiteral("queuePosition")).toInt(), 1);
     QCOMPARE(queuePositions(client, space).value(n1), 1);
+}
+
+
+namespace {
+
+QString makeRepo(const Harness& harness, const QString& name)
+{
+    const QString path = harness.workDir + QLatin1Char('/') + name;
+    QDir().mkpath(path + QStringLiteral("/.git"));
+    return QFileInfo(path).canonicalFilePath();
+}
+
+QJsonArray worktreesOf(const QJsonObject& response)
+{
+    return resultOf(response).value(QStringLiteral("worktrees")).toArray();
+}
+
+QJsonObject setWorktreeOn(TestClient& client, const QString& terminalId, const QString& path,
+                          const QString& base = {})
+{
+    return client.request(QStringLiteral("worktree.set"),
+                          {{QStringLiteral("terminalId"), terminalId},
+                           {QStringLiteral("path"), path},
+                           {QStringLiteral("base"), base}});
+}
+
+QJsonArray listWorktreesOf(TestClient& client, const QString& spaceId)
+{
+    return worktreesOf(client.request(QStringLiteral("worktree.list"), {{QStringLiteral("spaceId"), spaceId}}));
+}
+
+}
+
+void TstServer::worktreeSetValidatesPath()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString repo = makeRepo(harness, QStringLiteral("repo-a"));
+    const QString plain = harness.workDir + QStringLiteral("/pasta-sem-git");
+    QDir().mkpath(plain);
+    const QString bad = QStringLiteral("bad_request");
+
+    QCOMPARE(errorCodeOf(setWorktreeOn(client, terminal, QStringLiteral("relativo/repo-a"))), bad);
+    QCOMPARE(errorCodeOf(setWorktreeOn(client, terminal, harness.workDir + QStringLiteral("/nao-existe"))), bad);
+    QCOMPARE(errorCodeOf(setWorktreeOn(client, terminal, plain)), bad);
+    QVERIFY(listWorktreesOf(client, space).isEmpty());
+
+    const QJsonObject accepted = setWorktreeOn(client, terminal, repo);
+    QVERIFY(errorCodeOf(accepted).isEmpty());
+    const QJsonArray worktrees = worktreesOf(accepted);
+    QCOMPARE(worktrees.size(), 1);
+    QCOMPARE(worktrees.first().toObject().value(QStringLiteral("path")).toString(), repo);
+    QCOMPARE(worktrees.first().toObject().value(QStringLiteral("spaceId")).toString(), space);
+}
+
+void TstServer::worktreeSetRepeatUpdatesBase()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString repo = makeRepo(harness, QStringLiteral("repo-a"));
+
+    const QJsonObject first = worktreesOf(setWorktreeOn(client, terminal, repo, QStringLiteral("main"))).first().toObject();
+    const QJsonArray again = worktreesOf(setWorktreeOn(client, terminal, repo, QStringLiteral("develop")));
+    QCOMPARE(again.size(), 1);
+    const QJsonObject updated = again.first().toObject();
+    QCOMPARE(updated.value(QStringLiteral("base")).toString(), QStringLiteral("develop"));
+    QCOMPARE(updated.value(QStringLiteral("createdAt")).toString(), first.value(QStringLiteral("createdAt")).toString());
+}
+
+void TstServer::worktreeTwoOnSameTerminal()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString repoA = makeRepo(harness, QStringLiteral("repo-a"));
+    const QString repoB = makeRepo(harness, QStringLiteral("repo-b"));
+
+    setWorktreeOn(client, terminal, repoA);
+    const QJsonArray both = worktreesOf(setWorktreeOn(client, terminal, repoB));
+    QCOMPARE(both.size(), 2);
+    QCOMPARE(listWorktreesOf(client, space).size(), 2);
+}
+
+void TstServer::worktreeClearRemovesOne()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString repoA = makeRepo(harness, QStringLiteral("repo-a"));
+    const QString repoB = makeRepo(harness, QStringLiteral("repo-b"));
+    setWorktreeOn(client, terminal, repoA);
+    setWorktreeOn(client, terminal, repoB);
+
+    const QJsonArray left = worktreesOf(client.request(QStringLiteral("worktree.clear"),
+                                                       {{QStringLiteral("terminalId"), terminal},
+                                                        {QStringLiteral("path"), repoA}}));
+    QCOMPARE(left.size(), 1);
+    QCOMPARE(left.first().toObject().value(QStringLiteral("path")).toString(), repoB);
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("worktree.clear"),
+                                        {{QStringLiteral("terminalId"), terminal},
+                                         {QStringLiteral("path"), repoA}})),
+             QStringLiteral("not_found"));
+}
+
+void TstServer::worktreeListsOnlyItsSpace()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString spaceA = createSpace(client, harness);
+    const QString spaceB = createSpace(client, harness);
+    const QString ta = createTerminal(client, spaceA, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString tb = createTerminal(client, spaceB, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    setWorktreeOn(client, ta, makeRepo(harness, QStringLiteral("repo-a")));
+    setWorktreeOn(client, tb, makeRepo(harness, QStringLiteral("repo-b")));
+
+    const QJsonArray onlyA = listWorktreesOf(client, spaceA);
+    QCOMPARE(onlyA.size(), 1);
+    QCOMPARE(onlyA.first().toObject().value(QStringLiteral("terminalId")).toString(), ta);
+    QCOMPARE(listWorktreesOf(client, spaceB).first().toObject().value(QStringLiteral("terminalId")).toString(), tb);
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("worktree.list"),
+                                        {{QStringLiteral("spaceId"), QStringLiteral("s999")}})),
+             QStringLiteral("not_found"));
+}
+
+void TstServer::worktreeChangedReachesSpace()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceA = createSpace(control, harness);
+    const QString spaceB = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, spaceA, QStringLiteral("a"));
+    const Spawned b = spawnAgentTerminal(control, harness, spaceB, QStringLiteral("b"));
+    QVERIFY(control.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+
+    TestClient agentA(harness.socketPath);
+    QVERIFY(identify(agentA, a.token).contains(QStringLiteral("result")));
+    QVERIFY(agentA.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+    TestClient agentB(harness.socketPath);
+    QVERIFY(identify(agentB, b.token).contains(QStringLiteral("result")));
+    QVERIFY(agentB.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+
+    setWorktreeOn(agentA, a.terminalId, makeRepo(harness, QStringLiteral("repo-a")));
+    QVERIFY(waitUntil([&] { return sawEvent(control, QStringLiteral("worktree.changed"), QStringLiteral("spaceId"), spaceA); }));
+    QVERIFY(waitUntil([&] { return sawEvent(agentA, QStringLiteral("worktree.changed"), QStringLiteral("spaceId"), spaceA); }));
+    QVERIFY(!sawEvent(agentB, QStringLiteral("worktree.changed"), QStringLiteral("spaceId"), spaceA));
+}
+
+void TstServer::worktreeScopeRefusesOtherTerminal()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceA = createSpace(control, harness);
+    const QString spaceB = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, spaceA, QStringLiteral("a"));
+    const QString otherA = createTerminal(control, spaceA, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString otherB = createTerminal(control, spaceB, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString repo = makeRepo(harness, QStringLiteral("repo-a"));
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+    const QString forbidden = QStringLiteral("forbidden");
+    QCOMPARE(errorCodeOf(setWorktreeOn(agent, otherA, repo)), forbidden);
+    QCOMPARE(errorCodeOf(setWorktreeOn(agent, otherB, repo)), forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("worktree.clear"),
+                                       {{QStringLiteral("terminalId"), otherA}, {QStringLiteral("path"), repo}})),
+             forbidden);
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("worktree.list"), {{QStringLiteral("spaceId"), spaceB}})), forbidden);
+    QVERIFY(errorCodeOf(setWorktreeOn(agent, a.terminalId, repo)).isEmpty());
+    QCOMPARE(listWorktreesOf(agent, spaceA).size(), 1);
+}
+
+void TstServer::worktreesDieWithTerminalAndSpace()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString closing = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString staying = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    setWorktreeOn(client, closing, makeRepo(harness, QStringLiteral("repo-a")));
+    const QString keptRepo = makeRepo(harness, QStringLiteral("repo-b"));
+    setWorktreeOn(client, staying, keptRepo);
+
+    QVERIFY(client.request(QStringLiteral("terminal.close"), {{QStringLiteral("terminalId"), closing}}).contains(QStringLiteral("result")));
+    const QJsonArray afterClose = listWorktreesOf(client, space);
+    QCOMPARE(afterClose.size(), 1);
+    QCOMPARE(afterClose.first().toObject().value(QStringLiteral("path")).toString(), keptRepo);
+
+    QVERIFY(client.request(QStringLiteral("space.close"), {{QStringLiteral("spaceId"), space}}).contains(QStringLiteral("result")));
+    harness.stop();
+    server::Store store(harness.dataDir);
+    QVERIFY(store.isOpen());
+    QVERIFY(store.loadAgentWorktreesOfSpace(space).isEmpty());
+    QVERIFY(store.loadAgentWorktrees(staying).isEmpty());
+}
+
+void TstServer::worktreesSurviveRestart()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString terminal = createTerminal(client, space, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+    const QString repo = makeRepo(harness, QStringLiteral("repo-a"));
+    setWorktreeOn(client, terminal, repo, QStringLiteral("main"));
+
+    harness.stop();
+    harness.start();
+    TestClient again(harness.socketPath);
+    const QJsonArray list = listWorktreesOf(again, space);
+    QCOMPARE(list.size(), 1);
+    QCOMPARE(list.first().toObject().value(QStringLiteral("path")).toString(), repo);
+    QCOMPARE(list.first().toObject().value(QStringLiteral("base")).toString(), QStringLiteral("main"));
 }
 
 QTEST_GUILESS_MAIN(TstServer)

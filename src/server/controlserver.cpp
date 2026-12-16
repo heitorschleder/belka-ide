@@ -160,6 +160,17 @@ QString activityDenial(const ServerState& state, const ClientScope& scope, const
     return owner.isEmpty() || owner == scope.terminalId ? QString() : denied;
 }
 
+QString worktreeDenial(const ClientScope& scope, const QString& method, const QJsonObject& params)
+{
+    if (method == QLatin1String("worktree.list")) {
+        return text(params, QStringLiteral("spaceId")) == scope.spaceId ? QString()
+                                                                         : QStringLiteral("fora do space deste terminal");
+    }
+    return text(params, QStringLiteral("terminalId")) == scope.terminalId
+               ? QString()
+               : QStringLiteral("só vale para o próprio terminal");
+}
+
 QString forbiddenReason(const ServerState& state, const ClientScope& scope, const QString& method,
                         const QJsonObject& params)
 {
@@ -192,6 +203,9 @@ QString forbiddenReason(const ServerState& state, const ClientScope& scope, cons
     }
     if (method.startsWith(QLatin1String("activity."))) {
         return activityDenial(state, scope, method, params);
+    }
+    if (method.startsWith(QLatin1String("worktree."))) {
+        return worktreeDenial(scope, method, params);
     }
     return {};
 }
@@ -270,6 +284,15 @@ QJsonObject activitiesObject(const QList<protocol::Activity>& activities, const 
         }
     }
     return {{QStringLiteral("activities"), array}};
+}
+
+QJsonObject worktreesObject(const QList<protocol::AgentWorktree>& worktrees)
+{
+    QJsonArray array;
+    for (const protocol::AgentWorktree& worktree : worktrees) {
+        array.append(protocol::toJson(worktree));
+    }
+    return {{QStringLiteral("worktrees"), array}};
 }
 
 protocol::Note draftFromParams(const QJsonObject& params, const QString& author)
@@ -453,6 +476,18 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
         const QString actor = scope.identified ? scope.terminalId : QString();
         return mapped(state.deleteActivity(text(params, QStringLiteral("activityId")), actor), emptyObject);
     }
+    if (method == QLatin1String("worktree.list")) {
+        return mapped(state.listAgentWorktrees(text(params, QStringLiteral("spaceId"))), worktreesObject);
+    }
+    if (method == QLatin1String("worktree.set")) {
+        return mapped(state.setAgentWorktree(text(params, QStringLiteral("terminalId")), text(params, QStringLiteral("path")),
+                                             text(params, QStringLiteral("base"))),
+                      worktreesObject);
+    }
+    if (method == QLatin1String("worktree.clear")) {
+        return mapped(state.clearAgentWorktree(text(params, QStringLiteral("terminalId")), text(params, QStringLiteral("path"))),
+                      worktreesObject);
+    }
     if (method == QLatin1String("agent.prompt")) {
         return mapped(state.prompt(text(params, QStringLiteral("terminalId")), text(params, QStringLiteral("text"))),
                       emptyObject);
@@ -496,6 +531,8 @@ ControlServer::ControlServer(ServerState* state, QObject* parent) : QObject(pare
             [this](const QJsonObject& data) { broadcast(QStringLiteral("activity.changed"), data); });
     connect(m_state, &ServerState::activityRemoved, this,
             [this](const QJsonObject& data) { broadcast(QStringLiteral("activity.removed"), data); });
+    connect(m_state, &ServerState::agentWorktreesChanged, this,
+            [this](const QJsonObject& data) { broadcast(QStringLiteral("worktree.changed"), data); });
 }
 
 ControlServer::~ControlServer()
