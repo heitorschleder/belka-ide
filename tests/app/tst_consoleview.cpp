@@ -113,6 +113,8 @@ private slots:
     void selectAgentAcrossWorkspaces();
     void reviewBarAndButton();
     void blockedBannerFollowsStatus();
+    void shellBannerFollowsSelection();
+    void shellSnapshot();
     void snapshotWithoutCurrentPane();
     void sidebarCollapseEmitsOnlyOnChange();
     void collapsedSidebarHidesSpaceList();
@@ -173,7 +175,7 @@ void TestConsoleView::initialSelection()
     QCOMPARE(tabs->count(), 4);
     QCOMPARE(tabs->tabText(0), QStringLiteral("alpha"));
     QCOMPARE(tabs->tabText(1), QStringLiteral("beta"));
-    QCOMPARE(tabs->tabText(2), QStringLiteral("Term"));
+    QCOMPARE(tabs->tabText(2), QStringLiteral("Shell local"));
     QCOMPARE(tabs->tabText(3), QStringLiteral("+"));
     QVERIFY(tabs->isTabEnabled(3));
 
@@ -199,13 +201,59 @@ void TestConsoleView::selectWorkspaceSwitchesTabsAndBanner()
     QCOMPARE(workspaceSpy.first().first().toString(), QStringLiteral("w2"));
     QCOMPARE(tabs->count(), 3);
     QCOMPARE(tabs->tabText(0), QStringLiteral("delta"));
-    QCOMPARE(tabs->tabText(1), QStringLiteral("Term"));
+    QCOMPARE(tabs->tabText(1), QStringLiteral("Shell local"));
     QCOMPARE(tabs->tabText(2), QStringLiteral("+"));
     QCOMPARE(view.currentPaneId(), QStringLiteral("w2:p1"));
 
     QLabel* banner = findLabel(&view, QStringLiteral("Agente aguardando"));
     QVERIFY(banner);
     QVERIFY(banner->isVisibleTo(&view));
+}
+
+void TestConsoleView::shellBannerFollowsSelection()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    QLabel* banner = findLabel(&view, QStringLiteral("Shell local:"));
+    QVERIFY(banner);
+    QVERIFY(!banner->isVisibleTo(&view));
+
+    view.selectAgent(QString());
+    QVERIFY(banner->isVisibleTo(&view));
+
+    view.selectAgent(QStringLiteral("w1:p2"));
+    QVERIFY(!banner->isVisibleTo(&view));
+
+    view.selectAgent(QString());
+    QVERIFY(banner->isVisibleTo(&view));
+
+    auto* close = view.findChild<QToolButton*>(QStringLiteral("shellBannerClose"));
+    QVERIFY(close);
+    QTest::mouseClick(close, Qt::LeftButton);
+    QVERIFY(!banner->isVisibleTo(&view));
+
+    view.selectAgent(QStringLiteral("w1:p2"));
+    view.selectAgent(QString());
+    QVERIFY(!banner->isVisibleTo(&view));
+}
+
+void TestConsoleView::shellSnapshot()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG do Shell local");
+
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.selectAgent(QString());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("45-term-local.png"))));
 }
 
 void TestConsoleView::selectAgentAcrossWorkspaces()
