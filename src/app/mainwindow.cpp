@@ -333,11 +333,6 @@ void MainWindow::requestDiscovery()
     m_discovering = true;
     m_discoveryStale = false;
 
-    QStringList agentCwds;
-    for (const herdr::Agent& agent : snapshot.agents) {
-        if (agent.workspaceId == workspaceId)
-            agentCwds.append(agent.cwd);
-    }
     auto* watcher = new QFutureWatcher<QList<git::DiscoveredWorktree>>(this);
     connect(watcher, &QFutureWatcher<QList<git::DiscoveredWorktree>>::finished, this,
             [this, watcher, workspaceId] {
@@ -352,8 +347,8 @@ void MainWindow::requestDiscovery()
             });
     const QString spaceCwd = workspace->cwd;
     const QStringList patterns = workspace->worktreePatterns;
-    watcher->setFuture(QtConcurrent::run([spaceCwd, patterns, agentCwds] {
-        return git::discoverWorktrees(spaceCwd, patterns, agentCwds);
+    watcher->setFuture(QtConcurrent::run([spaceCwd, patterns] {
+        return git::discoverWorktrees(spaceCwd, patterns);
     }));
 }
 
@@ -692,12 +687,7 @@ void MainWindow::configureSpace(const QString& workspaceId)
     }
     if (!workspace)
         return;
-    QStringList agentCwds;
-    for (const herdr::Agent& agent : snapshot.agents) {
-        if (agent.workspaceId == workspaceId)
-            agentCwds.append(agent.cwd);
-    }
-    SpaceConfigDialog dialog(workspace->cwd, workspace->worktreePatterns, agentCwds, this);
+    SpaceConfigDialog dialog(workspace->cwd, workspace->worktreePatterns, this);
     if (dialog.exec() != QDialog::Accepted)
         return;
     m_discoveryStale = true;

@@ -12,9 +12,10 @@ struct DiscoveredWorktree {
     QString repoName;
     QString branch;
     QDateTime lastChange;
+    int changedFiles = 0;
 };
 
 QList<DiscoveredWorktree> discoverWorktrees(const QString& spaceCwd, const QStringList& patterns,
-                                            const QStringList& agentCwds);
+                                            bool includeMainCheckouts = false);
 
 }

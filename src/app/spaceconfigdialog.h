@@ -11,8 +11,7 @@ class SpaceConfigDialog : public QDialog {
     Q_OBJECT
 
 public:
-    SpaceConfigDialog(const QString& spaceCwd, const QStringList& patterns, const QStringList& agentCwds,
-                      QWidget* parent = nullptr);
+    SpaceConfigDialog(const QString& spaceCwd, const QStringList& patterns, QWidget* parent = nullptr);
     ~SpaceConfigDialog() override;
 
     QStringList patterns() const;
