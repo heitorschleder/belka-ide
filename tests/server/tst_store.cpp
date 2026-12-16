@@ -14,6 +14,7 @@ class TstStore : public QObject {
 private slots:
     void savesAndLoadsSpacesAndTerminals();
     void nextIdNeverRepeatsAfterReopen();
+    void keepsWorktreePatternsAcrossReopen();
 };
 
 void TstStore::savesAndLoadsSpacesAndTerminals()
@@ -77,6 +78,28 @@ void TstStore::nextIdNeverRepeatsAfterReopen()
     QVERIFY(reopened.isOpen());
     QCOMPARE(reopened.nextId(QStringLiteral("s")), QStringLiteral("s3"));
     QCOMPARE(reopened.nextId(QStringLiteral("t")), QStringLiteral("t2"));
+}
+
+void TstStore::keepsWorktreePatternsAcrossReopen()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    {
+        Store store(dir.path());
+        QVERIFY(store.isOpen());
+        Space space;
+        space.id = QStringLiteral("s1");
+        space.name = QStringLiteral("demo");
+        space.cwd = QStringLiteral("/tmp/demo");
+        space.worktreePatterns = {QStringLiteral(".worktrees/*/*"), QStringLiteral("../demo-wt/*")};
+        QVERIFY(store.saveSpace(space));
+    }
+    Store reopened(dir.path());
+    QVERIFY(reopened.isOpen());
+    const QList<Space> spaces = reopened.loadSpaces();
+    QCOMPARE(spaces.size(), 1);
+    QCOMPARE(spaces.first().worktreePatterns,
+             (QStringList {QStringLiteral(".worktrees/*/*"), QStringLiteral("../demo-wt/*")}));
 }
 
 QTEST_GUILESS_MAIN(TstStore)

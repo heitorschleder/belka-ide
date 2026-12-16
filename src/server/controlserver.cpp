@@ -97,7 +97,7 @@ QString forbiddenReason(const ServerState& state, const ClientScope& scope, cons
     static const QStringList windowOnly {
         QStringLiteral("space.create"),     QStringLiteral("space.rename"),    QStringLiteral("space.close"),
         QStringLiteral("terminal.create"),  QStringLiteral("terminal.close"),  QStringLiteral("terminal.restart"),
-        QStringLiteral("server.shutdown"),
+        QStringLiteral("server.shutdown"),  QStringLiteral("space.configure"),
     };
     if (windowOnly.contains(method)) {
         return QStringLiteral("só a janela pode fazer isso");
@@ -174,6 +174,10 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
     }
     if (method == QLatin1String("space.rename")) {
         return mapped(state.renameSpace(text(params, QStringLiteral("spaceId")), text(params, QStringLiteral("name"))),
+                      spaceObject);
+    }
+    if (method == QLatin1String("space.configure")) {
+        return mapped(state.configureSpace(text(params, QStringLiteral("spaceId")), stringList(params, QStringLiteral("worktreePatterns"))),
                       spaceObject);
     }
     if (method == QLatin1String("space.close")) {

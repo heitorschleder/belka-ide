@@ -242,6 +242,7 @@ private slots:
     void identifiedClientSeesOnlyItsSpace();
     void identifiedClientIsRefusedOutsideItsSpace();
     void identifiedClientReceivesOnlyItsEvents();
+    void spaceConfigureStoresPatternsAndRefusesAgents();
 };
 
 void TstServer::controlProtocolAndSpaceEvents()
@@ -367,6 +368,52 @@ void TstServer::stateSurvivesRestartWithTerminalsDead()
                                                            {QStringLiteral("rows"), 24}}));
     QCOMPARE(restarted.value(QStringLiteral("id")).toString(), terminalId);
     QVERIFY(restarted.value(QStringLiteral("alive")).toBool());
+}
+
+void TstServer::spaceConfigureStoresPatternsAndRefusesAgents()
+{
+    Harness harness;
+    QString spaceId;
+    {
+        TestClient client(harness.socketPath);
+        QVERIFY(client.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+        spaceId = createSpace(client, harness);
+        const QJsonObject configured = resultOf(client.request(
+            QStringLiteral("space.configure"),
+            {{QStringLiteral("spaceId"), spaceId},
+             {QStringLiteral("worktreePatterns"), QJsonArray {QStringLiteral(".worktrees/*/*"), QStringLiteral("  "),
+                                                              QStringLiteral("../demo-wt/*")}}}));
+        QCOMPARE(configured.value(QStringLiteral("worktreePatterns")).toArray().size(), 2);
+        QVERIFY(client.waitForEvent(QStringLiteral("space.updated")));
+        QCOMPARE(errorCodeOf(client.request(QStringLiteral("space.configure"),
+                                            {{QStringLiteral("spaceId"), QStringLiteral("s404")},
+                                             {QStringLiteral("worktreePatterns"), QJsonArray()}})),
+                 QStringLiteral("not_found"));
+    }
+
+    TestClient control(harness.socketPath);
+    const Spawned agent = spawnAgentTerminal(control, harness, spaceId, QStringLiteral("cfg"));
+    QVERIFY(!agent.token.isEmpty());
+    TestClient rogue(harness.socketPath);
+    QVERIFY(resultOf(identify(rogue, agent.token)).contains(QStringLiteral("spaceId")));
+    QCOMPARE(errorCodeOf(rogue.request(QStringLiteral("space.configure"),
+                                       {{QStringLiteral("spaceId"), spaceId},
+                                        {QStringLiteral("worktreePatterns"), QJsonArray()}})),
+             QStringLiteral("forbidden"));
+
+    harness.stop();
+    harness.start();
+    QVERIFY(harness.started);
+    TestClient reader(harness.socketPath);
+    const QJsonArray patterns = resultOf(reader.request(QStringLiteral("state.snapshot")))
+                                    .value(QStringLiteral("spaces"))
+                                    .toArray()
+                                    .first()
+                                    .toObject()
+                                    .value(QStringLiteral("worktreePatterns"))
+                                    .toArray();
+    QCOMPARE(patterns.size(), 2);
+    QCOMPARE(patterns.first().toString(), QStringLiteral(".worktrees/*/*"));
 }
 
 void TstServer::identifyRequiresValidToken()

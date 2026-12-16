@@ -37,6 +37,7 @@ public:
 private:
     bool open(const QString& path);
     bool createSchema();
+    bool addColumnIfMissing(const QString& table, const QString& column, const QString& definition);
 
     QString m_connectionName;
     QString m_error;
