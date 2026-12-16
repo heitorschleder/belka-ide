@@ -49,6 +49,8 @@ constexpr int kUndoMs = 10000;
 constexpr int kToastMs = 6000;
 constexpr int kDotSpacing = 24;
 constexpr int kChipsHeight = 30;
+constexpr int kStripMargin = 12;
+constexpr int kStripScrollAllowance = 10;
 constexpr const char* kUserAuthor = "user";
 constexpr auto kNeedsServer = "O quadro precisa do servidor da Belka (Configurações → Servidor de terminais).";
 
@@ -187,6 +189,18 @@ QString boardStyleSheet()
         #boardScroll { background: #1E1F22; border: none; }
         #boardUnsupported { color: #7F8691; background: #1E1F22; padding: 24px; }
         #boardFooter { background: #2B2D30; border-top: 1px solid #393B40; }
+        #sectionBar, #queueFrame { background: #1E1F22; border: none; }
+        #queueScroll, #queueScroll > QWidget#qt_scrollarea_viewport { background: #23252A; }
+        #queueScroll { border: 1px solid #393B40; border-radius: 8px; }
+        #queueRow { background: #23252A; }
+        QLabel#sectionTitle { color: #DFE1E5; font-weight: bold; font-size: 12.5px; }
+        QLabel#sectionCount, QLabel#sectionHint { color: #7F8691; font-size: 11.5px; }
+        QLabel#queueEmpty { color: #7F8691; font-size: 12px; }
+        QLabel#queueSlot { color: #8DB7F0; font-size: 12px; background: rgba(53, 116, 240, 18);
+                           border: 2px dashed #3574F0; border-radius: 4px; }
+        QLabel#queueLabel { color: #C8CCD4; font-weight: bold; }
+        #dequeueNote { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 5px 12px; }
+        #dequeueNote:hover { background: #4A5466; }
         #undoCapsule, #toastCapsule { background: #3A3E46; border-radius: 6px; }
         #undoCapsule QLabel, #toastCapsule QLabel { color: #C8CCD4; background: transparent; }
         #toastDot { background: #73BD79; border-radius: 4px; }
@@ -263,6 +277,22 @@ struct BoardView::Private {
     QLabel* datesLabel = nullptr;
     int dragStartX = 0;
     int dragStartWidth = 0;
+
+    QWidget* queueHeader = nullptr;
+    QLabel* queueCount = nullptr;
+    QWidget* queueFrame = nullptr;
+    QScrollArea* queueScroll = nullptr;
+    QWidget* queueRow = nullptr;
+    QLabel* queueEmpty = nullptr;
+    QLabel* queueSlot = nullptr;
+    QWidget* ideasHeader = nullptr;
+    QLabel* ideasCount = nullptr;
+    QString dragId;
+    QPoint dragPointer;
+    QPoint dragGrab;
+    bool queueHover = false;
+    QLabel* queueLabel = nullptr;
+    QPushButton* dequeueButton = nullptr;
 };
 
 BoardView::BoardView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
@@ -372,6 +402,62 @@ void BoardView::buildUi()
     connect(d->addButton, &QPushButton::clicked, this, [this] { addNote(); });
     columnLayout->addWidget(bar);
 
+    auto makeHeader = [column](const QString& title, QLabel*& count, const QString& hint) {
+        auto* header = new QWidget(column);
+        header->setObjectName(QStringLiteral("sectionBar"));
+        auto* row = new QHBoxLayout(header);
+        row->setContentsMargins(14, 8, 14, 4);
+        row->setSpacing(8);
+        auto* titleLabel = new QLabel(title);
+        titleLabel->setObjectName(QStringLiteral("sectionTitle"));
+        row->addWidget(titleLabel);
+        count = new QLabel;
+        count->setObjectName(QStringLiteral("sectionCount"));
+        row->addWidget(count);
+        if (hint.isEmpty()) {
+            row->addStretch(1);
+        } else {
+            auto* hintLabel = new QLabel(hint);
+            hintLabel->setObjectName(QStringLiteral("sectionHint"));
+            hintLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            hintLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            row->addWidget(hintLabel, 1);
+        }
+        return header;
+    };
+
+    d->queueHeader = makeHeader(QStringLiteral("Priorizados"), d->queueCount,
+                                QStringLiteral("arraste um post-it para cá: entra no fim · dentro da faixa, muda a ordem"));
+    columnLayout->addWidget(d->queueHeader);
+
+    d->queueRow = new QWidget;
+    d->queueRow->setObjectName(QStringLiteral("queueRow"));
+    d->queueRow->setFixedHeight(NoteItem::kHeight + 2 * kStripMargin);
+    d->queueEmpty = new QLabel(QStringLiteral("Arraste um post-it para cá para priorizar"), d->queueRow);
+    d->queueEmpty->setObjectName(QStringLiteral("queueEmpty"));
+    d->queueEmpty->setAlignment(Qt::AlignCenter);
+    d->queueSlot = new QLabel(d->queueRow);
+    d->queueSlot->setObjectName(QStringLiteral("queueSlot"));
+    d->queueSlot->setAlignment(Qt::AlignCenter);
+    d->queueSlot->hide();
+    d->queueScroll = new QScrollArea;
+    d->queueScroll->setObjectName(QStringLiteral("queueScroll"));
+    d->queueScroll->setWidgetResizable(false);
+    d->queueScroll->setFrameShape(QFrame::NoFrame);
+    d->queueScroll->setFixedHeight(NoteItem::kHeight + 2 * kStripMargin + kStripScrollAllowance);
+    d->queueScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    d->queueScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    d->queueScroll->setWidget(d->queueRow);
+    d->queueFrame = new QWidget;
+    d->queueFrame->setObjectName(QStringLiteral("queueFrame"));
+    auto* queueLayout = new QVBoxLayout(d->queueFrame);
+    queueLayout->setContentsMargins(12, 0, 12, 8);
+    queueLayout->addWidget(d->queueScroll);
+    columnLayout->addWidget(d->queueFrame);
+
+    d->ideasHeader = makeHeader(QStringLiteral("Ideias"), d->ideasCount, QString());
+    columnLayout->addWidget(d->ideasHeader);
+
     d->mural = new QWidget;
     d->mural->setObjectName(QStringLiteral("boardMural"));
     d->mural->installEventFilter(this);
@@ -440,6 +526,7 @@ void BoardView::buildUi()
     d->panelHandle->hide();
     root->addWidget(d->panelHandle);
     root->addWidget(d->panel);
+    d->queueScroll->viewport()->installEventFilter(this);
     installEventFilter(this);
 }
 
@@ -501,6 +588,19 @@ void BoardView::buildPanel()
     }
     colorRow->addStretch(1);
     layout->addLayout(colorRow);
+
+    d->queueLabel = new QLabel;
+    d->queueLabel->setObjectName(QStringLiteral("queueLabel"));
+    d->queueLabel->hide();
+    layout->addWidget(d->queueLabel);
+    d->dequeueButton = new QPushButton(QStringLiteral("Tirar da fila"));
+    d->dequeueButton->setObjectName(QStringLiteral("dequeueNote"));
+    d->dequeueButton->hide();
+    layout->addWidget(d->dequeueButton);
+    connect(d->dequeueButton, &QPushButton::clicked, this, [this] {
+        if (findNote(d->selectedId))
+            dropFromQueue(d->selectedId, freePosition());
+    });
 
     addLabel(QStringLiteral("Concluir"));
     d->doneBox = new QCheckBox(QStringLiteral("marcar como feito (remove o post-it)"));
@@ -703,6 +803,9 @@ void BoardView::setUnsupported(bool unsupported)
 {
     d->unsupported->setVisible(unsupported);
     d->scroll->setVisible(!unsupported);
+    d->queueHeader->setVisible(!unsupported);
+    d->queueFrame->setVisible(!unsupported);
+    d->ideasHeader->setVisible(!unsupported);
     d->addButton->setEnabled(!unsupported);
     d->organizeButton->setEnabled(!unsupported);
     d->boardBox->setEnabled(!unsupported);
@@ -769,15 +872,19 @@ void BoardView::rebuildItems()
         NoteItem* item = d->items.value(note.id);
         if (!item) {
             item = new NoteItem(note, d->mural);
+            item->installEventFilter(this);
             connect(item, &NoteItem::selected, this, [this](const QString& id) { openPanel(id, false); });
             connect(item, &NoteItem::opened, this, [this](const QString& id) { openPanel(id, false); });
             connect(item, &NoteItem::doneRequested, this, [this](const QString& id) { doneNote(id); });
             connect(item, &NoteItem::dragFinished, this,
-                    [this](const QString& id, const QPoint& position) { moveNote(id, position); });
+                    [this](const QString& id, const QPoint& position) { finishItemDrag(id, position); });
             d->items.insert(note.id, item);
         }
         item->setNote(note);
-        if (!item->isDragging())
+        QWidget* area = note.queuePosition > 0 ? static_cast<QWidget*>(d->queueRow) : d->mural;
+        if (item->parentWidget() != area)
+            item->setParent(area);
+        if (note.queuePosition == 0 && !item->isDragging())
             item->move(note.x, note.y);
         item->setSelected(note.id == d->selectedId);
         QColor dot;
@@ -817,6 +924,8 @@ void BoardView::applyFilters()
         }
         item->setVisible(visible);
     }
+    layoutQueue();
+    updateSectionCounts();
     updateStatus();
 }
 
@@ -859,6 +968,8 @@ void BoardView::resizeMural()
     int maxRight = 0;
     int maxBottom = 0;
     for (const protocol::Note& note : d->notes) {
+        if (note.queuePosition > 0)
+            continue;
         maxRight = std::max(maxRight, note.x + NoteItem::kWidth);
         maxBottom = std::max(maxBottom, note.y + NoteItem::kHeight);
     }
@@ -872,7 +983,7 @@ void BoardView::organizeNotes()
     QList<protocol::Note> visible;
     for (const protocol::Note& note : d->notes) {
         const NoteItem* item = d->items.value(note.id);
-        if (item && !item->isHidden())
+        if (note.queuePosition == 0 && item && !item->isHidden())
             visible.append(note);
     }
     std::stable_sort(visible.begin(), visible.end(), [](const protocol::Note& a, const protocol::Note& b) {
@@ -1060,6 +1171,9 @@ void BoardView::refreshPanel()
 
     d->authorLabel->setText(QStringLiteral("autor: %1").arg(authorText(*note)));
     d->datesLabel->setText(datesText(*note));
+    d->queueLabel->setText(QStringLiteral("Priorizado: %1").arg(note->queuePosition));
+    d->queueLabel->setVisible(note->queuePosition > 0);
+    d->dequeueButton->setVisible(note->queuePosition > 0);
 }
 
 void BoardView::commitPanel()
@@ -1136,7 +1250,8 @@ QPoint BoardView::freePosition() const
             const QRect candidate(protocol::kBoardMargin + column * kStepX, protocol::kBoardMargin + row * kStepY, NoteItem::kWidth,
                                   NoteItem::kHeight);
             const bool taken = std::any_of(d->notes.cbegin(), d->notes.cend(), [&candidate](const protocol::Note& note) {
-                return QRect(note.x, note.y, NoteItem::kWidth, NoteItem::kHeight).intersects(candidate);
+                return note.queuePosition == 0
+                    && QRect(note.x, note.y, NoteItem::kWidth, NoteItem::kHeight).intersects(candidate);
             });
             if (!taken)
                 return candidate.topLeft();
@@ -1253,6 +1368,202 @@ void BoardView::moveNote(const QString& noteId, const QPoint& position)
     });
 }
 
+void BoardView::finishItemDrag(const QString& noteId, const QPoint& position)
+{
+    d->queueHover = false;
+    const protocol::Note* note = findNote(noteId);
+    if (!note) {
+        layoutQueue();
+        return;
+    }
+    const bool wasQueued = note->queuePosition > 0;
+    const bool overQueue = pointerOverQueue(d->dragPointer);
+    if (overQueue && !wasQueued) {
+        queueNote(noteId);
+    } else if (overQueue) {
+        const int target = finalPosition(*note, queueSlotAt(d->dragPointer, noteId));
+        if (target != note->queuePosition)
+            reorderQueued(noteId, target);
+    } else if (wasQueued) {
+        const QPoint topLeft = d->dragPointer - d->dragGrab;
+        dropFromQueue(noteId, d->mural->mapFromGlobal(topLeft));
+    } else {
+        moveNote(noteId, position);
+    }
+    layoutQueue();
+}
+
+bool BoardView::handleItemEvent(NoteItem* item, QEvent* event)
+{
+    if (event->type() == QEvent::MouseButtonPress) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        d->dragId = item->note().id;
+        d->dragGrab = mouse->position().toPoint();
+        d->dragPointer = mouse->globalPosition().toPoint();
+    } else if (event->type() == QEvent::MouseMove) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        d->dragPointer = mouse->globalPosition().toPoint();
+        if (item->isDragging())
+            updateQueueDrag();
+    } else if (event->type() == QEvent::MouseButtonRelease) {
+        d->dragPointer = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+    }
+    return false;
+}
+
+void BoardView::updateQueueDrag()
+{
+    const protocol::Note* note = findNote(d->dragId);
+    if (!note)
+        return;
+    const bool inside = pointerOverQueue(d->dragPointer);
+    if (note->queuePosition > 0) {
+        layoutQueue(note->id, inside ? queueSlotAt(d->dragPointer, note->id) : -1);
+        return;
+    }
+    if (inside != d->queueHover) {
+        d->queueHover = inside;
+        layoutQueue();
+    }
+}
+
+bool BoardView::pointerOverQueue(const QPoint& pointer) const
+{
+    const QWidget* viewport = d->queueScroll->viewport();
+    return QRect(viewport->mapToGlobal(QPoint(0, 0)), viewport->size()).contains(pointer);
+}
+
+int BoardView::queueSlotAt(const QPoint& pointer, const QString& draggedId) const
+{
+    const QPoint local = d->queueRow->mapFromGlobal(pointer);
+    const int centerX = local.x() - d->dragGrab.x() + NoteItem::kWidth / 2;
+    const QList<const protocol::Note*> others = queuedNotes(draggedId);
+    int slot = 0;
+    for (int i = 0; i < others.size(); ++i) {
+        if (kStripMargin + i * kStepX + NoteItem::kWidth / 2 < centerX)
+            slot = i + 1;
+    }
+    return slot;
+}
+
+int BoardView::finalPosition(const protocol::Note& dragged, int slot) const
+{
+    const QList<const protocol::Note*> others = queuedNotes(dragged.id);
+    if (slot <= 0 || others.isEmpty())
+        return 1;
+    const int before = others.at(std::min(slot, static_cast<int>(others.size())) - 1)->queuePosition;
+    return before - (dragged.queuePosition < before ? 1 : 0) + 1;
+}
+
+QList<const protocol::Note*> BoardView::queuedNotes(const QString& excludeId) const
+{
+    QList<const protocol::Note*> queued;
+    for (const protocol::Note& note : d->notes) {
+        const NoteItem* item = d->items.value(note.id);
+        if (note.queuePosition <= 0 || note.id == excludeId || !item || item->isHidden())
+            continue;
+        queued.append(&note);
+    }
+    std::sort(queued.begin(), queued.end(), [](const protocol::Note* a, const protocol::Note* b) {
+        return a->queuePosition < b->queuePosition;
+    });
+    return queued;
+}
+
+void BoardView::layoutQueue(const QString& draggedId, int gapIndex)
+{
+    if (!d->queueRow)
+        return;
+    const QList<const protocol::Note*> others = queuedNotes(draggedId);
+    int total = 0;
+    for (const protocol::Note& note : d->notes) {
+        if (note.queuePosition > 0)
+            ++total;
+    }
+    for (int i = 0; i < others.size(); ++i) {
+        const int slot = gapIndex >= 0 && i >= gapIndex ? i + 1 : i;
+        d->items.value(others.at(i)->id)->move(kStripMargin + slot * kStepX, kStripMargin);
+    }
+
+    const int count = others.size();
+    const bool showSlot = d->queueHover && draggedId.isEmpty();
+    const int slotCount = count + (showSlot || !draggedId.isEmpty() ? 1 : 0);
+    const int viewportWidth = d->queueScroll->viewport()->width();
+
+    d->queueSlot->setVisible(showSlot);
+    if (showSlot) {
+        d->queueSlot->setText(QStringLiteral("entra aqui: %1").arg(total + 1));
+        d->queueSlot->setGeometry(kStripMargin + count * kStepX, kStripMargin, NoteItem::kWidth, NoteItem::kHeight);
+    }
+    d->queueEmpty->setVisible(total == 0 && !showSlot);
+    d->queueEmpty->setGeometry(kStripMargin, kStripMargin, viewportWidth - 2 * kStripMargin, NoteItem::kHeight);
+
+    const int contentRight = slotCount > 0 ? kStripMargin + (slotCount - 1) * kStepX + NoteItem::kWidth + kStripMargin : 0;
+    d->queueRow->resize(std::max(viewportWidth, contentRight), d->queueRow->height());
+}
+
+void BoardView::updateSectionCounts()
+{
+    int queued = 0;
+    int ideas = 0;
+    for (const protocol::Note& note : d->notes) {
+        const NoteItem* item = d->items.value(note.id);
+        if (!item || item->isHidden())
+            continue;
+        if (note.queuePosition > 0)
+            ++queued;
+        else
+            ++ideas;
+    }
+    d->queueCount->setText(QStringLiteral("· %1 na ordem de implantação").arg(queued));
+    d->ideasCount->setText(QStringLiteral("· %1 soltas").arg(ideas));
+}
+
+void BoardView::queueNote(const QString& noteId)
+{
+    if (!d->backend)
+        return;
+    QPointer<BoardView> self(this);
+    d->backend->enqueueNote(noteId, [self](bool ok, const QList<protocol::Note>& notes, const QString& error) {
+        if (self)
+            self->queueReply(ok, notes, error);
+    });
+}
+
+void BoardView::reorderQueued(const QString& noteId, int position)
+{
+    if (!d->backend)
+        return;
+    QPointer<BoardView> self(this);
+    d->backend->reorderNote(noteId, position, [self](bool ok, const QList<protocol::Note>& notes, const QString& error) {
+        if (self)
+            self->queueReply(ok, notes, error);
+    });
+}
+
+void BoardView::dropFromQueue(const QString& noteId, const QPoint& position)
+{
+    if (!d->backend)
+        return;
+    QPointer<BoardView> self(this);
+    d->backend->dequeueNote(noteId, std::max(0, position.x()), std::max(0, position.y()),
+                            [self](bool ok, const QList<protocol::Note>& notes, const QString& error) {
+                                if (self)
+                                    self->queueReply(ok, notes, error);
+                            });
+}
+
+void BoardView::queueReply(bool ok, const QList<protocol::Note>& notes, const QString& error)
+{
+    if (!ok) {
+        emit statusMessage(error);
+        loadBoard();
+        return;
+    }
+    for (const protocol::Note& note : notes)
+        upsertNote(note);
+}
+
 void BoardView::showToast(const QString& text)
 {
     d->toast->setText(text);
@@ -1288,6 +1599,8 @@ void BoardView::onNoteDone(const QString& noteId, const QString& boardId, const 
 
 bool BoardView::eventFilter(QObject* watched, QEvent* event)
 {
+    if (auto* item = qobject_cast<NoteItem*>(watched))
+        return handleItemEvent(item, event);
     if (watched == this && event->type() == QEvent::Resize) {
         if (d->panel && d->panel->isVisible())
             applyPanelWidth();
@@ -1328,6 +1641,10 @@ bool BoardView::eventFilter(QObject* watched, QEvent* event)
             closePanel();
             return false;
         }
+    }
+    if (watched == d->queueScroll->viewport() && event->type() == QEvent::Resize) {
+        layoutQueue();
+        return false;
     }
     if (watched == d->scroll->viewport() && event->type() == QEvent::Resize) {
         resizeMural();
