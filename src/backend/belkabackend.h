@@ -56,6 +56,9 @@ public:
     void moveNote(const QString& noteId, int x, int y, NoteDone done) override;
     void doneNote(const QString& noteId, Done done) override;
     void undoNote(const QString& undoToken, NoteDone done) override;
+    void enqueueNote(const QString& noteId, NotesDone done) override;
+    void reorderNote(const QString& noteId, int position, NotesDone done) override;
+    void dequeueNote(const QString& noteId, int x, int y, NotesDone done) override;
 
     bool supportsActivities() const override;
     void listActivities(const QString& spaceId, ActivitiesDone done) override;

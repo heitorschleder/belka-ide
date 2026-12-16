@@ -89,6 +89,26 @@ void finishNote(const QJsonObject& response, const NoteDone& done)
     done(false, {}, QStringLiteral("resposta inválida do belka-server"));
 }
 
+QList<protocol::Note> notesFrom(const QJsonArray& values)
+{
+    QList<protocol::Note> notes;
+    for (const QJsonValue& value : values) {
+        if (const auto note = protocol::noteFromJson(value.toObject())) {
+            notes.append(*note);
+        }
+    }
+    return notes;
+}
+
+void finishNotes(const QJsonObject& response, const NotesDone& done)
+{
+    if (response.contains(QStringLiteral("error"))) {
+        done(false, {}, describe(response.value(QStringLiteral("error")).toObject()));
+        return;
+    }
+    done(true, notesFrom(response.value(QStringLiteral("result")).toObject().value(QStringLiteral("notes")).toArray()), {});
+}
+
 void finishActivity(const QJsonObject& response, const ActivityDone& done)
 {
     if (response.contains(QStringLiteral("error"))) {
@@ -386,20 +406,7 @@ bool BelkaBackend::supportsNotes() const
 void BelkaBackend::listNotes(const QString& boardId, NotesDone done)
 {
     request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), boardId}},
-            [done](const QJsonObject& response) {
-                if (response.contains(QStringLiteral("error"))) {
-                    done(false, {}, describe(response.value(QStringLiteral("error")).toObject()));
-                    return;
-                }
-                QList<protocol::Note> notes;
-                for (const QJsonValue& value : response.value(QStringLiteral("result")).toObject()
-                                                   .value(QStringLiteral("notes")).toArray()) {
-                    if (const auto note = protocol::noteFromJson(value.toObject())) {
-                        notes.append(*note);
-                    }
-                }
-                done(true, notes, {});
-            });
+            [done](const QJsonObject& response) { finishNotes(response, done); });
 }
 
 void BelkaBackend::createNote(const protocol::Note& note, NoteDone done)
@@ -439,6 +446,26 @@ void BelkaBackend::undoNote(const QString& undoToken, NoteDone done)
 {
     request(QStringLiteral("note.undo"), {{QStringLiteral("undoToken"), undoToken}},
             [done](const QJsonObject& response) { finishNote(response, done); });
+}
+
+void BelkaBackend::enqueueNote(const QString& noteId, NotesDone done)
+{
+    request(QStringLiteral("note.enqueue"), {{QStringLiteral("noteId"), noteId}},
+            [done](const QJsonObject& response) { finishNotes(response, done); });
+}
+
+void BelkaBackend::reorderNote(const QString& noteId, int position, NotesDone done)
+{
+    request(QStringLiteral("note.reorder"),
+            {{QStringLiteral("noteId"), noteId}, {QStringLiteral("position"), position}},
+            [done](const QJsonObject& response) { finishNotes(response, done); });
+}
+
+void BelkaBackend::dequeueNote(const QString& noteId, int x, int y, NotesDone done)
+{
+    request(QStringLiteral("note.dequeue"),
+            {{QStringLiteral("noteId"), noteId}, {QStringLiteral("x"), x}, {QStringLiteral("y"), y}},
+            [done](const QJsonObject& response) { finishNotes(response, done); });
 }
 
 bool BelkaBackend::supportsActivities() const
