@@ -1,0 +1,103 @@
+#pragma once
+
+#include "protocol/protocol.h"
+#include "server/store.h"
+
+#include <QHash>
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+
+#include <memory>
+#include <utility>
+
+namespace belka::server {
+
+inline constexpr const char* kServerVersion = "0.2.0";
+
+struct Empty {};
+
+template <typename T>
+struct Result {
+    T value {};
+    QString code;
+    QString message;
+
+    bool ok() const { return code.isEmpty(); }
+
+    static Result success(T result) { return Result {std::move(result), {}, {}}; }
+    static Result failure(QString errorCode, QString errorMessage)
+    {
+        return Result {T {}, std::move(errorCode), std::move(errorMessage)};
+    }
+};
+
+class TerminalSession;
+
+class ServerState : public QObject {
+    Q_OBJECT
+
+public:
+    ServerState(const QString& dataDir, const QString& socketPath, QObject* parent = nullptr);
+    ~ServerState() override;
+
+    bool isReady() const;
+    QString errorText() const;
+
+    protocol::Snapshot snapshot() const;
+
+    Result<protocol::Space> createSpace(const QString& name, const QString& cwd);
+    Result<protocol::Space> renameSpace(const QString& spaceId, const QString& name);
+    Result<Empty> closeSpace(const QString& spaceId);
+
+    Result<protocol::Terminal> createTerminal(const QString& spaceId, const QString& name, const QString& cwd,
+                                              const QStringList& command, int cols, int rows);
+    Result<protocol::Terminal> renameTerminal(const QString& terminalId, const QString& name);
+    Result<Empty> closeTerminal(const QString& terminalId);
+    Result<Empty> resizeTerminal(const QString& terminalId, int cols, int rows);
+    Result<protocol::Terminal> restartTerminal(const QString& terminalId, bool resume, int cols, int rows);
+    Result<QString> readTerminal(const QString& terminalId, int lines) const;
+    Result<Empty> prompt(const QString& terminalId, const QString& text);
+    Result<Empty> report(const QString& terminalId, const QString& status, const QString& agentSession);
+
+    Result<protocol::Terminal> findTerminal(const QString& terminalId) const;
+    TerminalSession* liveSession(const QString& terminalId) const;
+
+    void shutdown();
+
+signals:
+    void spaceCreated(const QJsonObject& data);
+    void spaceUpdated(const QJsonObject& data);
+    void spaceClosed(const QJsonObject& data);
+    void terminalCreated(const QJsonObject& data);
+    void terminalUpdated(const QJsonObject& data);
+    void terminalClosed(const QJsonObject& data);
+    void terminalStatusChanged(const QJsonObject& data);
+
+private:
+    struct Entry {
+        protocol::Terminal terminal;
+        QStringList command;
+        TerminalSession* session = nullptr;
+    };
+
+    TerminalSession* launch(const protocol::Terminal& terminal, const QStringList& command);
+    void retire(TerminalSession* session);
+    bool persist(const Entry& entry);
+    void onStatusChanged(const QString& terminalId, TerminalSession* session, const QString& agent,
+                         protocol::Status status);
+    void onTitleChanged(const QString& terminalId, TerminalSession* session, const QString& title);
+    void onExited(const QString& terminalId, TerminalSession* session, int exitCode);
+    void log(const QString& message) const;
+
+    QString m_dataDir;
+    QString m_socketPath;
+    std::unique_ptr<Store> m_store;
+    QHash<QString, protocol::Space> m_spaces;
+    QHash<QString, Entry> m_terminals;
+    bool m_ready = false;
+    QString m_error;
+};
+
+}

@@ -1,0 +1,472 @@
+#include "server/serverstate.h"
+
+#include "server/serverlog.h"
+#include "server/terminalsession.h"
+
+#include <QFileInfo>
+#include <QTimer>
+
+#include <algorithm>
+
+namespace belka::server {
+
+namespace {
+
+constexpr int kMaxTerminalSize = 1000;
+constexpr int kCloseGraceMs = 2000;
+
+bool validSize(int cols, int rows)
+{
+    return cols >= 1 && cols <= kMaxTerminalSize && rows >= 1 && rows <= kMaxTerminalSize;
+}
+
+QString defaultShell()
+{
+    const QString shell = qEnvironmentVariable("SHELL");
+    return shell.isEmpty() ? QStringLiteral("/bin/sh") : shell;
+}
+
+QString logPathFor(const QString& dataDir)
+{
+    return dataDir + QStringLiteral("/server.log");
+}
+
+QJsonValue nullableText(const QString& value)
+{
+    return value.isEmpty() ? QJsonValue() : QJsonValue(value);
+}
+
+}
+
+ServerState::ServerState(const QString& dataDir, const QString& socketPath, QObject* parent)
+    : QObject(parent), m_dataDir(dataDir), m_socketPath(socketPath), m_store(std::make_unique<Store>(dataDir))
+{
+    if (!m_store->isOpen()) {
+        m_error = m_store->errorText();
+        return;
+    }
+    for (const protocol::Space& space : m_store->loadSpaces()) {
+        m_spaces.insert(space.id, space);
+    }
+    for (const StoredTerminal& stored : m_store->loadTerminals()) {
+        m_terminals.insert(stored.terminal.id, Entry {stored.terminal, stored.command, nullptr});
+    }
+    m_ready = true;
+    log(QStringLiteral("estado carregado: %1 spaces, %2 terminais").arg(m_spaces.size()).arg(m_terminals.size()));
+}
+
+ServerState::~ServerState() = default;
+
+bool ServerState::isReady() const
+{
+    return m_ready;
+}
+
+QString ServerState::errorText() const
+{
+    return m_error;
+}
+
+protocol::Snapshot ServerState::snapshot() const
+{
+    protocol::Snapshot result;
+    result.spaces = m_spaces.values();
+    std::sort(result.spaces.begin(), result.spaces.end(),
+              [](const protocol::Space& a, const protocol::Space& b) { return a.order < b.order; });
+    for (const Entry& entry : m_terminals) {
+        result.terminals.append(entry.terminal);
+    }
+    std::sort(result.terminals.begin(), result.terminals.end(),
+              [](const protocol::Terminal& a, const protocol::Terminal& b) { return a.order < b.order; });
+    return result;
+}
+
+Result<protocol::Space> ServerState::createSpace(const QString& name, const QString& cwd)
+{
+    using R = Result<protocol::Space>;
+    if (name.trimmed().isEmpty()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("nome do space vazio"));
+    }
+    if (!QFileInfo(cwd).isDir()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("pasta do space não existe"));
+    }
+    protocol::Space space;
+    space.id = m_store->nextId(QStringLiteral("s"));
+    if (space.id.isEmpty()) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gerar id"));
+    }
+    space.name = name.trimmed();
+    space.cwd = cwd;
+    int order = 0;
+    for (const protocol::Space& existing : std::as_const(m_spaces)) {
+        order = std::max(order, existing.order + 1);
+    }
+    space.order = order;
+    if (!m_store->saveSpace(space)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    m_spaces.insert(space.id, space);
+    emit spaceCreated(protocol::toJson(space));
+    return R::success(space);
+}
+
+Result<protocol::Space> ServerState::renameSpace(const QString& spaceId, const QString& name)
+{
+    using R = Result<protocol::Space>;
+    if (!m_spaces.contains(spaceId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("space não encontrado"));
+    }
+    if (name.trimmed().isEmpty()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("nome do space vazio"));
+    }
+    protocol::Space space = m_spaces.value(spaceId);
+    space.name = name.trimmed();
+    if (!m_store->saveSpace(space)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    m_spaces.insert(spaceId, space);
+    emit spaceUpdated(protocol::toJson(space));
+    return R::success(space);
+}
+
+Result<Empty> ServerState::closeSpace(const QString& spaceId)
+{
+    using R = Result<Empty>;
+    if (!m_spaces.contains(spaceId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("space não encontrado"));
+    }
+    QStringList owned;
+    for (const Entry& entry : std::as_const(m_terminals)) {
+        if (entry.terminal.spaceId == spaceId) {
+            owned.append(entry.terminal.id);
+        }
+    }
+    for (const QString& terminalId : owned) {
+        closeTerminal(terminalId);
+    }
+    if (!m_store->deleteSpace(spaceId)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    m_spaces.remove(spaceId);
+    emit spaceClosed(QJsonObject {{QStringLiteral("spaceId"), spaceId}});
+    return R::success(Empty {});
+}
+
+Result<protocol::Terminal> ServerState::createTerminal(const QString& spaceId, const QString& name, const QString& cwd,
+                                                       const QStringList& command, int cols, int rows)
+{
+    using R = Result<protocol::Terminal>;
+    if (!m_spaces.contains(spaceId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("space não encontrado"));
+    }
+    if (!validSize(cols, rows)) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("tamanho do terminal inválido"));
+    }
+    const QString workDir = cwd.isEmpty() ? m_spaces.value(spaceId).cwd : cwd;
+    if (!QFileInfo(workDir).isDir()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("pasta do terminal não existe"));
+    }
+    const QStringList argv = command.isEmpty() ? QStringList {defaultShell()} : command;
+    if (argv.first().trimmed().isEmpty()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("comando vazio"));
+    }
+
+    Entry entry;
+    entry.terminal.id = m_store->nextId(QStringLiteral("t"));
+    if (entry.terminal.id.isEmpty()) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gerar id"));
+    }
+    entry.terminal.spaceId = spaceId;
+    entry.terminal.name = name.trimmed().isEmpty() ? QFileInfo(argv.first()).fileName() : name.trimmed();
+    entry.terminal.cwd = workDir;
+    entry.terminal.cols = cols;
+    entry.terminal.rows = rows;
+    entry.terminal.alive = true;
+    int order = 0;
+    for (const Entry& existing : std::as_const(m_terminals)) {
+        if (existing.terminal.spaceId == spaceId) {
+            order = std::max(order, existing.terminal.order + 1);
+        }
+    }
+    entry.terminal.order = order;
+    entry.command = argv;
+
+    if (!m_store->saveTerminal({entry.terminal, entry.command})) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    entry.session = launch(entry.terminal, argv);
+    if (!entry.session) {
+        m_store->deleteTerminal(entry.terminal.id);
+        return R::failure(QStringLiteral("spawn_failed"), QStringLiteral("não foi possível abrir o terminal"));
+    }
+    m_terminals.insert(entry.terminal.id, entry);
+    emit terminalCreated(protocol::toJson(entry.terminal));
+    return R::success(entry.terminal);
+}
+
+Result<protocol::Terminal> ServerState::renameTerminal(const QString& terminalId, const QString& name)
+{
+    using R = Result<protocol::Terminal>;
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (name.trimmed().isEmpty()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("nome do terminal vazio"));
+    }
+    it->terminal.name = name.trimmed();
+    if (!persist(*it)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit terminalUpdated(protocol::toJson(it->terminal));
+    return R::success(it->terminal);
+}
+
+Result<Empty> ServerState::closeTerminal(const QString& terminalId)
+{
+    using R = Result<Empty>;
+    const auto it = m_terminals.constFind(terminalId);
+    if (it == m_terminals.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (!m_store->deleteTerminal(terminalId)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    TerminalSession* session = it->session;
+    m_terminals.remove(terminalId);
+    if (session) {
+        retire(session);
+    }
+    emit terminalClosed(QJsonObject {{QStringLiteral("terminalId"), terminalId}});
+    return R::success(Empty {});
+}
+
+Result<Empty> ServerState::resizeTerminal(const QString& terminalId, int cols, int rows)
+{
+    using R = Result<Empty>;
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (!validSize(cols, rows)) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("tamanho do terminal inválido"));
+    }
+    it->terminal.cols = cols;
+    it->terminal.rows = rows;
+    if (it->session) {
+        it->session->resize(QSize(cols, rows));
+    }
+    return R::success(Empty {});
+}
+
+Result<protocol::Terminal> ServerState::restartTerminal(const QString& terminalId, bool resume, int cols, int rows)
+{
+    using R = Result<protocol::Terminal>;
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (it->terminal.alive) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("terminal ainda está ativo"));
+    }
+    if (!validSize(cols, rows)) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("tamanho do terminal inválido"));
+    }
+    QStringList command = it->command;
+    if (resume) {
+        if (it->terminal.agentSession.isEmpty()) {
+            return R::failure(QStringLiteral("bad_request"), QStringLiteral("terminal sem sessão de agente"));
+        }
+        command = {QStringLiteral("claude"), QStringLiteral("--resume"), it->terminal.agentSession};
+    }
+    protocol::Terminal next = it->terminal;
+    next.cols = cols;
+    next.rows = rows;
+    TerminalSession* session = launch(next, command);
+    if (!session) {
+        return R::failure(QStringLiteral("spawn_failed"), QStringLiteral("não foi possível abrir o terminal"));
+    }
+    it->session = session;
+    it->terminal = next;
+    it->terminal.alive = true;
+    it->terminal.exitCode.reset();
+    it->terminal.status = protocol::Status::Unknown;
+    emit terminalUpdated(protocol::toJson(it->terminal));
+    return R::success(it->terminal);
+}
+
+Result<QString> ServerState::readTerminal(const QString& terminalId, int lines) const
+{
+    using R = Result<QString>;
+    const auto it = m_terminals.constFind(terminalId);
+    if (it == m_terminals.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (!it->session) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("terminal não está ativo"));
+    }
+    return R::success(it->session->readText(qBound(1, lines, 5000)));
+}
+
+Result<Empty> ServerState::prompt(const QString& terminalId, const QString& text)
+{
+    using R = Result<Empty>;
+    const auto it = m_terminals.constFind(terminalId);
+    if (it == m_terminals.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (it->terminal.agent.isEmpty()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("terminal não é um agente"));
+    }
+    if (it->terminal.status == protocol::Status::Blocked) {
+        return R::failure(QStringLiteral("agent_blocked"), QStringLiteral("agente aguardando confirmação"));
+    }
+    if (!it->session) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("terminal não está ativo"));
+    }
+    it->session->write(text.toUtf8());
+    it->session->write(QByteArrayLiteral("\r"));
+    return R::success(Empty {});
+}
+
+Result<Empty> ServerState::report(const QString& terminalId, const QString& status, const QString& agentSession)
+{
+    using R = Result<Empty>;
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    const protocol::Status parsed = protocol::statusFromString(status);
+    if (parsed == protocol::Status::Unknown) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("status inválido"));
+    }
+    if (!it->session) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("terminal não está ativo"));
+    }
+    if (!agentSession.isEmpty() && agentSession != it->terminal.agentSession) {
+        it->terminal.agentSession = agentSession;
+        if (!persist(*it)) {
+            return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+        }
+    }
+    it->session->report(parsed, QDateTime::currentDateTime());
+    return R::success(Empty {});
+}
+
+Result<protocol::Terminal> ServerState::findTerminal(const QString& terminalId) const
+{
+    using R = Result<protocol::Terminal>;
+    const auto it = m_terminals.constFind(terminalId);
+    if (it == m_terminals.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    return R::success(it->terminal);
+}
+
+TerminalSession* ServerState::liveSession(const QString& terminalId) const
+{
+    const auto it = m_terminals.constFind(terminalId);
+    return it == m_terminals.constEnd() ? nullptr : it->session;
+}
+
+void ServerState::shutdown()
+{
+    log(QStringLiteral("encerrando terminais"));
+    for (auto it = m_terminals.begin(); it != m_terminals.end(); ++it) {
+        if (it->session) {
+            it->session->terminate();
+            it->session->deleteLater();
+            it->session = nullptr;
+            it->terminal.alive = false;
+        }
+    }
+}
+
+TerminalSession* ServerState::launch(const protocol::Terminal& terminal, const QStringList& command)
+{
+    const QString terminalId = terminal.id;
+    auto* session = new TerminalSession(this);
+    connect(session, &TerminalSession::exited, this,
+            [this, terminalId, session](int exitCode) { onExited(terminalId, session, exitCode); });
+    connect(session, &TerminalSession::statusChanged, this,
+            [this, terminalId, session](const QString& agent, protocol::Status status) {
+                onStatusChanged(terminalId, session, agent, status);
+            });
+    connect(session, &TerminalSession::titleChanged, this,
+            [this, terminalId, session](const QString& title) { onTitleChanged(terminalId, session, title); });
+
+    const QStringList environment {QStringLiteral("BELKA_TERMINAL_ID=") + terminalId,
+                                   QStringLiteral("BELKA_SOCKET_PATH=") + m_socketPath};
+    if (!session->start(command, terminal.cwd, QSize(terminal.cols, terminal.rows), environment)) {
+        delete session;
+        log(QStringLiteral("falha ao abrir terminal %1").arg(terminalId));
+        return nullptr;
+    }
+    log(QStringLiteral("terminal %1 aberto").arg(terminalId));
+    return session;
+}
+
+void ServerState::retire(TerminalSession* session)
+{
+    session->terminate();
+    QTimer::singleShot(kCloseGraceMs, session, [session] { session->deleteLater(); });
+}
+
+bool ServerState::persist(const Entry& entry)
+{
+    return m_store->saveTerminal({entry.terminal, entry.command});
+}
+
+void ServerState::onStatusChanged(const QString& terminalId, TerminalSession* session, const QString& agent,
+                                  protocol::Status status)
+{
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end() || it->session != session) {
+        return;
+    }
+    const bool agentChanged = it->terminal.agent != agent;
+    if (!agentChanged && it->terminal.status == status) {
+        return;
+    }
+    it->terminal.agent = agent;
+    it->terminal.status = status;
+    if (agentChanged && !persist(*it)) {
+        log(QStringLiteral("falha ao gravar agente do terminal %1").arg(terminalId));
+    }
+    emit terminalStatusChanged(QJsonObject {
+        {QStringLiteral("terminalId"), terminalId},
+        {QStringLiteral("status"), protocol::statusToString(status)},
+        {QStringLiteral("agent"), nullableText(agent)},
+    });
+}
+
+void ServerState::onTitleChanged(const QString& terminalId, TerminalSession* session, const QString& title)
+{
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end() || it->session != session) {
+        return;
+    }
+    it->terminal.title = title;
+    emit terminalUpdated(protocol::toJson(it->terminal));
+}
+
+void ServerState::onExited(const QString& terminalId, TerminalSession* session, int exitCode)
+{
+    auto it = m_terminals.find(terminalId);
+    if (it != m_terminals.end() && it->session == session) {
+        it->session = nullptr;
+        it->terminal.alive = false;
+        it->terminal.exitCode = exitCode;
+        it->terminal.status = protocol::Status::Unknown;
+        emit terminalUpdated(protocol::toJson(it->terminal));
+        log(QStringLiteral("terminal %1 encerrou com código %2").arg(terminalId).arg(exitCode));
+    }
+    session->deleteLater();
+}
+
+void ServerState::log(const QString& message) const
+{
+    appendLog(logPathFor(m_dataDir), message);
+}
+
+}

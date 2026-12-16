@@ -1,5 +1,20 @@
 add_library(belka_server_core STATIC
     agentdetector.h agentdetector.cpp
+    store.h store.cpp
+    serverlog.h serverlog.cpp
+    terminalsession.h terminalsession.cpp
+    serverstate.h serverstate.cpp
+    controlserver.h controlserver.cpp
 )
 target_include_directories(belka_server_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(belka_server_core PUBLIC Qt6::Core belka_protocol belka_terminal_core)
+target_link_libraries(belka_server_core PUBLIC Qt6::Core Qt6::Network Qt6::Sql belka_protocol belka_terminal_core)
+
+add_executable(belka-server main.cpp)
+target_link_libraries(belka-server PRIVATE belka_server_core)
+
+include(GNUInstallDirs)
+if(APPLE)
+    install(TARGETS belka-server RUNTIME DESTINATION "Belka IDE.app/Contents/MacOS")
+else()
+    install(TARGETS belka-server RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()

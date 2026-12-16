@@ -1,0 +1,51 @@
+#pragma once
+
+#include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QObject>
+#include <QString>
+
+#include <memory>
+
+class QLocalSocket;
+class QLockFile;
+
+namespace belka::server {
+
+class ServerState;
+
+class ControlServer : public QObject {
+    Q_OBJECT
+
+public:
+    explicit ControlServer(ServerState* state, QObject* parent = nullptr);
+    ~ControlServer() override;
+
+    bool start(const QString& socketPath, QString* errorMessage);
+
+signals:
+    void shutdownRequested();
+
+private:
+    struct Client {
+        QByteArray buffer;
+        bool subscribed = false;
+    };
+
+    void acceptConnection();
+    void readFrom(QLocalSocket* socket);
+    bool handleLine(QLocalSocket* socket, const QByteArray& line);
+    bool attachTerminal(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& params);
+    void dropClient(QLocalSocket* socket);
+    void send(QLocalSocket* socket, const QJsonObject& message);
+    void broadcast(const QString& event, const QJsonObject& data);
+
+    ServerState* m_state;
+    QLocalServer m_server;
+    std::unique_ptr<QLockFile> m_lock;
+    QHash<QLocalSocket*, Client> m_clients;
+};
+
+}

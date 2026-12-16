@@ -1,0 +1,127 @@
+#include "protocol/protocol.h"
+#include "server/controlserver.h"
+#include "server/serverlog.h"
+#include "server/serverstate.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalSocket>
+#include <QTextStream>
+
+using namespace belka;
+using namespace belka::server;
+
+namespace {
+
+int printError(const QString& message)
+{
+    QTextStream(stderr) << message << Qt::endl;
+    return 1;
+}
+
+int runReport(const QStringList& arguments)
+{
+    QString status;
+    QString agentSession;
+    for (int i = 2; i < arguments.size(); ++i) {
+        if (arguments.at(i) == QLatin1String("--status") && i + 1 < arguments.size()) {
+            status = arguments.at(++i);
+        } else if (arguments.at(i) == QLatin1String("--session") && i + 1 < arguments.size()) {
+            agentSession = arguments.at(++i);
+        } else {
+            return printError(QStringLiteral("argumento desconhecido: %1").arg(arguments.at(i)));
+        }
+    }
+    const QStringList statuses {QStringLiteral("idle"), QStringLiteral("working"), QStringLiteral("blocked"),
+                                QStringLiteral("done")};
+    if (!statuses.contains(status)) {
+        return printError(QStringLiteral("uso: belka-server report --status idle|working|blocked|done [--session ID]"));
+    }
+    const QString terminalId = qEnvironmentVariable("BELKA_TERMINAL_ID");
+    if (terminalId.isEmpty()) {
+        return printError(QStringLiteral("BELKA_TERMINAL_ID ausente: não está num terminal do belka"));
+    }
+
+    QLocalSocket socket;
+    socket.connectToServer(protocol::defaultSocketPath());
+    if (!socket.waitForConnected(2000)) {
+        return printError(QStringLiteral("servidor não responde"));
+    }
+    QJsonObject params {{QStringLiteral("terminalId"), terminalId}, {QStringLiteral("status"), status}};
+    if (!agentSession.isEmpty()) {
+        params.insert(QStringLiteral("agentSession"), agentSession);
+    }
+    socket.write(protocol::encodeLine({{QStringLiteral("id"), 1},
+                                       {QStringLiteral("method"), QStringLiteral("agent.report")},
+                                       {QStringLiteral("params"), params}}));
+
+    QByteArray buffer;
+    while (!buffer.contains('\n')) {
+        if (!socket.waitForReadyRead(2000)) {
+            break;
+        }
+        buffer.append(socket.readAll());
+    }
+    const qsizetype newline = buffer.indexOf('\n');
+    if (newline < 0) {
+        return printError(QStringLiteral("servidor não respondeu"));
+    }
+    const QJsonObject reply = QJsonDocument::fromJson(buffer.left(newline)).object();
+    if (reply.contains(QStringLiteral("error"))) {
+        return printError(reply.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString());
+    }
+    return 0;
+}
+
+int runServer(QCoreApplication& app)
+{
+    const QString dataDir = protocol::defaultDataDir();
+    const QString socketPath = protocol::defaultSocketPath();
+    const QString logPath = dataDir + QStringLiteral("/server.log");
+    QDir().mkpath(dataDir);
+
+    ServerState state(dataDir, socketPath);
+    if (!state.isReady()) {
+        appendLog(logPath, QStringLiteral("não iniciou: %1").arg(state.errorText()));
+        return printError(QStringLiteral("não foi possível abrir o banco: %1").arg(state.errorText()));
+    }
+
+    ControlServer server(&state);
+    QString error;
+    if (!server.start(socketPath, &error)) {
+        appendLog(logPath, QStringLiteral("não iniciou: %1").arg(error));
+        return printError(error);
+    }
+    QObject::connect(&server, &ControlServer::shutdownRequested, &app, &QCoreApplication::quit);
+
+    appendLog(logPath, QStringLiteral("servidor %1 iniciado (pid %2)")
+                           .arg(QLatin1String(kServerVersion))
+                           .arg(QCoreApplication::applicationPid()));
+    const int code = app.exec();
+    appendLog(logPath, QStringLiteral("servidor encerrado"));
+    return code;
+}
+
+}
+
+int main(int argc, char* argv[])
+{
+    QCoreApplication app(argc, argv);
+    QCoreApplication::setApplicationName(QStringLiteral("belka-server"));
+    QCoreApplication::setApplicationVersion(QLatin1String(server::kServerVersion));
+
+    const QStringList arguments = app.arguments();
+    if (arguments.size() == 2 && arguments.at(1) == QLatin1String("--version")) {
+        QTextStream(stdout) << QCoreApplication::applicationVersion() << Qt::endl;
+        return 0;
+    }
+    if (arguments.size() > 1 && arguments.at(1) == QLatin1String("report")) {
+        return runReport(arguments);
+    }
+    if (arguments.size() > 1) {
+        return printError(QStringLiteral("uso: belka-server [--version | report --status ...]"));
+    }
+    return runServer(app);
+}
