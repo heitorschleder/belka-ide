@@ -40,6 +40,7 @@ public:
     std::optional<protocol::Note> loadNote(const QString& noteId) const;
     bool saveNote(const protocol::Note& note);
     bool deleteNote(const QString& noteId);
+    bool deleteNotesOfBoard(const QString& boardId);
 
 private:
     bool open(const QString& path);
