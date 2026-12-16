@@ -6,7 +6,7 @@
 #include "icons.h"
 #include "island.h"
 #include "terminal/terminalwidget.h"
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -124,8 +124,9 @@ QString consoleStyleSheet()
         QWidget#console { background: %1; }
         QWidget#sidebar, QWidget#collapsedStrip { background: %2; }
         QWidget#terminalFrame { background: #1E2127; }
-        QTreeWidget#consoleTree { background: %2; color: #C8CCD4; border: none; outline: 0; }
+        QTreeWidget#consoleTree { background: %2; color: #C8CCD4; border: none; outline: 0; selection-background-color: transparent; selection-color: #C8CCD4; }
         QTreeWidget#consoleTree::branch { image: none; border-image: none; background: transparent; }
+        QTreeWidget#consoleTree::branch:selected { background: %5; }
         QTreeWidget#consoleTree QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
         QTreeWidget#consoleTree QScrollBar::handle:vertical { background: #45484D; border-radius: 4px; min-height: 24px; }
         QTreeWidget#consoleTree QScrollBar::add-line:vertical, QTreeWidget#consoleTree QScrollBar::sub-line:vertical { height: 0px; border: none; background: transparent; }
@@ -148,7 +149,7 @@ QString consoleStyleSheet()
         QTabBar#consoleTabs::tab { background: transparent; color: #9DA0A8; padding: 0 12px; margin: 4px 2px;
                                    height: 23px; border: none; border-radius: 4px; }
         QTabBar#consoleTabs::tab:hover:!selected { background: %6; }
-        QTabBar#consoleTabs::tab:selected { background: %5; color: #DFE1E5; }
+        QTabBar#consoleTabs::tab:selected { background: %5; color: #DFE1E5; border-bottom: 2px solid %8; }
         QLabel#blockedBanner { background: %7; color: #1E2127; padding: 6px 12px; }
         QWidget#shellBanner { background: #2B2D30; }
         QLabel#shellBannerText { color: #9DA0A8; padding: 6px 12px; }
@@ -156,21 +157,22 @@ QString consoleStyleSheet()
         QToolButton#shellBannerClose:hover { color: #DFE1E5; }
         QWidget#reviewBar { background: %3; border-top: 1px solid %4; }
         QLabel#reviewLabel { color: #9DA0A8; }
-        QPushButton#reviewButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
+        QPushButton#reviewButton { background: %8; color: %12; border: none; border-radius: 4px; padding: 4px 12px; }
         QPushButton#activityButton { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 4px 12px; }
         QPushButton#activityButton:hover { background: #4A5466; }
         QLabel#emptyTitle { color: #DFE1E5; font-size: %10px; font-weight: bold; }
         QLabel#emptyText { color: #9DA0A8; font-size: %11px; }
-        QPushButton#createSpaceButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
+        QPushButton#createSpaceButton { background: %8; color: %12; border: none; border-radius: 4px; padding: 4px 12px; }
         QPushButton#newTerminalButton, QPushButton#reopenButton, QPushButton#deadResume { background: transparent; color: #C8CCD4;
                                       border: 1px solid #4A5466; border-radius: 4px; padding: 4px 12px; }
         QPushButton#newTerminalButton:hover, QPushButton#reopenButton:hover, QPushButton#deadResume:hover { background: %6; }
     )")
         .arg(hex(theme::chrome), hex(theme::island), hex(theme::islandToolbar), hex(theme::separator),
-             hex(theme::selection), hex(theme::hover), hex(theme::statusBlocked), hex(theme::accent))
+             theme::css(theme::accentSoft()), hex(theme::hover), hex(theme::statusBlocked), theme::accent().name())
         .arg(theme::px(13))
         .arg(theme::px(16))
-        .arg(theme::px(13));
+        .arg(theme::px(13))
+        .arg(theme::accentText().name());
 }
 
 QString statusName(herdr::AgentStatus status)
@@ -465,7 +467,7 @@ public:
             return;
         }
         if (selected || option.state.testFlag(QStyle::State_MouseOver)) {
-            painter->setBrush(selected ? theme::selection : theme::hover);
+            painter->setBrush(selected ? theme::accentSoft() : theme::hover);
             painter->drawRoundedRect(QRectF(0, rect.top(), rect.right() + 1, rect.height()), kRowRadius, kRowRadius);
         }
         switch (kind) {
@@ -658,7 +660,7 @@ protected:
         if (!m_hovered)
             return;
         QPainter painter(this);
-        painter.fillRect(QRect((width() - 2) / 2, 0, 2, height()), theme::accent);
+        painter.fillRect(QRect((width() - 2) / 2, 0, 2, height()), theme::accent());
     }
 
     void enterEvent(QEnterEvent*) override
@@ -1662,6 +1664,8 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
 
     connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::fontSizeChanged, this,
             [this] { d->applyFonts(); });
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::accentChanged, this,
+            [this] { setStyleSheet(consoleStyleSheet()); });
     connect(d->newSpace, &QToolButton::clicked, this, &ConsoleView::newSpaceRequested);
     connect(d->tree, &QTreeWidget::itemClicked, this,
             [this](QTreeWidgetItem* item, int) { d->chooseItem(item); });

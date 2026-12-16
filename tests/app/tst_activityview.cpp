@@ -2,7 +2,7 @@
 #include "app/toolrail.h"
 #include "backend/agentbackend.h"
 #include "herdr/herdrtypes.h"
-#include "app/theme.h"
+#include "theme/theme.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -499,7 +499,7 @@ void TstActivityView::screenshotWhenRequested()
         row->setSpacing(0);
         belka::app::ToolRail rail;
         rail.setCurrent(belka::app::ToolRail::Tool::Activity);
-        rail.setBadge(belka::app::ToolRail::Tool::Activity, supported ? 3 : 0, belka::theme::accent);
+        rail.setBadge(belka::app::ToolRail::Tool::Activity, supported ? 3 : 0, belka::theme::accent());
         ActivityView view;
         row->addWidget(&rail);
         row->addWidget(&view, 1);

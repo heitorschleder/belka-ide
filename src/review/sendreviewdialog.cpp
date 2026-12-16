@@ -1,5 +1,7 @@
 #include "review/sendreviewdialog.h"
 
+#include "theme/theme.h"
+
 #include <QComboBox>
 #include <QDir>
 #include <QFileInfo>
@@ -71,8 +73,9 @@ SendReviewDialog::SendReviewDialog(const ReviewSession& session, const QString& 
         "QSpinBox, QComboBox { background: #1E1F22; color: #C8CCD4; border: 1px solid #3C3E42; padding: 2px 4px; }"
         "QPlainTextEdit { background: #1E1F22; color: #BCBEC4; border: 1px solid #3C3E42; }"
         "QPushButton { color: #C8CCD4; background: #3C3F41; border: none; padding: 5px 14px; }"
-        "QPushButton#send { background: #3574F0; color: #FFFFFF; }"
-        "QPushButton#send:disabled { background: #3C3E42; color: #7F8691; }"));
+        "QPushButton#send { background: %1; color: %2; }"
+        "QPushButton#send:disabled { background: #3C3E42; color: #7F8691; }")
+                             .arg(theme::accent().name(), theme::accentText().name()));
 
     d->agentRadio = new QRadioButton(tr("Prompt para o agente"), this);
     d->agentCombo = new QComboBox(this);

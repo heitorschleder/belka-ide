@@ -1,4 +1,4 @@
-#include "app/theme.h"
+#include "theme/theme.h"
 #include "app/toolrail.h"
 
 #include <QSettings>

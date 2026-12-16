@@ -1,5 +1,5 @@
 #include "app/island.h"
-#include "app/theme.h"
+#include "theme/theme.h"
 
 #include <QImage>
 #include <QTest>

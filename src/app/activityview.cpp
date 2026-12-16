@@ -2,7 +2,7 @@
 
 #include "backend/agentbackend.h"
 #include "island.h"
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QButtonGroup>
 #include <QDateTime>
@@ -108,7 +108,7 @@ QString activityStyleSheet()
         QLabel#activityState[tone="done"] { background: rgba(115, 189, 121, 46); color: #73BD79; }
         QLabel#activityState[tone="idle"] { background: rgba(138, 145, 156, 46); color: #A3A7AF; }
         QFrame#activityCard { background: #2B2D30; border: 1px solid #393B40; border-radius: 6px; }
-        QFrame#activityCard[highlighted="true"] { border: 1px solid #3574F0; }
+        QFrame#activityCard[highlighted="true"] { border: 1px solid %1; }
         QFrame#activityCardHead { background: transparent; border-bottom: 1px solid #393B40; }
         QFrame#activityItem { border-radius: 4px; }
         QFrame#activityItem[hovered="true"] { background: rgba(255, 255, 255, 10); }
@@ -116,30 +116,32 @@ QString activityStyleSheet()
         QLabel#activityItemText[current="true"] { color: #FFFFFF; }
         QLabel#activityBy { color: #7F8691; font-size: 11px; border: 1px solid #393B40; border-radius: 8px; padding: 0 6px; }
         QToolButton#activityCircle { border: 1px solid #7F8691; border-radius: 7px; background: transparent; }
-        QToolButton#activityCircle[current="true"] { border: 2px solid #3574F0; background: #3574F0; }
+        QToolButton#activityCircle[current="true"] { border: 2px solid %1; background: %1; }
         QToolButton#activityCircle:hover { border-color: #C8CCD4; }
         QToolButton#activityDelete { border: none; background: transparent; color: #7F8691; padding: 0 4px; font-size: 14px; }
         QToolButton#activityDelete:hover { color: #C8CCD4; }
         QPushButton#activityTerminal { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 4px 10px; }
         QPushButton#activityTerminal:hover { background: #4A5466; }
-        QPushButton#activityReview { background: #3574F0; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 10px; font-weight: bold; }
+        QPushButton#activityReview { background: %1; color: %2; border: none; border-radius: 4px; padding: 4px 10px; font-weight: bold; }
         QPushButton#activityReview:disabled { background: #343B47; color: #7F8691; }
         QLineEdit#activityAdd { background: #1E1F22; color: #C8CCD4; border: 1px solid #393B40; border-radius: 4px; padding: 4px 8px; }
-        QLineEdit#activityAdd:focus { border-color: #3574F0; }
+        QLineEdit#activityAdd:focus { border-color: %1; }
         QToolButton[chip="true"] { border: 1px solid #393B40; border-radius: 10px; padding: 2px 9px; color: #7F8691;
                                    background: transparent; font-size: 12px; }
         QToolButton[chip="true"]:hover { color: #C8CCD4; }
-        QToolButton[chip="true"]:checked { border-color: #3574F0; color: #C8CCD4; }
+        QToolButton[chip="true"]:checked { border-color: %1; color: #C8CCD4; }
         QFrame#activityAgentRow { border-radius: 6px; }
         QFrame#activityAgentRow:hover { background: #343B47; }
         QFrame#activityToast { background: #3A3E46; border-radius: 6px; }
         QFrame#activityToast QLabel { color: #C8CCD4; background: transparent; }
         QLabel#activityToastDot { background: #73BD79; border-radius: 4px; }
-        QPushButton#activityUndo { color: #8DB7F0; font-weight: bold; background: transparent; border: none; padding: 0 2px; }
+        QPushButton#activityUndo { color: %1; font-weight: bold; background: transparent; border: none; padding: 0 2px; }
         QScrollArea#activityScroll, QScrollArea#activityScroll > QWidget#qt_scrollarea_viewport,
         #activityCards { background: transparent; border: none; }
         QLabel#activityUnsupported { color: #7F8691; padding: 24px; }
-    )");
+    )")
+        .arg(theme::accent().name())
+        .arg(theme::accentText().name());
 }
 
 QColor statusColor(herdr::AgentStatus status)
@@ -412,6 +414,8 @@ void ActivityView::buildUi()
 {
     setObjectName(QStringLiteral("activityView"));
     setStyleSheet(activityStyleSheet());
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::accentChanged, this,
+            [this] { setStyleSheet(activityStyleSheet()); });
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);

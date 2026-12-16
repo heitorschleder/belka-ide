@@ -15,7 +15,7 @@
 #include "namedialog.h"
 #include "newagentdialog.h"
 #include "spaceconfigdialog.h"
-#include "theme.h"
+#include "theme/theme.h"
 
 #include "backend/belkabackend.h"
 #include "protocol/protocol.h"
@@ -280,7 +280,7 @@ void MainWindow::connectBackend()
         m_rail->setDot(ToolRail::Tool::Activity, attention, theme::statusDone);
     });
     connect(m_activity, &ActivityView::countChanged, this, [this](int count) {
-        m_rail->setBadge(ToolRail::Tool::Activity, count, theme::accent);
+        m_rail->setBadge(ToolRail::Tool::Activity, count, theme::accent());
     });
     connect(m_activity, &ActivityView::statusMessage, this, [this](const QString& message) {
         showStatus(message);
@@ -483,7 +483,7 @@ void MainWindow::publishWorktrees()
     m_console->setBranches(branches);
     m_console->setWorktreePaths(paths);
     m_activity->setWorktrees(states);
-    m_rail->setBadge(ToolRail::Tool::Git, agentsWithChanges, theme::accent);
+    m_rail->setBadge(ToolRail::Tool::Git, agentsWithChanges, theme::accent());
     updateTopBar();
     updateGitTargets();
 }

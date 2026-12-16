@@ -7,4 +7,4 @@ add_library(belka_diff STATIC
     unifieddiffview.h unifieddiffview.cpp
 )
 target_include_directories(belka_diff PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(belka_diff PUBLIC Qt6::Widgets)
+target_link_libraries(belka_diff PUBLIC Qt6::Widgets belka_theme)

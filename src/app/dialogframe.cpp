@@ -1,5 +1,7 @@
 #include "app/dialogframe.h"
 
+#include "theme/theme.h"
+
 #include <QDialog>
 #include <QLayout>
 #include <QPoint>
@@ -22,9 +24,10 @@ QString frameStyleSheet()
         "QPushButton { color: #C8CCD4; background: #3C3F41; border: none; border-radius: 4px; padding: 5px 14px; }"
         "QPushButton:hover { background: #4A4E55; }"
         "QPushButton:disabled { color: #7F8691; background: #35383D; }"
-        "QPushButton#primary { color: #FFFFFF; background: #3574F0; }"
-        "QPushButton#primary:hover { background: #4A86F5; }"
-        "QPushButton#primary:disabled { color: #7F8691; background: #3C3E42; }");
+        "QPushButton#primary { color: %1; background: %2; }"
+        "QPushButton#primary:hover { background: %3; }"
+        "QPushButton#primary:disabled { color: #7F8691; background: #3C3E42; }")
+        .arg(theme::accentText().name(), theme::accent().name(), theme::accentHover().name());
 }
 
 QString sizeSettingsKey(const QString& key)

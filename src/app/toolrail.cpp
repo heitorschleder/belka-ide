@@ -1,7 +1,7 @@
 #include "toolrail.h"
 
 #include "icons.h"
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QButtonGroup>
 #include <QFontMetrics>
@@ -68,7 +68,14 @@ public:
     {
         count_ = count;
         badgeColor_ = color;
+        badgeFollowsAccent_ = color == theme::accent();
         update();
+    }
+
+    void refreshAccentBadge()
+    {
+        if (badgeFollowsAccent_)
+            setBadge(count_, theme::accent());
     }
 
     void setDot(bool visible, const QColor& color)
@@ -113,9 +120,23 @@ protected:
 private:
     int count_ = 0;
     QColor badgeColor_;
+    bool badgeFollowsAccent_ = false;
     bool dotVisible_ = false;
     QColor dotColor_;
 };
+
+}
+
+namespace {
+
+void applyButtonStyle(QToolButton* button)
+{
+    button->setStyleSheet(QStringLiteral(
+        "QToolButton { border: none; border-radius: 6px; background: transparent; }"
+        "QToolButton:hover:!checked { background: #393B40; }"
+        "QToolButton:checked { background: %1; }")
+                              .arg(theme::accent().name()));
+}
 
 }
 
@@ -147,10 +168,7 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Privat
         button->setToolTip(labelFor(tool));
         button->setFixedSize(kButtonSize, kButtonSize);
         button->setIconSize(QSize(kIconSize, kIconSize));
-        button->setStyleSheet(QStringLiteral(
-            "QToolButton { border: none; border-radius: 6px; background: transparent; }"
-            "QToolButton:hover:!checked { background: #393B40; }"
-            "QToolButton:checked { background: #3574F0; }"));
+        applyButtonStyle(button);
         d->buttons[index] = button;
         d->group.addButton(button, index);
         layout->addWidget(button);
@@ -169,6 +187,12 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Privat
     connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::fontSizeChanged, this, [this] {
         for (ToolButton* button : d->buttons)
             button->update();
+    });
+    connect(theme::ThemeNotifier::instance(), &theme::ThemeNotifier::accentChanged, this, [this] {
+        for (ToolButton* button : d->buttons) {
+            applyButtonStyle(button);
+            button->refreshAccentBadge();
+        }
     });
 }
 

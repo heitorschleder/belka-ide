@@ -1,6 +1,6 @@
 #include "island.h"
 
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QPainter>
 #include <QPainterPath>

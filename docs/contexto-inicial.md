@@ -83,10 +83,14 @@ As outras quatro ideias (Decolagem, Mínimo, Visor de terminal, Selo retrô) est
 | Aba ativa / inativa | `#4A5466` / `#262A31` |
 | Texto / texto apagado | `#C8CCD4` / `#7F8691` |
 | Editor e painéis da revisão (IntelliJ escuro) | `#1E1F22` / `#2B2D30` |
-| Destaque (botões, seleção) | `#3574F0` |
+| Destaque padrão (botões, seleção, foco, aba ativa): amarelo | `#F2C14E` (hover `#F5CE6E`, texto sobre ele `#1E1F22`) |
 | Diff: linha alterada / palavra alterada | `#233A52` / `#2F5585` |
 | Diff: adicionada / removida | `#294436` / `#3C3E42` |
 | Estado: trabalhando / bloqueado / concluído / ocioso | `#3574F0` / `#E5A23B` / `#73BD79` / `#8A919C` |
+
+**Cor de destaque configurável** (decidido em 16/12/2026): Configurações → Aparência → "Cor de destaque", com quatro opções: amarelo (padrão, `#F2C14E`), azul (`#3574F0`, a cor de antes), laranja (`#E8743B`) e vermelho (`#D9534F`). Troca na hora, sem reiniciar, e fica em `appearance/accent`. A seleção suave é o destaque com alfa 0,18. Vale para botões principais, borda de foco, aba ativa, seleção em listas e na árvore, links, caixas marcadas, progresso e o segmento ativo.
+
+Não muda com o destaque (cores com significado): os estados do agente (`statusWorking` segue `#3574F0`), o diff (linhas, palavras e as marcas da barra de rolagem), o Concluir verde do post-it e os botões de excluir/descartar, que ficam só com contorno vermelho `#E06C6C`. As cores do terminal (`src/terminal`) também seguem fixas.
 | Cachorrinha: pelo / manchas / olhos e nariz | `#F4EDE1` / `#C98A55` / `#2A2522` |
 | Órbita (logo 5) | `#F2C14E` sobre `#141A2E` |
 

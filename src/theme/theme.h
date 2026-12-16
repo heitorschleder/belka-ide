@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QFont>
 #include <QObject>
+#include <QString>
 
 namespace belka::theme {
 
@@ -14,7 +15,6 @@ inline const QColor text{0xC8, 0xCC, 0xD4};
 inline const QColor textDim{0x7F, 0x86, 0x91};
 inline const QColor editorBackground{0x1E, 0x1F, 0x22};
 inline const QColor panelBackground{0x2B, 0x2D, 0x30};
-inline const QColor accent{0x35, 0x74, 0xF0};
 inline const QColor statusWorking{0x35, 0x74, 0xF0};
 inline const QColor statusBlocked{0xE5, 0xA2, 0x3B};
 inline const QColor statusDone{0x73, 0xBD, 0x79};
@@ -30,11 +30,21 @@ constexpr int islandGap = 6;
 constexpr int islandRadius = 8;
 
 enum class FontSize { Small = 0, Medium = 1, Large = 2 };
+enum class Accent { Yellow = 0, Blue = 1, Orange = 2, Red = 3 };
 
 FontSize fontSize();
 void setFontSize(FontSize size);
 qreal fontScale();
 int px(int basePixels);
+
+Accent accentChoice();
+void setAccent(Accent accent);
+QColor accentColor(Accent choice);
+QColor accent();
+QColor accentHover();
+QColor accentText();
+QColor accentSoft();
+QString css(const QColor& color);
 
 QFont monoFont(int pointSize = 10);
 QFont uiFont(int pointSize = 10);
@@ -48,6 +58,7 @@ public:
 
 signals:
     void fontSizeChanged();
+    void accentChanged();
 
 private:
     ThemeNotifier() = default;

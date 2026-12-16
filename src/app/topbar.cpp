@@ -1,7 +1,7 @@
 #include "topbar.h"
 
 #include "icons.h"
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QEvent>
 #include <QFrame>

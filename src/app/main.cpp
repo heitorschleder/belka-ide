@@ -1,6 +1,6 @@
 #include "mainwindow.h"
 #include "splashscreen.h"
-#include "theme.h"
+#include "theme/theme.h"
 
 #include <QApplication>
 #include <QDir>

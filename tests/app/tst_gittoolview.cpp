@@ -1,6 +1,6 @@
 #include "app/agentinstructions.h"
 #include "app/gittoolview.h"
-#include "app/theme.h"
+#include "theme/theme.h"
 #include "diff/sidebysidediffview.h"
 #include "diff/unifieddiffview.h"
 
