@@ -175,7 +175,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     m_console = new ConsoleView;
     m_console->setAttachEnabled(qEnvironmentVariableIsEmpty("BELKA_NO_ATTACH"));
-    m_console->setAttachCommand([this](const QString& pane) { return m_backend->attachCommand(pane); });
+    m_console->setBackend(m_backend);
     m_git = new GitToolView;
     m_tools = new QStackedWidget;
     m_tools->addWidget(m_console);
