@@ -603,17 +603,6 @@ void BoardView::buildPanel()
             dropFromQueue(d->selectedId, freePosition());
     });
 
-    d->doneButton = new QPushButton(QStringLiteral("Concluir"));
-    d->doneButton->setObjectName(QStringLiteral("noteDoneButton"));
-    d->doneButton->setToolTip(QStringLiteral("Marca como feito e tira o post-it do quadro"));
-    d->doneButton->setCursor(Qt::PointingHandCursor);
-    layout->addWidget(d->doneButton);
-    connect(d->doneButton, &QPushButton::clicked, this, [this] {
-        const QString id = d->selectedId;
-        if (!id.isEmpty())
-            doneNote(id);
-    });
-
     addLabel(QStringLiteral("Tags"));
     auto* tagScroll = new QScrollArea;
     tagScroll->setWidgetResizable(true);
@@ -677,6 +666,16 @@ void BoardView::buildPanel()
     d->authorLabel = new QLabel;
     d->authorLabel->setObjectName(QStringLiteral("noteAuthor"));
     layout->addWidget(d->authorLabel);
+    d->doneButton = new QPushButton(QStringLiteral("Concluir"));
+    d->doneButton->setObjectName(QStringLiteral("noteDoneButton"));
+    d->doneButton->setToolTip(QStringLiteral("Marca como feito e tira o post-it do quadro"));
+    d->doneButton->setCursor(Qt::PointingHandCursor);
+    layout->addWidget(d->doneButton);
+    connect(d->doneButton, &QPushButton::clicked, this, [this] {
+        const QString id = d->selectedId;
+        if (!id.isEmpty())
+            doneNote(id);
+    });
     d->datesLabel = new QLabel;
     d->datesLabel->setObjectName(QStringLiteral("noteDates"));
     layout->addWidget(d->datesLabel);

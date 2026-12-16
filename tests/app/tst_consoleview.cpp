@@ -1108,7 +1108,7 @@ void TestConsoleView::columnsSplitSidebarFromMain()
     QVERIFY(columns);
     QCOMPARE(columns->orientation(), Qt::Horizontal);
     QCOMPARE(columns->count(), 2);
-    QCOMPARE(columns->sizes().first(), 290);
+    QCOMPARE(columns->sizes().first(), 404);
 }
 
 void TestConsoleView::columnsAreIslands()

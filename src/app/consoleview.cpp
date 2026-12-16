@@ -47,7 +47,7 @@ namespace belka::app {
 
 namespace {
 
-constexpr int kSidebarWidth = 290;
+constexpr int kSidebarWidth = 404;
 constexpr int kMinSidebarWidth = 200;
 constexpr int kMaxSidebarWidth = 520;
 constexpr int kMainMinWidth = 400;
