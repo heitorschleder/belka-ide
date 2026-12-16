@@ -1,8 +1,13 @@
 #include "diff/sidebysidediffview.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QFont>
-#include <QTextEdit>
+#include <QScrollBar>
+#include <QFontMetrics>
+#include <QImage>
 #include <QSignalSpy>
+#include <QTextBlock>
+#include <QTextEdit>
 #include <QTest>
 
 using belka::diff::Chunk;
@@ -23,12 +28,46 @@ private slots:
     void removedFileShowsOnlyLeftSide();
     void bothSidesReturnForNextDocument();
     void fontChangeWidensNumberGutter();
+    void lineHeightIsCompact();
+    void addedLinesFillBackgroundWithoutGaps();
+    void scrollingRightKeepsLeftInStepAcrossInsertion();
 
 private:
     static DiffDocument sampleDocument();
     static DiffDocument addedDocument();
     static DiffDocument removedDocument();
+    static DiffDocument addedRunDocument();
+    static DiffDocument bigInsertionDocument();
 };
+
+DiffDocument tst_SideBySideDiffView::bigInsertionDocument()
+{
+    DiffDocument doc;
+    doc.leftTitle = QStringLiteral("antes");
+    doc.rightTitle = QStringLiteral("depois");
+    for (int i = 0; i < 600; ++i) {
+        doc.leftLines.append(QStringLiteral("linha %1").arg(i));
+    }
+    doc.rightLines = doc.leftLines.mid(0, 300);
+    for (int i = 0; i < 150; ++i) {
+        doc.rightLines.append(QStringLiteral("inserida %1").arg(i));
+    }
+    doc.rightLines.append(doc.leftLines.mid(300));
+    doc.chunks = {Chunk{300, 0, 300, 150, ChunkKind::Added}};
+    return doc;
+}
+
+DiffDocument tst_SideBySideDiffView::addedRunDocument()
+{
+    DiffDocument doc;
+    doc.leftTitle = QStringLiteral("antes");
+    doc.rightTitle = QStringLiteral("depois");
+    doc.leftLines = {QStringLiteral("ctx")};
+    doc.rightLines = {QStringLiteral("ctx"), QStringLiteral("novo 1"), QStringLiteral("novo 2"),
+                      QStringLiteral("novo 3")};
+    doc.chunks = {Chunk{1, 0, 1, 3, ChunkKind::Added}};
+    return doc;
+}
 
 DiffDocument tst_SideBySideDiffView::addedDocument()
 {
@@ -191,6 +230,74 @@ void tst_SideBySideDiffView::fontChangeWidensNumberGutter()
     QVERIFY(gutter->width() > before);
     QCOMPARE(editor->font().pointSize(), 24);
 }
+
+void tst_SideBySideDiffView::lineHeightIsCompact()
+{
+    SideBySideDiffView view;
+    view.setDocument(sampleDocument());
+    QTextEdit* editor = view.findChild<QTextEdit*>(QStringLiteral("rightEditor"));
+    const qreal height = editor->document()->documentLayout()
+                             ->blockBoundingRect(editor->document()->firstBlock()).height();
+
+    QVERIFY(height <= 1.2 * QFontMetrics(editor->font()).lineSpacing());
+}
+
+void tst_SideBySideDiffView::addedLinesFillBackgroundWithoutGaps()
+{
+    SideBySideDiffView view;
+    view.resize(600, 400);
+    view.setDocument(addedRunDocument());
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTextEdit* editor = view.findChild<QTextEdit*>(QStringLiteral("rightEditor"));
+    QAbstractTextDocumentLayout* layout = editor->document()->documentLayout();
+    const QRectF first = layout->blockBoundingRect(editor->document()->findBlockByNumber(1));
+    const QRectF last = layout->blockBoundingRect(editor->document()->findBlockByNumber(3));
+    const QPoint origin = editor->viewport()->mapTo(&view, QPoint(0, 0));
+    const int x = origin.x() + 2;
+    const int top = origin.y() + qRound(first.top());
+    const int bottom = origin.y() + qRound(last.bottom()) - 1;
+
+    const QImage image = view.grab().toImage();
+    const QRgb added = QColor("#294436").lighter(112).rgb();
+    const QRgb edge = QColor("#4B7046").lighter(112).rgb();
+    int gaps = 0;
+    for (int y = top; y <= bottom; ++y) {
+        const QRgb color = image.pixelColor(x, y).rgb();
+        const bool boundary = y == top || y == bottom;
+        if (color != added && !(boundary && color == edge)) {
+            ++gaps;
+        }
+    }
+    QCOMPARE(gaps, 0);
+}
+
+void tst_SideBySideDiffView::scrollingRightKeepsLeftInStepAcrossInsertion()
+{
+    SideBySideDiffView view;
+    view.resize(400, 300);
+    view.setDocument(bigInsertionDocument());
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTextEdit* left = view.findChild<QTextEdit*>(QStringLiteral("leftEditor"));
+    QTextEdit* right = view.findChild<QTextEdit*>(QStringLiteral("rightEditor"));
+    QScrollBar* rightBar = right->verticalScrollBar();
+    const qreal before = right->document()->documentLayout()
+                             ->blockBoundingRect(right->document()->findBlockByNumber(100)).top();
+
+    rightBar->setValue(qRound(before));
+    QCOMPARE(right->cursorForPosition(QPoint(0, 0)).blockNumber(), 100);
+    QCOMPARE(left->cursorForPosition(QPoint(0, 0)).blockNumber(), 100);
+
+    rightBar->setValue(rightBar->maximum());
+    QCOMPARE(left->verticalScrollBar()->value(), left->verticalScrollBar()->maximum());
+    QCOMPARE(left->cursorForPosition(QPoint(0, left->viewport()->height() - 1)).blockNumber(), 749);
+    QCOMPARE(right->cursorForPosition(QPoint(0, right->viewport()->height() - 1)).blockNumber(), 749);
+}
+
+
 
 QTEST_MAIN(tst_SideBySideDiffView)
 #include "tst_sidebysidediffview.moc"

@@ -5,6 +5,7 @@
 #include "diff/worddiff.h"
 
 #include <QAbstractScrollArea>
+#include <QAbstractTextDocumentLayout>
 #include <QCoreApplication>
 #include <QFontDatabase>
 #include <QFontMetrics>
@@ -12,6 +13,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointF>
 #include <QPlainTextEdit>
 #include <QScrollBar>
 #include <QTextBlock>
@@ -46,7 +48,7 @@ constexpr int kLeftTextMargin = 8;
 constexpr int kTextLeftMargin = 8;
 constexpr int kHeaderHeight = 26;
 constexpr int kHeaderTextLeftMargin = 12;
-constexpr int kLineHeightPercent = 140;
+constexpr int kLineHeightPercent = 115;
 
 const char kScrollBarStyle[] =
     "QScrollBar:vertical { background: transparent; width: 8px; margin: 0px; border: none; }"
@@ -112,16 +114,6 @@ QString paddedText(QStringList lines, int rows)
     return lines.join(QLatin1Char('\n'));
 }
 
-QTextEdit::ExtraSelection lineSelection(const QTextBlock& block, const QColor& color)
-{
-    QTextEdit::ExtraSelection selection;
-    selection.format.setBackground(color);
-    selection.format.setProperty(QTextFormat::FullWidthSelection, true);
-    selection.cursor = QTextCursor(block);
-    selection.cursor.clearSelection();
-    return selection;
-}
-
 QTextEdit::ExtraSelection wordSelection(const QTextBlock& block, const Range& range)
 {
     QTextEdit::ExtraSelection selection;
@@ -151,29 +143,72 @@ public:
 
     void setWheelRedirect(QAbstractScrollArea* target) { wheelRedirect = target; }
 
+    void setLineFills(QHash<int, QColor> fills)
+    {
+        lineFills = std::move(fills);
+        viewport()->update();
+    }
+
     void setTextRightMargin(int pixels) { setViewportMargins(0, 0, pixels, 0); }
 
     int lineTop(int line) const
     {
         const QTextBlock block = document()->findBlockByNumber(line);
         if (block.isValid()) {
-            return qRound(blockRect(block).top());
+            return qRound(blockRect(block).top() - leading());
         }
         const QTextBlock last = document()->findBlockByNumber(document()->blockCount() - 1);
         return qRound(blockRect(last).bottom());
     }
 
-    int lineHeight() const
-    {
-        const int height = qRound(blockRect(document()->firstBlock()).height());
-        return height > 0 ? height : fontMetrics().lineSpacing();
-    }
+    int lineHeight() const { return qRound(linePitch()); }
 
     int firstVisibleLine() const { return lineAtY(0); }
+
+    double lineAtDocumentY(int y) const
+    {
+        QAbstractTextDocumentLayout* layout = document()->documentLayout();
+        const QTextBlock block = document()->findBlock(layout->hitTest(QPointF(0, y), Qt::FuzzyHit));
+        if (!block.isValid()) {
+            return document()->blockCount();
+        }
+        const qreal top = blockTop(block);
+        const qreal span = blockEnd(block) - top;
+        const double fraction = span > 0 ? qBound(0.0, (y - top) / span, 1.0) : 0.0;
+        return block.blockNumber() + fraction;
+    }
+
+    int documentYOfLine(double line) const
+    {
+        QAbstractTextDocumentLayout* layout = document()->documentLayout();
+        if (line <= 0) {
+            return 0;
+        }
+        const int index = static_cast<int>(line);
+        const QTextBlock block = document()->findBlockByNumber(index);
+        if (!block.isValid()) {
+            return qRound(layout->documentSize().height());
+        }
+        const qreal top = blockTop(block);
+        return qRound(top + (line - index) * (blockEnd(block) - top));
+    }
 
     int lineAtY(int y) const { return cursorForPosition(QPoint(0, y)).blockNumber(); }
 
 protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QPainter painter(viewport());
+        for (auto it = lineFills.cbegin(); it != lineFills.cend(); ++it) {
+            const QRect band(0, lineTop(it.key()), viewport()->width(), lineTop(it.key() + 1) - lineTop(it.key()));
+            if (band.intersects(event->rect())) {
+                painter.fillRect(band, it.value());
+            }
+        }
+        painter.end();
+        QTextEdit::paintEvent(event);
+    }
+
     void wheelEvent(QWheelEvent* event) override
     {
         if (wheelRedirect) {
@@ -189,7 +224,23 @@ private:
         return document()->documentLayout()->blockBoundingRect(block).translated(0, -verticalScrollBar()->value());
     }
 
+    qreal linePitch() const { return QFontMetricsF(font()).lineSpacing() * kLineHeightPercent / 100.0; }
+
+    qreal leading() const { return linePitch() - QFontMetricsF(font()).lineSpacing(); }
+
+    qreal blockTop(const QTextBlock& block) const
+    {
+        return document()->documentLayout()->blockBoundingRect(block).top();
+    }
+
+    qreal blockEnd(const QTextBlock& block) const
+    {
+        const QTextBlock next = block.next();
+        return next.isValid() ? blockTop(next) : document()->documentLayout()->blockBoundingRect(block).bottom();
+    }
+
     QAbstractScrollArea* wheelRedirect = nullptr;
+    QHash<int, QColor> lineFills;
 };
 
 class ChunkOverlay : public QWidget {
@@ -487,7 +538,7 @@ struct SideBySideDiffView::Private {
     bool rightShown = true;
     ChunkOverlay* overlay = nullptr;
 
-    int mapRightToLeft(int rightValue) const;
+    double mapRightToLeft(double rightLine) const;
     void applyHighlights();
     void refresh();
 };
@@ -496,15 +547,17 @@ void SideBySideDiffView::Private::applyHighlights()
 {
     QList<QTextEdit::ExtraSelection> leftSelections;
     QList<QTextEdit::ExtraSelection> rightSelections;
+    QHash<int, QColor> leftFills;
+    QHash<int, QColor> rightFills;
 
     for (int c = 0; c < document.chunks.size(); ++c) {
         const Chunk& chunk = document.chunks.at(c);
         const QColor fill = emphasized(chunkColor(chunk.kind), c == currentChunk);
         for (int i = 0; i < chunk.leftCount; ++i) {
-            leftSelections.append(lineSelection(leftEditor->document()->findBlockByNumber(chunk.leftStart + i), fill));
+            leftFills.insert(chunk.leftStart + i, fill);
         }
         for (int i = 0; i < chunk.rightCount; ++i) {
-            rightSelections.append(lineSelection(rightEditor->document()->findBlockByNumber(chunk.rightStart + i), fill));
+            rightFills.insert(chunk.rightStart + i, fill);
         }
         if (chunk.kind != ChunkKind::Modified) {
             continue;
@@ -521,6 +574,8 @@ void SideBySideDiffView::Private::applyHighlights()
         }
     }
 
+    leftEditor->setLineFills(std::move(leftFills));
+    rightEditor->setLineFills(std::move(rightFills));
     leftEditor->setExtraSelections(leftSelections);
     rightEditor->setExtraSelections(rightSelections);
 }
@@ -588,7 +643,7 @@ void SideBySideDiffView::Private::refresh()
     overlay->update();
 }
 
-int SideBySideDiffView::Private::mapRightToLeft(int rightValue) const
+double SideBySideDiffView::Private::mapRightToLeft(double rightLine) const
 {
     struct Anchor {
         int right;
@@ -605,16 +660,16 @@ int SideBySideDiffView::Private::mapRightToLeft(int rightValue) const
     for (qsizetype i = 0; i + 1 < anchors.size(); ++i) {
         const Anchor& a = anchors.at(i);
         const Anchor& b = anchors.at(i + 1);
-        if (rightValue < a.right || rightValue > b.right) {
+        if (rightLine < a.right || rightLine > b.right) {
             continue;
         }
         if (b.right == a.right) {
             return b.left;
         }
-        const double t = static_cast<double>(rightValue - a.right) / (b.right - a.right);
-        return qRound(a.left + t * (b.left - a.left));
+        const double t = (rightLine - a.right) / (b.right - a.right);
+        return a.left + t * (b.left - a.left);
     }
-    return rightValue <= 0 ? 0 : static_cast<int>(document.leftLines.size());
+    return rightLine <= 0 ? 0 : static_cast<double>(document.leftLines.size());
 }
 
 SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
@@ -674,7 +729,13 @@ SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std
         d->overlay->update();
     });
     connect(d->rightEditor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
-        d->leftEditor->verticalScrollBar()->setValue(d->mapRightToLeft(value));
+        QScrollBar* leftBar = d->leftEditor->verticalScrollBar();
+        if (value >= d->rightEditor->verticalScrollBar()->maximum()) {
+            leftBar->setValue(leftBar->maximum());
+        } else {
+            const double leftLine = d->mapRightToLeft(d->rightEditor->lineAtDocumentY(value));
+            leftBar->setValue(d->leftEditor->documentYOfLine(leftLine));
+        }
         d->leftGutter->update();
         d->rightGutter->update();
         d->strip->update();
@@ -725,7 +786,8 @@ void SideBySideDiffView::goToChunk(int index)
     DiffEditor* scroller = d->rightShown ? d->rightEditor : d->leftEditor;
     const int line = d->rightShown ? chunk.rightStart : chunk.leftStart;
     const int visibleLines = qMax(1, scroller->viewport()->height() / scroller->lineHeight());
-    scroller->verticalScrollBar()->setValue(qMax(0, line - visibleLines / 3));
+    const int top = qMax(0, line - visibleLines / 3);
+    scroller->verticalScrollBar()->setValue(scroller->documentYOfLine(top));
     d->strip->update();
     emit currentChunkChanged(index, chunkCount());
 }

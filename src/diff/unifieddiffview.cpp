@@ -57,7 +57,7 @@ QColor emphasized(const QColor& color, bool current)
 constexpr int kNumberPadding = 16;
 constexpr int kPrefixWidth = 14;
 constexpr int kCommentBandWidth = 18;
-constexpr int kLineHeightPercent = 140;
+constexpr int kLineHeightPercent = 115;
 
 const char kScrollBarStyle[] =
     "QScrollBar:vertical { background: transparent; width: 8px; margin: 0px; border: none; }"
@@ -88,16 +88,6 @@ QFont editorFont()
     return font;
 }
 
-QTextEdit::ExtraSelection lineSelection(const QTextBlock& block, const QColor& color)
-{
-    QTextEdit::ExtraSelection selection;
-    selection.format.setBackground(color);
-    selection.format.setProperty(QTextFormat::FullWidthSelection, true);
-    selection.cursor = QTextCursor(block);
-    selection.cursor.clearSelection();
-    return selection;
-}
-
 QTextEdit::ExtraSelection wordSelection(const QTextBlock& block, const Range& range)
 {
     QTextEdit::ExtraSelection selection;
@@ -125,31 +115,53 @@ public:
         setStyleSheet(QString::fromLatin1(kScrollBarStyle));
     }
 
+    void setLineFills(QHash<int, QColor> fills)
+    {
+        lineFills = std::move(fills);
+        viewport()->update();
+    }
+
     int lineTop(int line) const
     {
         const QTextBlock block = document()->findBlockByNumber(line);
         if (block.isValid()) {
-            return qRound(blockRect(block).top());
+            return qRound(blockRect(block).top() - leading());
         }
         const QTextBlock last = document()->findBlockByNumber(document()->blockCount() - 1);
         return qRound(blockRect(last).bottom());
     }
 
-    int lineHeight() const
-    {
-        const int height = qRound(blockRect(document()->firstBlock()).height());
-        return height > 0 ? height : fontMetrics().lineSpacing();
-    }
+    int lineHeight() const { return qRound(linePitch()); }
 
     int firstVisibleLine() const { return lineAtY(0); }
 
     int lineAtY(int y) const { return cursorForPosition(QPoint(0, y)).blockNumber(); }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QPainter painter(viewport());
+        for (auto it = lineFills.cbegin(); it != lineFills.cend(); ++it) {
+            const QRect band(0, lineTop(it.key()), viewport()->width(), lineTop(it.key() + 1) - lineTop(it.key()));
+            if (band.intersects(event->rect())) {
+                painter.fillRect(band, it.value());
+            }
+        }
+        painter.end();
+        QTextEdit::paintEvent(event);
+    }
 
 private:
     QRectF blockRect(const QTextBlock& block) const
     {
         return document()->documentLayout()->blockBoundingRect(block).translated(0, -verticalScrollBar()->value());
     }
+
+    qreal linePitch() const { return QFontMetricsF(font()).lineSpacing() * kLineHeightPercent / 100.0; }
+
+    qreal leading() const { return linePitch() - QFontMetricsF(font()).lineSpacing(); }
+
+    QHash<int, QColor> lineFills;
 };
 
 class ChunkOverlay : public QWidget {
@@ -378,6 +390,7 @@ void UnifiedDiffView::Private::applyHighlights()
 {
     QTextDocument* doc = editor->document();
     QList<QTextEdit::ExtraSelection> selections;
+    QHash<int, QColor> fills;
 
     for (int c = 0; c < document.chunks.size(); ++c) {
         const Chunk& chunk = document.chunks.at(c);
@@ -385,9 +398,10 @@ void UnifiedDiffView::Private::applyHighlights()
         const int size = chunk.leftCount + chunk.rightCount;
         for (int i = first; i < first + size; ++i) {
             const QColor base = rows.at(i).kind == RowKind::Removed ? kRemovedLine : kAddedLine;
-            selections.append(lineSelection(doc->findBlockByNumber(i), emphasized(base, c == currentChunk)));
+            fills.insert(i, emphasized(base, c == currentChunk));
         }
     }
+    editor->setLineFills(std::move(fills));
 
     for (int c = 0; c < document.chunks.size(); ++c) {
         const Chunk& chunk = document.chunks.at(c);
