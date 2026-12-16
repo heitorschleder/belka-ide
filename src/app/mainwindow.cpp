@@ -10,6 +10,7 @@
 #include "newagentdialog.h"
 #include "theme.h"
 
+#include "backend/belkabackend.h"
 #include "backend/herdrbackend.h"
 #include "review/commentpopover.h"
 #include "review/reviewsender.h"
@@ -132,6 +133,13 @@ QLabel* makeLabel(const QString& text, bool dim = false)
 
 }
 
+backend::AgentBackend* createBackend(const QString& kind, QObject* parent)
+{
+    if (kind == QLatin1String("belka"))
+        return new backend::BelkaBackend(parent);
+    return new backend::HerdrBackend(parent);
+}
+
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 {
     setWindowTitle(QStringLiteral("Belka IDE"));
@@ -144,7 +152,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     qApp->setStyleSheet(QStringLiteral("QToolTip { background: #2B2D30; color: %1; border: 1px solid #43454A; padding: 4px 8px; }")
                             .arg(hex(theme::text)));
 
-    m_backend = new backend::HerdrBackend(this);
+    m_backend = createBackend(settings::backendKind(), this);
+    m_serverStarting = m_backend->name() == QLatin1String("belka");
     m_scanner = new git::WorktreeScanner(this);
     m_review = new review::ReviewSession(this);
     m_sender = new review::ReviewSender(this);
@@ -202,10 +211,22 @@ void MainWindow::showTool(Tool tool)
     m_rail->setCurrent(static_cast<ToolRail::Tool>(index));
 }
 
+QString MainWindow::connectionText(bool connected) const
+{
+    if (m_backend->name() != QLatin1String("belka")) {
+        return connected ? QStringLiteral("herdr · socket conectado") : QStringLiteral("herdr · desconectado");
+    }
+    if (connected)
+        return QStringLiteral("servidor Belka · conectado");
+    return m_serverStarting ? QStringLiteral("servidor Belka · iniciando…")
+                            : QStringLiteral("servidor Belka · desconectado");
+}
+
 void MainWindow::connectHerdr()
 {
-    const auto applyHerdrState = [this](bool connected) {
-        if (connected) {
+    const bool belka = m_backend->name() == QLatin1String("belka");
+    const auto applyHerdrState = [this, belka](bool connected) {
+        if (belka || connected) {
             m_console->setHerdrState(ConsoleView::HerdrState::Connected);
             return;
         }
@@ -214,8 +235,8 @@ void MainWindow::connectHerdr()
                                            : ConsoleView::HerdrState::NotInstalled);
     };
     connect(m_backend, &backend::AgentBackend::connectedChanged, this, [this, applyHerdrState](bool connected) {
-        m_connectionLabel->setText(connected ? QStringLiteral("herdr · socket conectado")
-                                             : QStringLiteral("herdr · desconectado"));
+        m_serverStarting = false;
+        m_connectionLabel->setText(connectionText(connected));
         applyHerdrState(connected);
     });
     applyHerdrState(false);
@@ -225,8 +246,11 @@ void MainWindow::connectHerdr()
                 m_console->setAgentStatus(paneId, status);
                 updateTopBar();
             });
-    connect(m_backend, &backend::AgentBackend::errorOccurred, this,
-            [this](const QString& message) { statusBar()->showMessage(QStringLiteral("herdr: ") + message, kStatusMessageMs); });
+    connect(m_backend, &backend::AgentBackend::errorOccurred, this, [this](const QString& message) {
+        m_serverStarting = false;
+        m_connectionLabel->setText(connectionText(m_backend->isConnected()));
+        statusBar()->showMessage(m_backend->name() + QStringLiteral(": ") + message, kStatusMessageMs);
+    });
 
     connect(m_scanner, &git::WorktreeScanner::finished, this, &MainWindow::onScanFinished);
 
@@ -449,7 +473,7 @@ void MainWindow::connectChrome()
     connect(m_topBar, &TopBar::minimizeRequested, this, &QWidget::showMinimized);
     connect(m_topBar, &TopBar::maximizeToggled, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
     connect(m_topBar, &TopBar::closeRequested, this, &QWidget::close);
-    connect(m_rail, &ToolRail::settingsRequested, this, [this] { SettingsDialog(this).exec(); });
+    connect(m_rail, &ToolRail::settingsRequested, this, [this] { SettingsDialog(m_backend, this).exec(); });
     connect(m_git, &GitToolView::backToConsoleRequested, this, [this](const QString& paneId) {
         showTool(Tool::Console);
         if (!paneId.isEmpty())
@@ -533,19 +557,23 @@ void MainWindow::createSpace()
 void MainWindow::createAgent(const QString& workspaceId)
 {
     const herdr::Snapshot snapshot = m_backend->snapshot();
-    NewAgentDialog dialog(newagent::defaultFolder(snapshot, workspaceId), this);
-    if (dialog.exec() != QDialog::Accepted || dialog.agentName().isEmpty() || dialog.folder().isEmpty())
+    NewAgentDialog dialog(newagent::defaultFolder(snapshot, workspaceId), this, m_backend->supportsPlainTerminals());
+    if (dialog.exec() != QDialog::Accepted || dialog.folder().isEmpty())
+        return;
+    const bool plainTerminal = dialog.agentKind().isEmpty();
+    if (dialog.agentName().isEmpty() && !plainTerminal)
         return;
 
     const QString name = dialog.agentName();
-    statusBar()->showMessage(QStringLiteral("Criando agente %1…").arg(name));
+    const QString label = name.isEmpty() ? QStringLiteral("terminal") : name;
+    statusBar()->showMessage(QStringLiteral("Criando %1…").arg(label));
     m_backend->createTerminal(workspaceId, name, dialog.folder(), dialog.agentKind(),
-                              [this, name](bool ok, const QString& paneId, const QString& error) {
+                              [this, label](bool ok, const QString& paneId, const QString& error) {
                                   if (ok) {
                                       m_pendingAgentPane = paneId;
-                                      statusBar()->showMessage(QStringLiteral("Agente %1 criado").arg(name), kStatusMessageMs);
+                                      statusBar()->showMessage(QStringLiteral("%1 criado").arg(label), kStatusMessageMs);
                                   } else if (paneId.isEmpty()) {
-                                      statusBar()->showMessage(QStringLiteral("Falha ao criar agente: %1").arg(error),
+                                      statusBar()->showMessage(QStringLiteral("Falha ao criar %1: %2").arg(label, error),
                                                                kStatusMessageMs);
                                   } else {
                                       statusBar()->showMessage(error, kStatusMessageMs);
@@ -620,7 +648,7 @@ QWidget* MainWindow::buildPlaceholder(const QString& title, const QString& subti
 
 void MainWindow::buildStatusBar()
 {
-    m_connectionLabel = new QLabel(QStringLiteral("herdr · desconectado"));
+    m_connectionLabel = new QLabel(connectionText(false));
     m_agentsLabel = new QLabel;
     m_worktreeLabel = new QLabel(QStringLiteral("nenhuma worktree"));
     statusBar()->addWidget(m_connectionLabel);
