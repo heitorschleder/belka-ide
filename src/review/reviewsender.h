@@ -15,7 +15,6 @@ struct CommandLine {
     QStringList arguments;
 };
 
-CommandLine agentPromptCommand(const QString& paneId, const QString& prompt);
 CommandLine pullRequestCommentCommand(const QString& repoSlug, int pullRequest, const QString& commitId,
                                       const PullRequestComment& comment);
 

@@ -53,12 +53,6 @@ void runProcess(QObject* parent, const CommandLine& command, const QString& work
 
 }
 
-CommandLine agentPromptCommand(const QString& paneId, const QString& prompt)
-{
-    return {QStringLiteral("herdr"),
-            {QStringLiteral("agent"), QStringLiteral("prompt"), paneId, prompt}};
-}
-
 CommandLine pullRequestCommentCommand(const QString& repoSlug, int pullRequest, const QString& commitId,
                                       const PullRequestComment& comment)
 {

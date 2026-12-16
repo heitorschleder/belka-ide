@@ -28,6 +28,8 @@ class GitToolView;
 class ToolRail;
 class TopBar;
 
+backend::AgentBackend* createBackend(const QString& kind, QObject* parent);
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 
@@ -65,8 +67,10 @@ private:
     void showCounterMenu(herdr::AgentStatus status);
     void sendReview(const QString& paneId);
     QString agentName(const QString& paneId) const;
+    QString connectionText(bool connected) const;
 
     backend::AgentBackend* m_backend = nullptr;
+    bool m_serverStarting = false;
     git::WorktreeScanner* m_scanner = nullptr;
     QTimer* m_scanTimer = nullptr;
     QHash<QString, git::WorktreeInfo> m_worktrees;

@@ -21,7 +21,7 @@ class NewAgentDialog : public QDialog {
     Q_OBJECT
 
 public:
-    NewAgentDialog(const QString& defaultFolder, QWidget* parent = nullptr);
+    NewAgentDialog(const QString& defaultFolder, QWidget* parent = nullptr, bool plainTerminals = false);
 
     QString agentName() const;
     QString agentKind() const;

@@ -51,20 +51,11 @@ class TstReviewSender : public QObject {
     Q_OBJECT
 
 private slots:
-    void agentCommandHasExactArguments();
     void pullRequestCommandHasExactArguments();
     void sendToAgentSucceeds();
     void sendToAgentReportsBackendFailure();
     void sendToPullRequestPublishesEachComment();
 };
-
-void TstReviewSender::agentCommandHasExactArguments()
-{
-    const CommandLine command = agentPromptCommand(QStringLiteral("w1:p2"), QStringLiteral("ajuste isso"));
-    QCOMPARE(command.program, QStringLiteral("herdr"));
-    QCOMPARE(command.arguments, (QStringList{QStringLiteral("agent"), QStringLiteral("prompt"),
-                                             QStringLiteral("w1:p2"), QStringLiteral("ajuste isso")}));
-}
 
 void TstReviewSender::pullRequestCommandHasExactArguments()
 {

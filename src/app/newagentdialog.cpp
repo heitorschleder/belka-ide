@@ -30,17 +30,20 @@ QString defaultFolder(const herdr::Snapshot& snapshot, const QString& workspaceI
 
 }
 
-NewAgentDialog::NewAgentDialog(const QString& defaultFolder, QWidget* parent)
+NewAgentDialog::NewAgentDialog(const QString& defaultFolder, QWidget* parent, bool plainTerminals)
     : QDialog(parent)
 {
-    setWindowTitle(QStringLiteral("Novo agente"));
+    setWindowTitle(plainTerminals ? QStringLiteral("Novo terminal") : QStringLiteral("Novo agente"));
     setStyleSheet(QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; }"));
 
     auto* form = new QFormLayout(this);
     m_name = new QLineEdit;
-    m_name->setPlaceholderText(QStringLiteral("Nome do agente"));
+    m_name->setPlaceholderText(plainTerminals ? QStringLiteral("Nome (opcional)") : QStringLiteral("Nome do agente"));
     m_kind = new QComboBox;
-    m_kind->addItems(newagent::agentKinds());
+    if (plainTerminals)
+        m_kind->addItem(QStringLiteral("Terminal"), QString());
+    for (const QString& kind : newagent::agentKinds())
+        m_kind->addItem(kind, kind);
     m_folder = new QLineEdit(defaultFolder);
     auto* browse = new QPushButton(QStringLiteral("Escolher…"));
     connect(browse, &QPushButton::clicked, this, [this] {
@@ -70,7 +73,7 @@ QString NewAgentDialog::agentName() const
 
 QString NewAgentDialog::agentKind() const
 {
-    return m_kind->currentText();
+    return m_kind->currentData().toString();
 }
 
 QString NewAgentDialog::folder() const
