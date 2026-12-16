@@ -9,7 +9,7 @@ add_library(belka_server_core STATIC
 target_include_directories(belka_server_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(belka_server_core PUBLIC Qt6::Core Qt6::Network Qt6::Sql belka_protocol belka_terminal_core)
 
-add_executable(belka-server main.cpp)
+add_executable(belka-server main.cpp attach.h attach.cpp)
 target_link_libraries(belka-server PRIVATE belka_server_core)
 
 include(GNUInstallDirs)
