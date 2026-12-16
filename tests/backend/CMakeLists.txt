@@ -1,0 +1,1 @@
+belka_add_test(tst_herdrbackend SOURCES tst_herdrbackend.cpp LIBS belka_backend)
