@@ -1,5 +1,6 @@
 #include "consoleview.h"
 
+#include "backend/agentbackend.h"
 #include "herdr/herdrtypes.h"
 #include "icons.h"
 #include "island.h"
@@ -16,6 +17,8 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPointer>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
@@ -70,6 +73,8 @@ constexpr int kStatusRole = Qt::UserRole + 4;
 constexpr int kCountRole = Qt::UserRole + 6;
 constexpr int kChangesRole = Qt::UserRole + 3;
 constexpr int kKindRole = Qt::UserRole + 8;
+constexpr int kPlainRole = Qt::UserRole + 9;
+constexpr int kDeadRole = Qt::UserRole + 10;
 
 enum class RowKind { Space, Agent, Group };
 
@@ -134,6 +139,9 @@ QString consoleStyleSheet()
         QPushButton#reviewButton { background: %8; color: #FFFFFF; border: none; border-radius: 4px; padding: 4px 12px; }
         QLabel#emptyTitle { color: #DFE1E5; font-size: %10px; font-weight: bold; }
         QLabel#emptyText { color: #9DA0A8; font-size: %11px; }
+        QPushButton#newTerminalButton, QPushButton#reopenButton, QPushButton#deadResume { background: transparent; color: #C8CCD4;
+                                      border: 1px solid #4A5466; border-radius: 4px; padding: 4px 12px; }
+        QPushButton#newTerminalButton:hover, QPushButton#reopenButton:hover, QPushButton#deadResume:hover { background: %6; }
         QPushButton#herdrLinkButton { background: transparent; color: #C8CCD4; border: 1px solid #4A5466;
                                       border-radius: 4px; padding: 4px 12px; }
         QPushButton#herdrLinkButton:hover { background: %6; }
@@ -208,6 +216,11 @@ int urgency(herdr::AgentStatus status)
         break;
     }
     return -1;
+}
+
+QIcon terminalIcon(bool dead)
+{
+    return icons::icon(icons::Icon::Terminal, dead ? theme::textDim : kIconNeutral, kTabDotSize);
 }
 
 QIcon statusDot(herdr::AgentStatus status)
@@ -443,13 +456,20 @@ private:
     static void paintAgent(QPainter* painter, const QRect& rect, const QModelIndex& index)
     {
         const auto status = static_cast<herdr::AgentStatus>(index.data(kStatusRole).toInt());
+        const bool dead = index.data(kDeadRole).toBool();
         const QFont font = theme::uiFont(10);
         const QFontMetrics metrics(font);
         painter->setFont(font);
         const int glyphLeft = kChevronInset + kAgentIndent;
-        painter->setPen(statusColor(status));
-        painter->drawText(QRect(glyphLeft, rect.top(), kAgentGlyphWidth, rect.height()), Qt::AlignCenter,
-                          statusGlyph(status));
+        if (index.data(kPlainRole).toBool()) {
+            const int iconLeft = glyphLeft + (kAgentGlyphWidth - kTabDotSize) / 2;
+            const int iconTop = rect.top() + (rect.height() - kTabDotSize) / 2;
+            painter->drawPixmap(iconLeft, iconTop, terminalIcon(dead).pixmap(kTabDotSize, kTabDotSize));
+        } else {
+            painter->setPen(dead ? theme::textDim : statusColor(status));
+            painter->drawText(QRect(glyphLeft, rect.top(), kAgentGlyphWidth, rect.height()), Qt::AlignCenter,
+                              statusGlyph(status));
+        }
 
         const int titleLeft = glyphLeft + kAgentTitleGap;
         const int budget = (rect.right() - kRowPadding - titleLeft) * 6 / 10;
@@ -459,7 +479,9 @@ private:
         const QString separator = QStringLiteral(" · ");
         const int separatorWidth = !state.isEmpty() && !rawChanges.isEmpty() ? metrics.horizontalAdvance(separator) : 0;
         const QString changes = fitted(metrics, rawChanges, budget - stateUsed - separatorWidth);
-        const QColor stateColor = status == herdr::AgentStatus::Blocked ? theme::statusBlocked : theme::statusWorking;
+        const QColor stateColor = dead ? theme::textDim
+                                       : status == herdr::AgentStatus::Blocked ? theme::statusBlocked
+                                                                               : theme::statusWorking;
         int right = rect.right() - kRowPadding;
         if (!changes.isEmpty())
             right = drawRight(painter, rect, right, metrics, changes, theme::textDim, 0);
@@ -467,7 +489,7 @@ private:
             right = drawRight(painter, rect, right, metrics, separator, theme::textDim, 0);
         if (!state.isEmpty())
             right = drawRight(painter, rect, right, metrics, state, stateColor, kRightGap);
-        painter->setPen(theme::text);
+        painter->setPen(dead ? theme::textDim : theme::text);
         painter->drawText(QRect(titleLeft, rect.top(), right - titleLeft, rect.height()),
                           Qt::AlignLeft | Qt::AlignVCenter,
                           elided(metrics, index.data(kLeadRole).toString(), right - titleLeft));
@@ -621,6 +643,9 @@ struct ConsoleView::Private {
     QPushButton* reviewButton = nullptr;
     QWidget* tabStrip = nullptr;
     QWidget* emptyState = nullptr;
+    backend::AgentBackend* agentBackend = nullptr;
+    QWidget* noTerminals = nullptr;
+    QHash<QString, QWidget*> deadViews;
     QLabel* emptyTitle = nullptr;
     QLabel* emptyText = nullptr;
     QPushButton* herdrLink = nullptr;
@@ -638,6 +663,8 @@ struct ConsoleView::Private {
     }
 
     bool hasWorkspace(const QString& id) const { return workspace(id) != nullptr; }
+
+    bool plain() const { return agentBackend && agentBackend->supportsPlainTerminals(); }
 
     const herdr::Agent* agent(const QString& pane) const
     {
@@ -912,9 +939,17 @@ struct ConsoleView::Private {
         const bool waiting = a->status == herdr::AgentStatus::Working || a->status == herdr::AgentStatus::Blocked;
         const int changes = changeCounts.value(id);
         const bool ownChanges = !sameCwd(panesOf(a->workspaceId));
+        const bool dead = !a->alive;
+        QString state;
+        if (dead)
+            state = QStringLiteral("parado");
+        else if (waiting)
+            state = statusName(a->status);
         item->setText(0, a->title);
         item->setData(0, kLeadRole, a->title);
-        item->setData(0, kRestRole, waiting ? statusName(a->status) : QString());
+        item->setData(0, kRestRole, state);
+        item->setData(0, kDeadRole, dead);
+        item->setData(0, kPlainRole, plain() && a->agent.isEmpty());
         item->setData(0, kChangesRole, ownChanges && changes > 0 ? changesText(changes) : QString());
         item->setData(0, kStatusRole, static_cast<int>(a->status));
         item->setToolTip(0, a->title);
@@ -1031,6 +1066,10 @@ struct ConsoleView::Private {
         menu->setAttribute(Qt::WA_DeleteOnClose);
         QAction* rename = menu->addAction(space ? QStringLiteral("Renomear space") : QStringLiteral("Renomear agente"));
         QObject::connect(rename, &QAction::triggered, tree, [this, space, id] { requestRename(space, id); });
+        if (!space && plain()) {
+            QAction* close = menu->addAction(QStringLiteral("Fechar terminal"));
+            QObject::connect(close, &QAction::triggered, tree, [this, id] { closeTerminal(id); });
+        }
         menu->popup(tree->viewport()->mapToGlobal(pos));
     }
 
@@ -1042,13 +1081,21 @@ struct ConsoleView::Private {
 
         int current = -1;
         for (const herdr::Agent& a : panesOf(workspaceId)) {
-            const int index = tabs->addTab(statusDot(a.status), a.title);
+            const bool shell = plain() && a.agent.isEmpty();
+            const QIcon icon = shell ? terminalIcon(!a.alive) : statusDot(a.status);
+            const QString title = a.alive ? a.title : a.title + QStringLiteral(" · parado");
+            const int index = tabs->addTab(icon, title);
             tabs->setTabData(index, a.paneId);
+            if (!a.alive)
+                tabs->setTabTextColor(index, theme::textDim);
             if (a.paneId == paneId)
                 current = index;
         }
-        const int term = tabs->addTab(QStringLiteral("Shell local"));
-        tabs->setTabData(term, QString());
+        int term = -1;
+        if (!plain()) {
+            term = tabs->addTab(QStringLiteral("Shell local"));
+            tabs->setTabData(term, QString());
+        }
         const int plus = tabs->addTab(QStringLiteral("+"));
         tabs->setTabData(plus, QStringLiteral("+"));
         tabs->setTabToolTip(plus, QStringLiteral("Novo agente"));
@@ -1057,15 +1104,29 @@ struct ConsoleView::Private {
 
     void showCurrent()
     {
-        QWidget* view = paneId.isEmpty() ? shellView(workspaceId) : agentView(paneId);
+        const herdr::Agent* current = agent(paneId);
+        QWidget* view = nullptr;
+        if (paneId.isEmpty()) {
+            if (!plain())
+                view = shellView(workspaceId);
+            else if (hasWorkspace(workspaceId))
+                view = noTerminalsView();
+        } else if (current && !current->alive) {
+            retireFrom(agentViews, paneId);
+            view = deadView(paneId);
+            view->findChild<QPushButton*>(QStringLiteral("deadResume"))
+                ->setVisible(!current->agentSession.isEmpty());
+        } else {
+            retireFrom(deadViews, paneId);
+            view = agentView(paneId);
+        }
         if (view)
             views->setCurrentWidget(view);
 
         const bool live = herdrState == ConsoleView::HerdrState::Connected;
-        const herdr::Agent* current = agent(paneId);
         blockedBanner->setVisible(live && current && current->status == herdr::AgentStatus::Blocked);
 
-        shellBanner->setVisible(paneId.isEmpty() && view && !shellNoticeDismissed);
+        shellBanner->setVisible(!plain() && paneId.isEmpty() && view && !shellNoticeDismissed);
 
         const int changes = changeCounts.value(paneId);
         const bool showReview = live && current && changes > 0;
@@ -1107,6 +1168,100 @@ struct ConsoleView::Private {
         return view;
     }
 
+    QWidget* noTerminalsView()
+    {
+        if (noTerminals)
+            return noTerminals;
+        noTerminals = new QWidget;
+        auto* layout = new QVBoxLayout(noTerminals);
+        layout->setContentsMargins(24, 24, 24, 24);
+        layout->setSpacing(10);
+        auto* title = new QLabel(QStringLiteral("Nenhum terminal neste space"));
+        title->setObjectName(QStringLiteral("emptyTitle"));
+        title->setAlignment(Qt::AlignCenter);
+        auto* add = new QPushButton(QStringLiteral("Novo terminal"));
+        add->setObjectName(QStringLiteral("newTerminalButton"));
+        add->setCursor(Qt::PointingHandCursor);
+        layout->addStretch(1);
+        layout->addWidget(title);
+        layout->addWidget(add, 0, Qt::AlignHCenter);
+        layout->addStretch(1);
+        QObject::connect(add, &QPushButton::clicked, noTerminals, [this] { emit q->newAgentRequested(workspaceId); });
+        views->addWidget(noTerminals);
+        return noTerminals;
+    }
+
+    QWidget* deadView(const QString& pane)
+    {
+        if (QWidget* existing = deadViews.value(pane, nullptr))
+            return existing;
+        auto* view = new QWidget;
+        auto* layout = new QVBoxLayout(view);
+        layout->setContentsMargins(24, 24, 24, 24);
+        layout->setSpacing(10);
+        auto* title = new QLabel(QStringLiteral("Este terminal parou."));
+        title->setObjectName(QStringLiteral("emptyTitle"));
+        title->setAlignment(Qt::AlignCenter);
+        auto* message = new QLabel;
+        message->setObjectName(QStringLiteral("emptyText"));
+        message->setAlignment(Qt::AlignCenter);
+        message->setWordWrap(true);
+        auto* reopen = new QPushButton(QStringLiteral("Reabrir"));
+        reopen->setObjectName(QStringLiteral("reopenButton"));
+        reopen->setCursor(Qt::PointingHandCursor);
+        auto* resume = new QPushButton(QStringLiteral("Retomar sessão do Claude"));
+        resume->setObjectName(QStringLiteral("deadResume"));
+        resume->setCursor(Qt::PointingHandCursor);
+        layout->addStretch(1);
+        layout->addWidget(title);
+        layout->addWidget(message);
+        layout->addWidget(reopen, 0, Qt::AlignHCenter);
+        layout->addWidget(resume, 0, Qt::AlignHCenter);
+        layout->addStretch(1);
+        const QPointer<QLabel> feedback(message);
+        QObject::connect(reopen, &QPushButton::clicked, view,
+                         [this, pane, feedback] { reopenTerminal(pane, false, feedback); });
+        QObject::connect(resume, &QPushButton::clicked, view,
+                         [this, pane, feedback] { reopenTerminal(pane, true, feedback); });
+        deadViews.insert(pane, view);
+        views->addWidget(view);
+        return view;
+    }
+
+    void reopenTerminal(const QString& pane, bool resume, const QPointer<QLabel>& feedback)
+    {
+        if (!agentBackend)
+            return;
+        if (feedback)
+            feedback->clear();
+        agentBackend->restartTerminal(pane, resume, [feedback](bool ok, const QString&, const QString& error) {
+            if (feedback && !ok)
+                feedback->setText(error);
+        });
+    }
+
+    void closeTerminal(const QString& pane)
+    {
+        if (!agentBackend)
+            return;
+        const auto answer = QMessageBox::question(q, QStringLiteral("Fechar terminal"),
+                                                  QStringLiteral("O processo será encerrado."),
+                                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes)
+            return;
+        const QPointer<ConsoleView> owner(q);
+        agentBackend->closeTerminal(pane, [owner](bool ok, const QString&, const QString& error) {
+            if (!ok && owner)
+                QMessageBox::warning(owner, QStringLiteral("Fechar terminal"), error);
+        });
+    }
+
+    void retireFrom(QHash<QString, QWidget*>& map, const QString& key)
+    {
+        if (QWidget* view = map.take(key))
+            retire(view);
+    }
+
     void retire(QWidget* view)
     {
         views->removeWidget(view);
@@ -1115,16 +1270,22 @@ struct ConsoleView::Private {
         view->deleteLater();
     }
 
-    void dropVanishedViews()
+    void retireVanished(QHash<QString, QWidget*>& map)
     {
-        for (auto it = agentViews.begin(); it != agentViews.end();) {
+        for (auto it = map.begin(); it != map.end();) {
             if (agent(it.key())) {
                 ++it;
             } else {
                 retire(it.value());
-                it = agentViews.erase(it);
+                it = map.erase(it);
             }
         }
+    }
+
+    void dropVanishedViews()
+    {
+        retireVanished(agentViews);
+        retireVanished(deadViews);
         for (auto it = shellViews.begin(); it != shellViews.end();) {
             if (hasWorkspace(it.key())) {
                 ++it;
@@ -1384,6 +1545,15 @@ void ConsoleView::setAttachEnabled(bool enabled)
 void ConsoleView::setAttachCommand(std::function<QStringList(const QString& paneId)> command)
 {
     d->attachCommand = std::move(command);
+}
+
+void ConsoleView::setBackend(backend::AgentBackend* agentBackend)
+{
+    d->agentBackend = agentBackend;
+    if (agentBackend) {
+        d->attachCommand = [agentBackend](const QString& pane) { return agentBackend->attachCommand(pane); };
+    }
+    d->refresh();
 }
 
 void ConsoleView::setSnapshot(const herdr::Snapshot& snapshot)

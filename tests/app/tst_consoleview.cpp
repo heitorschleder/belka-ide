@@ -1,5 +1,6 @@
 #include "consoleview.h"
 
+#include "backend/agentbackend.h"
 #include "herdr/herdrtypes.h"
 #include "island.h"
 #include "theme.h"
@@ -14,6 +15,7 @@
 #include <QSignalSpy>
 #include <QSplitter>
 #include <QMenu>
+#include <QPair>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -29,6 +31,8 @@ constexpr int kIdRole = Qt::UserRole;
 constexpr int kRestRole = Qt::UserRole + 2;
 constexpr int kChangesRole = Qt::UserRole + 3;
 constexpr int kStatusRole = Qt::UserRole + 4;
+constexpr int kPlainRole = Qt::UserRole + 9;
+constexpr int kDeadRole = Qt::UserRole + 10;
 
 herdr::Workspace makeWorkspace(const QString& id, const QString& label, int number, bool focused,
                                herdr::AgentStatus status)
@@ -108,6 +112,58 @@ herdr::Snapshot makeSnapshotWithIdleSpace()
     return snapshot;
 }
 
+class FakeBackend : public belka::backend::AgentBackend {
+public:
+    explicit FakeBackend(QObject* parent = nullptr) : AgentBackend(parent) {}
+
+    QString name() const override { return QStringLiteral("fake"); }
+    void start() override {}
+    bool isConnected() const override { return true; }
+    const herdr::Snapshot& snapshot() const override { return m_snapshot; }
+    QStringList attachCommand(const QString&) const override { return {}; }
+    void createSpace(const QString&, const QString&, belka::backend::Done) override {}
+    void renameSpace(const QString&, const QString&, belka::backend::Done) override {}
+    void createTerminal(const QString&, const QString&, const QString&, const QString&,
+                        belka::backend::Done) override {}
+    void renameTerminal(const QString&, const QString&, belka::backend::Done) override {}
+    void prompt(const QString&, const QString&, belka::backend::Done) override {}
+    bool supportsPlainTerminals() const override { return true; }
+    void restartTerminal(const QString& paneId, bool resume, belka::backend::Done done) override
+    {
+        restarts.append({paneId, resume});
+        done(true, paneId, {});
+    }
+    void closeTerminal(const QString& paneId, belka::backend::Done done) override
+    {
+        closes.append(paneId);
+        done(true, paneId, {});
+    }
+
+    QList<QPair<QString, bool>> restarts;
+    QStringList closes;
+
+private:
+    herdr::Snapshot m_snapshot;
+};
+
+herdr::Snapshot makePlainSnapshot()
+{
+    herdr::Snapshot snapshot;
+    snapshot.workspaces = {
+        makeWorkspace(QStringLiteral("w1"), QStringLiteral("demo-app"), 1, true, herdr::AgentStatus::Idle),
+        makeWorkspace(QStringLiteral("w3"), QStringLiteral("empty-space"), 2, false, herdr::AgentStatus::Idle),
+    };
+    herdr::Agent shell = makeAgent(QStringLiteral("w1:p1"), QStringLiteral("w1"), QStringLiteral("sh"),
+                                   herdr::AgentStatus::Unknown);
+    shell.agent.clear();
+    herdr::Agent parked = makeAgent(QStringLiteral("w1:p2"), QStringLiteral("w1"), QStringLiteral("old"),
+                                    herdr::AgentStatus::Unknown);
+    parked.alive = false;
+    parked.agentSession = QStringLiteral("sess-1");
+    snapshot.agents = {shell, parked};
+    return snapshot;
+}
+
 }
 
 class TestConsoleView : public QObject {
@@ -161,6 +217,13 @@ private slots:
     void herdrNotRunningHasNoLink();
     void emptyStateSnapshots();
     void consoleSnapshot28();
+    void plainBackendHidesShellTab();
+    void plainTerminalsAppearInTree();
+    void emptySpaceOffersNewTerminal();
+    void deadTerminalOffersReopenAndResume();
+    void reopenCallsBackend();
+    void closeTerminalMenuOnlyWithPlainBackend();
+    void consoleTerminalsSnapshot();
 };
 
 void TestConsoleView::initTestCase()
@@ -997,6 +1060,158 @@ void TestConsoleView::treePolishSnapshot()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QTest::qWait(50);
     QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("46-tree-polish.png"))));
+}
+
+void TestConsoleView::plainBackendHidesShellTab()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makePlainSnapshot());
+
+    auto* tabs = view.findChild<QTabBar*>(QStringLiteral("consoleTabs"));
+    QVERIFY(tabs);
+    QCOMPARE(tabs->count(), 3);
+    for (int i = 0; i < tabs->count(); ++i)
+        QVERIFY(tabs->tabText(i) != QStringLiteral("Shell local"));
+    QCOMPARE(tabs->tabText(1), QStringLiteral("old · parado"));
+    auto* banner = view.findChild<QWidget*>(QStringLiteral("shellBanner"));
+    QVERIFY(banner);
+    QVERIFY(!banner->isVisibleTo(&view));
+}
+
+void TestConsoleView::plainTerminalsAppearInTree()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makePlainSnapshot());
+
+    QTreeWidget* tree = consoleTree(view);
+    QTreeWidgetItem* shell = itemWithId(tree, QStringLiteral("w1:p1"));
+    QVERIFY(shell);
+    QCOMPARE(shell->parent()->data(0, kIdRole).toString(), QStringLiteral("w1"));
+    QVERIFY(shell->data(0, kPlainRole).toBool());
+    QVERIFY(shell->data(0, kRestRole).toString().isEmpty());
+    QTreeWidgetItem* parked = itemWithId(tree, QStringLiteral("w1:p2"));
+    QVERIFY(parked);
+    QVERIFY(parked->data(0, kDeadRole).toBool());
+    QCOMPARE(parked->data(0, kRestRole).toString(), QStringLiteral("parado"));
+}
+
+void TestConsoleView::emptySpaceOffersNewTerminal()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makePlainSnapshot());
+    view.selectWorkspace(QStringLiteral("w3"));
+    QCOMPARE(view.currentPaneId(), QString());
+
+    auto* button = view.findChild<QPushButton*>(QStringLiteral("newTerminalButton"));
+    QVERIFY(button);
+    QVERIFY(button->isVisibleTo(&view));
+    QVERIFY(findLabel(&view, QStringLiteral("Nenhum terminal neste space")));
+    QSignalSpy spy(&view, &ConsoleView::newAgentRequested);
+    button->click();
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.first().first().toString(), QStringLiteral("w3"));
+}
+
+void TestConsoleView::deadTerminalOffersReopenAndResume()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makePlainSnapshot());
+    view.selectAgent(QStringLiteral("w1:p2"));
+
+    auto* reopen = view.findChild<QPushButton*>(QStringLiteral("reopenButton"));
+    auto* resume = view.findChild<QPushButton*>(QStringLiteral("deadResume"));
+    QVERIFY(reopen);
+    QVERIFY(resume);
+    QVERIFY(findLabel(&view, QStringLiteral("Este terminal parou.")));
+    QVERIFY(reopen->isVisibleTo(&view));
+    QVERIFY(resume->isVisibleTo(&view));
+
+    herdr::Snapshot withoutSession = makePlainSnapshot();
+    withoutSession.agents[1].agentSession.clear();
+    view.setSnapshot(withoutSession);
+    QVERIFY(!resume->isVisibleTo(&view));
+}
+
+void TestConsoleView::reopenCallsBackend()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makePlainSnapshot());
+    view.selectAgent(QStringLiteral("w1:p2"));
+
+    view.findChild<QPushButton*>(QStringLiteral("reopenButton"))->click();
+    QCOMPARE(backend.restarts.size(), 1);
+    QCOMPARE(backend.restarts.first().first, QStringLiteral("w1:p2"));
+    QVERIFY(!backend.restarts.first().second);
+
+    view.findChild<QPushButton*>(QStringLiteral("deadResume"))->click();
+    QCOMPARE(backend.restarts.size(), 2);
+    QVERIFY(backend.restarts.last().second);
+}
+
+void TestConsoleView::closeTerminalMenuOnlyWithPlainBackend()
+{
+    {
+        FakeBackend backend;
+        ConsoleView view;
+        view.setAttachEnabled(false);
+        view.setBackend(&backend);
+        view.setSnapshot(makePlainSnapshot());
+        QTreeWidget* tree = consoleTree(view);
+        QTreeWidgetItem* shell = itemWithId(tree, QStringLiteral("w1:p1"));
+        emit tree->customContextMenuRequested(tree->visualItemRect(shell).center());
+        auto* menu = tree->findChild<QMenu*>();
+        QVERIFY(menu);
+        bool found = false;
+        for (QAction* action : menu->actions())
+            found = found || action->text() == QStringLiteral("Fechar terminal");
+        QVERIFY(found);
+    }
+    {
+        ConsoleView view;
+        view.setAttachEnabled(false);
+        view.setSnapshot(makeSnapshot());
+        QTreeWidget* tree = consoleTree(view);
+        QTreeWidgetItem* alpha = itemWithId(tree, QStringLiteral("w1:p1"));
+        emit tree->customContextMenuRequested(tree->visualItemRect(alpha).center());
+        auto* menu = tree->findChild<QMenu*>();
+        QVERIFY(menu);
+        for (QAction* action : menu->actions())
+            QVERIFY(action->text() != QStringLiteral("Fechar terminal"));
+    }
+}
+
+void TestConsoleView::consoleTerminalsSnapshot()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG do Console com terminais");
+
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makePlainSnapshot());
+    view.selectAgent(QStringLiteral("w1:p2"));
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("56-console-terminals.png"))));
 }
 
 QTEST_MAIN(TestConsoleView)

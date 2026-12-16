@@ -18,6 +18,8 @@ constexpr qint64 kStartupWindowMs = 3000;
 constexpr qint64 kLaunchGapMs = 5000;
 constexpr int kColumns = 80;
 constexpr int kRows = 24;
+constexpr int kRestartColumns = 120;
+constexpr int kRestartRows = 40;
 
 QString serverExecutable()
 {
@@ -87,6 +89,8 @@ herdr::Snapshot toHerdr(const protocol::Snapshot& state)
         agent.title = terminal.name;
         agent.cwd = terminal.cwd;
         agent.status = herdr::agentStatusFromString(protocol::statusToString(terminal.status));
+        agent.alive = terminal.alive;
+        agent.agentSession = terminal.agentSession;
         snapshot.agents.append(agent);
     }
     return snapshot;
@@ -158,7 +162,7 @@ void BelkaBackend::createTerminal(const QString& workspaceId, const QString& nam
         params.insert(QStringLiteral("cwd"), cwd);
     }
     if (!agentKind.isEmpty()) {
-        params.insert(QStringLiteral("command"), QJsonArray {agentKind});
+        params.insert(QStringLiteral("command"), QJsonArray::fromStringList(QProcess::splitCommand(agentKind)));
     }
     request(QStringLiteral("terminal.create"), params,
             [done](const QJsonObject& response) { finish(response, done, resultId(response)); });
@@ -176,6 +180,51 @@ void BelkaBackend::prompt(const QString& paneId, const QString& text, Done done)
     request(QStringLiteral("agent.prompt"),
             {{QStringLiteral("terminalId"), paneId}, {QStringLiteral("text"), text}},
             [done, paneId](const QJsonObject& response) { finish(response, done, paneId); });
+}
+
+bool BelkaBackend::supportsPlainTerminals() const
+{
+    return true;
+}
+
+void BelkaBackend::restartTerminal(const QString& paneId, bool resume, Done done)
+{
+    request(QStringLiteral("terminal.restart"),
+            {{QStringLiteral("terminalId"), paneId},
+             {QStringLiteral("resume"), resume},
+             {QStringLiteral("cols"), kRestartColumns},
+             {QStringLiteral("rows"), kRestartRows}},
+            [this, done, paneId](const QJsonObject& response) {
+                finish(response, done, paneId);
+                if (response.contains(QStringLiteral("error"))) {
+                    return;
+                }
+                if (const auto terminal = protocol::terminalFromJson(response.value(QStringLiteral("result")).toObject())) {
+                    upsert(m_state.terminals, *terminal);
+                    rebuildSnapshot();
+                    emit snapshotChanged();
+                }
+            });
+}
+
+void BelkaBackend::closeTerminal(const QString& paneId, Done done)
+{
+    request(QStringLiteral("terminal.close"), {{QStringLiteral("terminalId"), paneId}},
+            [this, done, paneId](const QJsonObject& response) {
+                finish(response, done, paneId);
+                if (response.contains(QStringLiteral("error"))) {
+                    return;
+                }
+                removeById(m_state.terminals, paneId);
+                rebuildSnapshot();
+                emit snapshotChanged();
+            });
+}
+
+void BelkaBackend::shutdownServer(Done done)
+{
+    request(QStringLiteral("server.shutdown"), {},
+            [done](const QJsonObject& response) { finish(response, done, {}); });
 }
 
 void BelkaBackend::connectSocket()
