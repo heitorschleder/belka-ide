@@ -241,8 +241,13 @@ class TstServer : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase();
     void controlProtocolAndSpaceEvents();
     void terminalRunsCommandAndReadsOutput();
+    void commandRunsInsideShellThatSurvivesIt();
+    void commandArgumentsReachProgramIntact();
+    void restartTypesCommandInNewShell();
+    void agentIsRecognizedAsChildOfShell();
     void attachedClientReachesProcess();
     void promptIsRefusedWhenAgentBlocked();
     void stateSurvivesRestartWithTerminalsDead();
@@ -260,6 +265,13 @@ private slots:
     void identifiedAgentWritesOnlyItsBoardAndGeneralWhenAllowed();
     void identifiedAgentReceivesOnlyItsBoardNoteEvents();
 };
+
+void TstServer::initTestCase()
+{
+    qputenv("SHELL", "/bin/sh");
+    qputenv("ENV", "");
+    qputenv("PS1", "$ ");
+}
 
 void TstServer::controlProtocolAndSpaceEvents()
 {
@@ -296,6 +308,106 @@ void TstServer::terminalRunsCommandAndReadsOutput()
                                                QStringLiteral("echo oi; sleep 5")});
     QVERIFY(!terminalId.isEmpty());
     QVERIFY(waitUntil([&] { return readText(client, terminalId).contains(QStringLiteral("oi")); }));
+}
+
+void TstServer::commandRunsInsideShellThatSurvivesIt()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString spaceId = createSpace(client, harness);
+    const QString terminalId = createTerminal(client, spaceId,
+                                              {QStringLiteral("sh"), QStringLiteral("-c"),
+                                               QStringLiteral("echo oi; exit")});
+    QVERIFY(!terminalId.isEmpty());
+    QVERIFY(waitUntil([&] { return readText(client, terminalId).contains(QStringLiteral("\noi")); }));
+    QTest::qWait(300);
+
+    TestClient attached(harness.socketPath);
+    QVERIFY(attached.request(QStringLiteral("terminal.attach"), {{QStringLiteral("terminalId"), terminalId}})
+                .contains(QStringLiteral("result")));
+    attached.enterRawMode();
+    attached.sendRaw("echo de''pois\r");
+    QVERIFY(waitUntil([&] { return readText(client, terminalId).contains(QStringLiteral("depois")); }));
+    const QJsonObject terminal = resultOf(client.request(QStringLiteral("state.snapshot")))
+                                     .value(QStringLiteral("terminals"))
+                                     .toArray()
+                                     .first()
+                                     .toObject();
+    QVERIFY(terminal.value(QStringLiteral("alive")).toBool());
+}
+
+void TstServer::commandArgumentsReachProgramIntact()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString spaceId = createSpace(client, harness);
+    const QString outFile = harness.workDir + QStringLiteral("/args out");
+    const QString terminalId = createTerminal(client, spaceId,
+                                              {QStringLiteral("/bin/sh"), QStringLiteral("-c"),
+                                               QStringLiteral("printf '%s|' \"$1\" \"$2\" > \"$0\""), outFile,
+                                               QStringLiteral("two words"), QStringLiteral("it's $HOME")});
+    QVERIFY(!terminalId.isEmpty());
+    QString written;
+    QVERIFY(waitUntil([&] {
+        written = readTokenFile(outFile);
+        return !written.isEmpty();
+    }));
+    QCOMPARE(written, QStringLiteral("two words|it's $HOME|"));
+}
+
+void TstServer::restartTypesCommandInNewShell()
+{
+    Harness harness;
+    QString terminalId;
+    const QString marker = harness.workDir + QStringLiteral("/runs");
+    {
+        TestClient client(harness.socketPath);
+        const QString spaceId = createSpace(client, harness);
+        terminalId = createTerminal(client, spaceId,
+                                    {QStringLiteral("/bin/sh"), QStringLiteral("-c"),
+                                     QStringLiteral("echo run >> \"$0\""), marker});
+        QVERIFY(waitUntil([&] { return readTokenFile(marker) == QStringLiteral("run\n"); }));
+    }
+    harness.stop();
+    harness.start();
+    QVERIFY(harness.started);
+
+    TestClient client(harness.socketPath);
+    const QJsonObject restarted = resultOf(client.request(QStringLiteral("terminal.restart"),
+                                                          {{QStringLiteral("terminalId"), terminalId},
+                                                           {QStringLiteral("cols"), 80},
+                                                           {QStringLiteral("rows"), 24}}));
+    QVERIFY(restarted.value(QStringLiteral("alive")).toBool());
+    QVERIFY(waitUntil([&] { return readTokenFile(marker) == QStringLiteral("run\nrun\n"); }));
+}
+
+void TstServer::agentIsRecognizedAsChildOfShell()
+{
+#if !defined(Q_OS_LINUX)
+    QSKIP("process name lookup through /proc is Linux only");
+#else
+    Harness harness;
+    const QString fakeAgent = harness.workDir + QStringLiteral("/claude");
+    {
+        QFile script(fakeAgent);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\nsleep 5\n");
+    }
+    QVERIFY(QFile::setPermissions(fakeAgent, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+
+    TestClient client(harness.socketPath);
+    const QString spaceId = createSpace(client, harness);
+    const QString terminalId = createTerminal(client, spaceId, {fakeAgent});
+    QVERIFY(!terminalId.isEmpty());
+    QVERIFY(waitUntil([&] {
+        const QJsonObject terminal = resultOf(client.request(QStringLiteral("state.snapshot")))
+                                         .value(QStringLiteral("terminals"))
+                                         .toArray()
+                                         .first()
+                                         .toObject();
+        return terminal.value(QStringLiteral("agent")).toString() == QStringLiteral("claude");
+    }));
+#endif
 }
 
 void TstServer::attachedClientReachesProcess()

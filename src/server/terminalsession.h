@@ -31,6 +31,7 @@ public:
     void write(const QByteArray& data);
     void resize(QSize cells);
     void terminate();
+    void typeWhenReady(const QByteArray& input);
     void report(protocol::Status status, const QDateTime& now);
 
     bool isRunning() const;
@@ -49,6 +50,7 @@ private:
     void handleOutput(const QByteArray& chunk);
     void handleExit(int exitCode);
     void observe(const QDateTime& now);
+    void flushPendingInput();
 
     std::unique_ptr<terminal::Pty> m_pty;
     terminal::TerminalScreen m_screen;
@@ -62,6 +64,8 @@ private:
     QString m_foregroundCwd;
     protocol::Status m_reportedStatus = protocol::Status::Unknown;
     QDateTime m_reportedAt;
+    QByteArray m_pendingInput;
+    QTimer m_inputTimer;
 };
 
 }
