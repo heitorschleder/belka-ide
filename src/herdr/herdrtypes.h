@@ -32,6 +32,8 @@ struct Agent {
     QString cwd;
     AgentStatus status = AgentStatus::Unknown;
     bool focused = false;
+    bool alive = true;
+    QString agentSession;
 };
 
 struct Snapshot {
