@@ -38,6 +38,7 @@ public:
     ~MainWindow() override;
 
     void showTool(Tool tool);
+    backend::AgentBackend* backend() const { return m_backend; }
 
 protected:
     void changeEvent(QEvent* event) override;
