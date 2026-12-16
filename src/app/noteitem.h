@@ -43,6 +43,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
+    int leftShift() const;
     QRect checkRect() const;
     QPoint clampedTarget(const QPoint& target) const;
 
