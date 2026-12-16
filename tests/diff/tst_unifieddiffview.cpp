@@ -1,7 +1,11 @@
 #include "diff/unifieddiffview.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QFont>
+#include <QFontMetrics>
+#include <QImage>
 #include <QSignalSpy>
+#include <QTextBlock>
 #include <QTextEdit>
 #include <QTest>
 
@@ -20,11 +24,24 @@ private slots:
     void documentWithoutChunks();
     void survivesShowAndGoToChunk();
     void fontChangeWidensNumberGutter();
+    void lineHeightIsCompact();
+    void addedLinesFillBackgroundWithoutGaps();
 
 private:
     static DiffDocument modifiedAndAdded();
     static DiffDocument twoChunks();
+    static DiffDocument addedRunDocument();
 };
+
+DiffDocument tst_UnifiedDiffView::addedRunDocument()
+{
+    DiffDocument doc;
+    doc.leftLines = {QStringLiteral("ctx")};
+    doc.rightLines = {QStringLiteral("ctx"), QStringLiteral("novo 1"), QStringLiteral("novo 2"),
+                      QStringLiteral("novo 3")};
+    doc.chunks = {Chunk{1, 0, 1, 3, ChunkKind::Added}};
+    return doc;
+}
 
 DiffDocument tst_UnifiedDiffView::modifiedAndAdded()
 {
@@ -137,6 +154,50 @@ void tst_UnifiedDiffView::fontChangeWidensNumberGutter()
     QVERIFY(gutter->width() > before);
     QCOMPARE(editor->font().pointSize(), 24);
 }
+
+void tst_UnifiedDiffView::lineHeightIsCompact()
+{
+    UnifiedDiffView view;
+    view.setDocument(modifiedAndAdded());
+    QTextEdit* editor = view.findChild<QTextEdit*>(QStringLiteral("diffEditor"));
+    const qreal height = editor->document()->documentLayout()
+                             ->blockBoundingRect(editor->document()->firstBlock()).height();
+
+    QVERIFY(height <= 1.2 * QFontMetrics(editor->font()).lineSpacing());
+}
+
+void tst_UnifiedDiffView::addedLinesFillBackgroundWithoutGaps()
+{
+    UnifiedDiffView view;
+    view.resize(600, 400);
+    view.setDocument(addedRunDocument());
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTextEdit* editor = view.findChild<QTextEdit*>(QStringLiteral("diffEditor"));
+    QAbstractTextDocumentLayout* layout = editor->document()->documentLayout();
+    const QRectF first = layout->blockBoundingRect(editor->document()->findBlockByNumber(1));
+    const QRectF last = layout->blockBoundingRect(editor->document()->findBlockByNumber(3));
+    const QPoint origin = editor->viewport()->mapTo(&view, QPoint(0, 0));
+    const int x = origin.x() + 2;
+    const int top = origin.y() + qRound(first.top());
+    const int bottom = origin.y() + qRound(last.bottom()) - 1;
+
+    const QImage image = view.grab().toImage();
+    const QRgb added = QColor("#294436").lighter(112).rgb();
+    const QRgb edge = QColor("#4B7046").lighter(112).rgb();
+    int gaps = 0;
+    for (int y = top; y <= bottom; ++y) {
+        const QRgb color = image.pixelColor(x, y).rgb();
+        const bool boundary = y == top || y == bottom;
+        if (color != added && !(boundary && color == edge)) {
+            ++gaps;
+        }
+    }
+    QCOMPARE(gaps, 0);
+}
+
+
 
 QTEST_MAIN(tst_UnifiedDiffView)
 #include "tst_unifieddiffview.moc"
