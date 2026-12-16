@@ -89,6 +89,19 @@ void finishNote(const QJsonObject& response, const NoteDone& done)
     done(false, {}, QStringLiteral("resposta inválida do belka-server"));
 }
 
+void finishActivity(const QJsonObject& response, const ActivityDone& done)
+{
+    if (response.contains(QStringLiteral("error"))) {
+        done(false, {}, describe(response.value(QStringLiteral("error")).toObject()));
+        return;
+    }
+    if (const auto activity = protocol::activityFromJson(response.value(QStringLiteral("result")).toObject())) {
+        done(true, *activity, {});
+        return;
+    }
+    done(false, {}, QStringLiteral("resposta inválida do belka-server"));
+}
+
 QJsonObject noteFields(const protocol::Note& note)
 {
     return {{QStringLiteral("title"), note.title},
@@ -428,6 +441,63 @@ void BelkaBackend::undoNote(const QString& undoToken, NoteDone done)
             [done](const QJsonObject& response) { finishNote(response, done); });
 }
 
+bool BelkaBackend::supportsActivities() const
+{
+    return true;
+}
+
+void BelkaBackend::listActivities(const QString& spaceId, ActivitiesDone done)
+{
+    request(QStringLiteral("activity.list"), {{QStringLiteral("spaceId"), spaceId}},
+            [done](const QJsonObject& response) {
+                if (response.contains(QStringLiteral("error"))) {
+                    done(false, {}, describe(response.value(QStringLiteral("error")).toObject()));
+                    return;
+                }
+                QList<protocol::Activity> activities;
+                for (const QJsonValue& value : response.value(QStringLiteral("result")).toObject()
+                                                   .value(QStringLiteral("activities")).toArray()) {
+                    if (const auto activity = protocol::activityFromJson(value.toObject())) {
+                        activities.append(*activity);
+                    }
+                }
+                done(true, activities, {});
+            });
+}
+
+void BelkaBackend::createActivity(const QString& terminalId, const QString& text, ActivityDone done)
+{
+    request(QStringLiteral("activity.create"),
+            {{QStringLiteral("terminalId"), terminalId}, {QStringLiteral("text"), text}},
+            [done](const QJsonObject& response) { finishActivity(response, done); });
+}
+
+void BelkaBackend::startActivity(const QString& activityId, ActivityDone done)
+{
+    request(QStringLiteral("activity.start"), {{QStringLiteral("activityId"), activityId}},
+            [done](const QJsonObject& response) { finishActivity(response, done); });
+}
+
+void BelkaBackend::doneActivity(const QString& activityId, Done done)
+{
+    request(QStringLiteral("activity.done"), {{QStringLiteral("activityId"), activityId}},
+            [done](const QJsonObject& response) {
+                finish(response, done, resultString(response, QStringLiteral("undoToken")));
+            });
+}
+
+void BelkaBackend::undoActivity(const QString& undoToken, ActivityDone done)
+{
+    request(QStringLiteral("activity.undo"), {{QStringLiteral("undoToken"), undoToken}},
+            [done](const QJsonObject& response) { finishActivity(response, done); });
+}
+
+void BelkaBackend::deleteActivity(const QString& activityId, Done done)
+{
+    request(QStringLiteral("activity.delete"), {{QStringLiteral("activityId"), activityId}},
+            [done, activityId](const QJsonObject& response) { finish(response, done, activityId); });
+}
+
 void BelkaBackend::connectSocket()
 {
     if (m_socket->state() != QLocalSocket::UnconnectedState) {
@@ -568,6 +638,17 @@ void BelkaBackend::handleEvent(const QString& name, const QJsonObject& data)
         emit noteDone(data.value(QStringLiteral("noteId")).toString(), data.value(QStringLiteral("boardId")).toString(),
                       data.value(QStringLiteral("title")).toString(),
                       data.value(QStringLiteral("byTerminalId")).toString());
+        return;
+    } else if (name == QLatin1String("activity.changed")) {
+        if (const auto activity = protocol::activityFromJson(data.value(QStringLiteral("activity")).toObject())) {
+            emit activityChanged(*activity);
+        }
+        return;
+    } else if (name == QLatin1String("activity.removed")) {
+        emit activityRemoved(data.value(QStringLiteral("activityId")).toString(),
+                             data.value(QStringLiteral("terminalId")).toString(),
+                             data.value(QStringLiteral("text")).toString(),
+                             data.value(QStringLiteral("byTerminalId")).toString());
         return;
     } else {
         return;

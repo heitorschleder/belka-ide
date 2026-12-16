@@ -10,6 +10,7 @@
 
 namespace belka::protocol {
 struct Note;
+struct Activity;
 }
 
 namespace belka::mcp {
@@ -37,7 +38,13 @@ private:
     void updateNote(const QJsonObject& args, const Actors& actors, QString* text, bool* isError) const;
     void doneNote(const QJsonObject& args, QString* text, bool* isError) const;
     void assignToMe(const QJsonObject& args, const Actors& actors, QString* text, bool* isError) const;
+    void listActivities(QString* text, bool* isError) const;
+    void addActivity(const QJsonObject& args, QString* text, bool* isError) const;
+    void startActivity(const QJsonObject& args, QString* text, bool* isError) const;
+    void doneActivity(const QJsonObject& args, QString* text, bool* isError) const;
     QString noteLine(const protocol::Note& note, const Actors& actors) const;
+    QString activityLine(const protocol::Activity& activity) const;
+    static QString activityFailure(const QString& code, const QString& message);
     Actors actors() const;
     QString boardFor(const QJsonObject& args, QString* error) const;
     static void fail(QString* text, bool* isError, const QString& message);
