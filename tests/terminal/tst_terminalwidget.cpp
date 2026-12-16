@@ -2,8 +2,15 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QColor>
+#include <QFontDatabase>
+#include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QGuiApplication>
+#include <QImage>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QRegion>
 #include <QSignalSpy>
 #include <QTest>
 #include <QWheelEvent>
@@ -47,6 +54,60 @@ QList<QUrl> clickAt(TerminalWidget& widget, int col)
 QString captureScript(int bytes)
 {
     return QStringLiteral("stty raw -echo; printf READY; head -c %1 | tr '\\033' '^'; printf END").arg(bytes);
+}
+
+struct Span {
+    bool bold;
+    QString text;
+};
+
+bool isWideCell(QChar ch)
+{
+    return (ch.unicode() >= 0x2E80 && ch.unicode() <= 0x9FFF);
+}
+
+QByteArray spanBytes(const QList<Span>& spans)
+{
+    QString out;
+    for (const Span& span : spans) {
+        out += span.bold ? QStringLiteral("\x1b[1m") : QStringLiteral("\x1b[0m");
+        out += span.text;
+    }
+    return out.toUtf8();
+}
+
+QList<Span> mixedLine(int repeats)
+{
+    const QList<Span> segment {
+        {false, QStringLiteral("ab ")},
+        {true, QStringLiteral("BOLD")},
+        {false, QStringLiteral(" cmd --flags and more plain text here ")},
+        {false, QString::fromUtf8("❯ ⏺ 漢字 ")},
+        {true, QString::fromUtf8("→✳")},
+        {false, QStringLiteral(" end ")},
+    };
+    QList<Span> line;
+    for (int i = 0; i < repeats; ++i) {
+        line += segment;
+    }
+    return line;
+}
+
+QFont fractionalMonoFont()
+{
+    QFont font(QStringLiteral("JetBrains Mono"), 10);
+    if (!QFontDatabase::families().contains(font.family())) {
+        font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    }
+    font.setPointSizeF(10.5);
+    font.setHintingPreference(QFont::PreferNoHinting);
+    return font;
+}
+
+QSize expectedCellSize()
+{
+    const QFontMetrics metrics(fractionalMonoFont());
+    return QSize(metrics.horizontalAdvance(QLatin1Char('M')), metrics.height());
 }
 
 void sendWheel(TerminalWidget& widget, QPointF pos, int delta, Qt::KeyboardModifiers mods = Qt::NoModifier)
@@ -104,6 +165,8 @@ private slots:
     void clickWithoutUrlEmitsNothing();
     void dragFromUrlSelectsText();
     void hoverOverUrlShowsHand();
+    void glyphsStayInTheirColumns();
+    void wideGlyphOverhangStaysInCell();
 };
 
 void TstTerminalWidget::defaultGridSize()
@@ -443,6 +506,103 @@ void TstTerminalWidget::hoverOverUrlShowsHand()
     QCOMPARE(widget.cursor().shape(), Qt::PointingHandCursor);
     sendMouse(widget, QEvent::MouseMove, cellCenter(widget, 1, 0), Qt::NoButton);
     QCOMPARE(widget.cursor().shape(), Qt::ArrowCursor);
+}
+
+void TstTerminalWidget::glyphsStayInTheirColumns()
+{
+    const QSize cell = expectedCellSize();
+    const int ascent = QFontMetrics(fractionalMonoFont()).ascent();
+    const QColor background(QStringLiteral("#1E2127"));
+    const QList<Span> line = mixedLine(2);
+
+    TerminalWidget widget;
+    widget.setFont(fractionalMonoFont());
+    widget.resize(1200, 200);
+    widget.show();
+    widget.feed(QByteArray("\x1b[?25l") + spanBytes(line));
+    QVERIFY(widget.screenText().contains(QStringLiteral("BOLD")));
+    const QImage actual = widget.grab().toImage().convertToFormat(QImage::Format_RGB32);
+
+    QImage expected(actual.size(), QImage::Format_RGB32);
+    expected.fill(background);
+    QPainter painter(&expected);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    painter.setPen(QColor(QStringLiteral("#C8CCD4")));
+    QList<std::pair<int, int>> glyphs;
+    int col = 0;
+    for (const Span& span : line) {
+        QFont font = fractionalMonoFont();
+        font.setBold(span.bold);
+        font.setItalic(false);
+        painter.setFont(font);
+        for (const QChar ch : span.text) {
+            const int columns = isWideCell(ch) ? 2 : 1;
+            painter.save();
+            painter.setClipRect(QRect(col * cell.width(), 0, columns * cell.width(), cell.height()));
+            painter.drawText(QPoint(col * cell.width(), ascent), QString(ch));
+            painter.restore();
+            if (!ch.isSpace()) {
+                glyphs.emplace_back(col, columns);
+            }
+            col += columns;
+        }
+    }
+    painter.end();
+
+    const auto firstInk = [&](const QImage& image, int from, int to) {
+        const int threshold = qGray(background.rgb()) + 40;
+        for (int x = from; x < to; ++x) {
+            for (int y = 0; y < cell.height(); ++y) {
+                if (qGray(image.pixel(x, y)) > threshold) {
+                    return x;
+                }
+            }
+        }
+        return -1;
+    };
+    int misplaced = 0;
+    for (const auto& [glyphCol, columns] : glyphs) {
+        const int from = glyphCol * cell.width();
+        const int to = from + columns * cell.width();
+        const int actualX = firstInk(actual, from, to);
+        const int expectedX = firstInk(expected, from, to);
+        misplaced += actualX < 0 || expectedX < 0 || std::abs(actualX - expectedX) > 1;
+    }
+    QVERIFY(!glyphs.empty());
+    QCOMPARE(misplaced, 0);
+}
+
+void TstTerminalWidget::wideGlyphOverhangStaysInCell()
+{
+    const QSize cell = expectedCellSize();
+    const QRgb background = QColor(QStringLiteral("#1E2127")).rgba();
+
+    RecordingTerminal widget;
+    widget.setFont(fractionalMonoFont());
+    widget.resize(800, 480);
+    widget.show();
+    widget.feed(QByteArray("\x1b[?25l") + QString(QChar(0x23FA)).toUtf8());
+    QTRY_VERIFY(!widget.paints.isEmpty());
+
+    QImage screen(widget.size(), QImage::Format_ARGB32_Premultiplied);
+    widget.render(&screen, QPoint(), QRegion(widget.rect()));
+    int residue = 0;
+    for (int y = 0; y < cell.height(); ++y) {
+        for (int x = cell.width(); x < 2 * cell.width(); ++x) {
+            residue += screen.pixel(x, y) != background;
+        }
+    }
+    QCOMPARE(residue, 0);
+
+    widget.paints.clear();
+    widget.feed(QByteArray("\r "));
+    QTRY_VERIFY(!widget.paints.isEmpty());
+    QRect damaged;
+    for (const QRect& rect : widget.paints) {
+        damaged |= rect;
+    }
+    QVERIFY(damaged.contains(QRect(0, 0, cell.width(), cell.height())));
+    QVERIFY(QRect(-1, -1, 2 * cell.width() + 2, cell.height() + 2).contains(damaged));
 }
 
 QTEST_MAIN(TstTerminalWidget)

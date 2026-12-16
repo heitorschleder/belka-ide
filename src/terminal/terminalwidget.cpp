@@ -315,13 +315,6 @@ struct CellStyle {
     bool operator==(const CellStyle&) const = default;
 };
 
-struct Run {
-    QString text;
-    CellStyle style;
-    int startCol = 0;
-    int endCol = 0;
-};
-
 struct PaintContext {
     QPainter& painter;
     const Scrollback& scrollback;
@@ -363,29 +356,30 @@ CellStyle styleOf(const PaintContext& ctx, const VTermScreenCell& cell, int row,
     return style;
 }
 
-void flushRun(PaintContext& ctx, int row, Run& run)
+void paintCell(PaintContext& ctx, int row, int col, int span, const VTermScreenCell& cell, const CellStyle& style)
 {
-    if (run.text.isEmpty()) {
-        return;
+    const QRect rect(col * ctx.cellW, row * ctx.cellH, span * ctx.cellW, ctx.cellH);
+    ctx.painter.setClipRect(rect, Qt::ReplaceClip);
+    if (style.paintBg) {
+        ctx.painter.fillRect(rect, style.bg);
     }
-    const QRect rect(run.startCol * ctx.cellW, row * ctx.cellH, (run.endCol - run.startCol) * ctx.cellW, ctx.cellH);
-    if (run.style.paintBg) {
-        ctx.painter.fillRect(rect, run.style.bg);
-    }
-    if (run.style.selected) {
+    if (style.selected) {
         ctx.painter.fillRect(rect, kSelection);
     }
-    const QFont& font = ctx.fonts[run.style.bold ? 1 : 0][run.style.italic ? 1 : 0];
-    if (ctx.currentFont != &font) {
-        ctx.painter.setFont(font);
-        ctx.currentFont = &font;
+    if (cell.chars[0] != 0 && cell.chars[0] != U' ') {
+        const QFont& font = ctx.fonts[style.bold ? 1 : 0][style.italic ? 1 : 0];
+        if (ctx.currentFont != &font) {
+            ctx.painter.setFont(font);
+            ctx.currentFont = &font;
+        }
+        ctx.painter.setPen(style.fg);
+        ctx.painter.drawText(QPoint(rect.left(), rect.top() + ctx.ascent), cellText(cell));
     }
-    ctx.painter.setPen(run.style.fg);
-    ctx.painter.drawText(QPoint(rect.left(), rect.top() + ctx.ascent), run.text);
-    if (run.style.underline) {
-        ctx.painter.fillRect(QRect(rect.left(), rect.bottom(), rect.width(), 1), run.style.fg);
+    if (style.underline) {
+        ctx.painter.setClipping(false);
+        ctx.painter.fillRect(QRect(rect.left(), rect.bottom(), rect.width(), 1), style.fg);
+        ctx.painter.setClipping(true);
     }
-    run = Run {};
 }
 
 void paintRow(PaintContext& ctx, int row, int firstCol, int lastCol)
@@ -399,7 +393,6 @@ void paintRow(PaintContext& ctx, int row, int firstCol, int lastCol)
         --col;
     }
 
-    Run run;
     while (col <= lastCol) {
         const VTermScreenCell cell = cellAt(col);
         if (cell.width == 0) {
@@ -407,22 +400,9 @@ void paintRow(PaintContext& ctx, int row, int firstCol, int lastCol)
             continue;
         }
         const int span = cell.width == 2 ? 2 : 1;
-        const CellStyle style = styleOf(ctx, cell, row, col);
-        if (!run.text.isEmpty() && (run.style != style || span == 2)) {
-            flushRun(ctx, row, run);
-        }
-        if (run.text.isEmpty()) {
-            run.style = style;
-            run.startCol = col;
-        }
-        appendCellText(run.text, cell);
-        run.endCol = col + span;
-        if (span == 2) {
-            flushRun(ctx, row, run);
-        }
+        paintCell(ctx, row, col, span, cell, styleOf(ctx, cell, row, col));
         col += span;
     }
-    flushRun(ctx, row, run);
 }
 
 }
@@ -511,7 +491,11 @@ struct TerminalWidget::Private {
         if (fullDirty) {
             widget->update();
         } else if (!dirty.isEmpty()) {
-            widget->update(dirty);
+            QRegion padded;
+            for (const QRect& rect : dirty) {
+                padded += rect.adjusted(-1, -1, 1, 1);
+            }
+            widget->update(padded);
         }
         fullDirty = false;
         dirty = QRegion();
@@ -809,6 +793,7 @@ void TerminalWidget::paintEvent(QPaintEvent* event)
     for (int row = firstRow; row <= lastRow; ++row) {
         paintRow(ctx, row, firstCol, lastCol);
     }
+    painter.setClipRect(dirty);
 
     const bool cursorOnScreen = d->cursor.row < d->rows && d->cursor.col < d->cols;
     if (d->scrollOffset == 0 && d->cursorVisible && cursorOnScreen) {
