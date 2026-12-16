@@ -8,6 +8,7 @@ function(belka_add_test name)
 endfunction()
 
 add_subdirectory(herdr)
+add_subdirectory(server)
 add_subdirectory(terminal)
 add_subdirectory(git)
 add_subdirectory(diff)
