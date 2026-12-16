@@ -11,6 +11,7 @@
 namespace belka::protocol {
 struct Note;
 struct Activity;
+struct AgentWorktree;
 }
 
 namespace belka::mcp {
@@ -42,9 +43,14 @@ private:
     void addActivity(const QJsonObject& args, QString* text, bool* isError) const;
     void startActivity(const QJsonObject& args, QString* text, bool* isError) const;
     void doneActivity(const QJsonObject& args, QString* text, bool* isError) const;
+    void setWorktree(const QJsonObject& args, QString* text, bool* isError) const;
+    void clearWorktree(const QJsonObject& args, QString* text, bool* isError) const;
+    void listWorktrees(QString* text, bool* isError) const;
     QString noteLine(const protocol::Note& note, const Actors& actors) const;
     QString activityLine(const protocol::Activity& activity) const;
+    QString worktreeLine(const protocol::AgentWorktree& worktree) const;
     static QString activityFailure(const QString& code, const QString& message);
+    static QString worktreeFailure(const QString& code, const QString& message, const QString& path);
     Actors actors() const;
     QString boardFor(const QJsonObject& args, QString* error) const;
     static void fail(QString* text, bool* isError, const QString& message);

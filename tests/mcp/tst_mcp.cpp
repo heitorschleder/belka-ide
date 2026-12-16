@@ -1,6 +1,7 @@
 #include "protocol/protocol.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -56,6 +57,17 @@ QJsonObject activityObject(const QString& id, const QString& text, bool current)
     activity.createdAt = QDateTime::currentDateTimeUtc().addSecs(-300).toString(Qt::ISODateWithMs);
     activity.updatedAt = activity.createdAt;
     return protocol::toJson(activity);
+}
+
+QJsonObject worktreeObject(const QString& terminalId, const QString& path, const QString& base)
+{
+    protocol::AgentWorktree worktree;
+    worktree.terminalId = terminalId;
+    worktree.spaceId = QStringLiteral("s1");
+    worktree.path = path;
+    worktree.base = base;
+    worktree.createdAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    return protocol::toJson(worktree);
 }
 
 QJsonObject errorReply(qint64 id, const QString& code, const QString& message)
@@ -186,6 +198,22 @@ private:
             }
             return resultReply(id, {{QStringLiteral("undoToken"), QStringLiteral("u2")}});
         }
+        if (method == QLatin1String("worktree.list")) {
+            return resultReply(id, {{QStringLiteral("worktrees"),
+                                     QJsonArray {worktreeObject(QStringLiteral("t3"), QStringLiteral("/wt/a"), QString()),
+                                                 worktreeObject(QStringLiteral("t7"), QStringLiteral("/wt/b"), QStringLiteral("main"))}}});
+        }
+        if (method == QLatin1String("worktree.set")) {
+            if (params.value(QStringLiteral("path")).toString() == QLatin1String("/nao-git")) {
+                return errorReply(id, QStringLiteral("bad_request"), QStringLiteral("não é um repositório git"));
+            }
+            return resultReply(id, {{QStringLiteral("worktrees"),
+                                     QJsonArray {worktreeObject(QStringLiteral("t3"), params.value(QStringLiteral("path")).toString(),
+                                                                params.value(QStringLiteral("base")).toString())}}});
+        }
+        if (method == QLatin1String("worktree.clear")) {
+            return resultReply(id, {{QStringLiteral("worktrees"), QJsonArray()}});
+        }
         return errorReply(id, QStringLiteral("bad_request"), QStringLiteral("método desconhecido"));
     }
 };
@@ -254,6 +282,8 @@ private slots:
         QVERIFY(instructions.contains(QStringLiteral("done_note")));
         QVERIFY(instructions.contains(QStringLiteral("start_activity")));
         QVERIFY(instructions.contains(QStringLiteral("done_activity")));
+        QVERIFY(instructions.contains(QStringLiteral("set_worktree")));
+        QVERIFY(instructions.contains(QStringLiteral("clear_worktree")));
 
         const QJsonObject second = run.replyFor(2).value(QStringLiteral("result")).toObject();
         QCOMPARE(second.value(QStringLiteral("protocolVersion")).toString(), QStringLiteral("2025-06-18"));
@@ -267,7 +297,9 @@ private slots:
         QCOMPARE(names, (QStringList {QStringLiteral("list_notes"), QStringLiteral("add_note"), QStringLiteral("update_note"),
                                       QStringLiteral("done_note"), QStringLiteral("assign_to_me"),
                                       QStringLiteral("list_activities"), QStringLiteral("add_activity"),
-                                      QStringLiteral("start_activity"), QStringLiteral("done_activity")}));
+                                      QStringLiteral("start_activity"), QStringLiteral("done_activity"),
+                                      QStringLiteral("set_worktree"), QStringLiteral("clear_worktree"),
+                                      QStringLiteral("list_worktrees")}));
     }
 
     void listActivitiesFormatsOneLinePerActivity()
@@ -506,6 +538,80 @@ private slots:
                  QStringLiteral("belka"));
     }
 
+    void setWorktreeSendsOwnTerminalAndBase()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("set_worktree"), {{QStringLiteral("path"), QStringLiteral("/wt/nova")},
+                                                        {QStringLiteral("base"), QStringLiteral("main")}}),
+        }, kToken);
+        const QJsonObject params = findRequest(QStringLiteral("worktree.set")).value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("terminalId")).toString(), QStringLiteral("t3"));
+        QCOMPARE(params.value(QStringLiteral("path")).toString(), QStringLiteral("/wt/nova"));
+        QCOMPARE(params.value(QStringLiteral("base")).toString(), QStringLiteral("main"));
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("Worktree informada: /wt/nova · base: main"));
+    }
+
+    void setWorktreeResolvesRelativePathAgainstAgentFolder()
+    {
+        const QString folder = QDir(m_dir.path()).canonicalPath();
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("set_worktree"), {{QStringLiteral("path"), QStringLiteral("wt/relativa")}}),
+        }, kToken, m_dir.path());
+        const QJsonObject params = findRequest(QStringLiteral("worktree.set")).value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("path")).toString(), folder + QStringLiteral("/wt/relativa"));
+        QCOMPARE(params.value(QStringLiteral("base")).toString(), QString());
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QCOMPARE(resultText(result), QStringLiteral("Worktree informada: %1/wt/relativa · base: automática").arg(folder));
+    }
+
+    void setWorktreeNotGitBecomesReadableError()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("set_worktree"), {{QStringLiteral("path"), QStringLiteral("/nao-git")}}),
+        }, kToken);
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("Essa pasta não é um repositório git: /nao-git"));
+    }
+
+    void setWorktreeRequiresPath()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("set_worktree"), {{QStringLiteral("path"), QStringLiteral("  ")}}),
+        }, kToken);
+        QVERIFY(findRequest(QStringLiteral("worktree.set")).isEmpty());
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("path é obrigatório"));
+    }
+
+    void clearWorktreeSendsOwnTerminalAndPath()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("clear_worktree"), {{QStringLiteral("path"), QStringLiteral("/wt/a")}}),
+        }, kToken);
+        const QJsonObject params = findRequest(QStringLiteral("worktree.clear")).value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("terminalId")).toString(), QStringLiteral("t3"));
+        QCOMPARE(params.value(QStringLiteral("path")).toString(), QStringLiteral("/wt/a"));
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("Worktree tirada da revisão: /wt/a."));
+    }
+
+    void listWorktreesShowsOnlyOwnTerminal()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("list_worktrees"), {}),
+        }, kToken);
+        QCOMPARE(findRequest(QStringLiteral("worktree.list")).value(QStringLiteral("params")).toObject()
+                     .value(QStringLiteral("spaceId")).toString(), QStringLiteral("s1"));
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("/wt/a · base: automática"));
+    }
+
 private:
     QTemporaryDir m_dir;
     QString m_socketPath;
@@ -527,7 +633,7 @@ private:
     }
 
     Run runMcp(const QString& program, const QStringList& arguments, const QList<QJsonObject>& messages,
-               const QString& token)
+               const QString& token, const QString& workingDir = {})
     {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert(QStringLiteral("BELKA_SOCKET_PATH"), m_socketPath);
@@ -540,6 +646,9 @@ private:
 
         QProcess process;
         process.setProcessEnvironment(env);
+        if (!workingDir.isEmpty()) {
+            process.setWorkingDirectory(workingDir);
+        }
         process.start(program, arguments);
         if (!process.waitForStarted()) {
             return {};
