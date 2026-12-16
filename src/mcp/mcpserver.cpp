@@ -3,6 +3,7 @@
 #include "mcp/boardclient.h"
 #include "protocol/protocol.h"
 
+#include <QDateTime>
 #include <QHash>
 #include <QJsonDocument>
 #include <QStringList>
@@ -39,6 +40,11 @@ QJsonObject toolResult(const QString& text, bool isError)
 QJsonObject stringProp(const QString& description)
 {
     return {{QStringLiteral("type"), QStringLiteral("string")}, {QStringLiteral("description"), description}};
+}
+
+QJsonObject boolProp(const QString& description)
+{
+    return {{QStringLiteral("type"), QStringLiteral("boolean")}, {QStringLiteral("description"), description}};
 }
 
 QJsonObject stringArrayProp(const QString& description)
@@ -100,6 +106,25 @@ void copyOptional(const QJsonObject& args, const QString& key, QJsonObject* para
     if (args.contains(key)) {
         params->insert(key, args.value(key));
     }
+}
+
+QString ageText(const QString& createdAt)
+{
+    const QDateTime created = QDateTime::fromString(createdAt, Qt::ISODate);
+    if (!created.isValid()) {
+        return {};
+    }
+    const qint64 minutes = created.secsTo(QDateTime::currentDateTimeUtc()) / 60;
+    if (minutes < 1) {
+        return QStringLiteral("agora");
+    }
+    if (minutes < 60) {
+        return QStringLiteral("há %1 min").arg(minutes);
+    }
+    if (minutes < 60 * 24) {
+        return QStringLiteral("há %1 h").arg(minutes / 60);
+    }
+    return QStringLiteral("há %1 d").arg(minutes / (60 * 24));
 }
 
 QJsonObject notePatch(const QJsonObject& args)
@@ -185,9 +210,11 @@ QJsonObject McpServer::initialize(const QJsonValue& id, const QJsonObject& param
         {QStringLiteral("serverInfo"), QJsonObject {{QStringLiteral("name"), QStringLiteral("belka")},
                                                     {QStringLiteral("version"), m_version}}},
         {QStringLiteral("instructions"), QStringLiteral(
-            "Quadro de post-its da Belka IDE. Use para anotar pendências, ideias e decisões em vez de "
-            "listá-las no chat. Assuma um post-it (assign_to_me) ao começar a trabalhar nele e marque-o "
-            "como feito (done_note) ao entregar: ele some do quadro.")},
+            "Quadro de post-its e lista de atividades da Belka IDE. Post-its: use para anotar pendências, "
+            "ideias e decisões em vez de listá-las no chat; assuma um post-it (assign_to_me) ao começar a "
+            "trabalhar nele e marque-o como feito (done_note) ao entregar: ele some do quadro. Atividades: "
+            "mantenha a sua lista em dia, com uma atividade por tarefa que vai fazer; marque-a com "
+            "start_activity ao começar e conclua com done_activity ao terminar.")},
     });
 }
 
@@ -209,6 +236,9 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
                              {QStringLiteral("board"), boardProp()}};
     QJsonObject idProps {{QStringLiteral("id"), stringProp(QStringLiteral("Id do post-it, como n3."))},
                          {QStringLiteral("board"), boardProp()}};
+    QJsonObject activityAddProps {{QStringLiteral("text"), stringProp(QStringLiteral("Texto curto da tarefa que você vai fazer."))},
+                                  {QStringLiteral("current"), boolProp(QStringLiteral("Marca a atividade como atual já ao criar."))}};
+    QJsonObject activityIdProps {{QStringLiteral("id"), stringProp(QStringLiteral("Id da atividade, como a3."))}};
 
     QJsonArray tools;
     tools.append(tool(QStringLiteral("list_notes"),
@@ -226,6 +256,18 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
     tools.append(tool(QStringLiteral("assign_to_me"),
         QStringLiteral("Assume o post-it como responsável. Use ao começar a trabalhar nele, para que a pessoa veja quem está nele."),
         idProps, QJsonArray {QStringLiteral("id")}));
+    tools.append(tool(QStringLiteral("list_activities"),
+        QStringLiteral("Lista as atividades da sua lista, uma por linha: [id] texto · atual · há N min. Use para ver o que já está na lista antes de criar outra atividade."),
+        {}, {}));
+    tools.append(tool(QStringLiteral("add_activity"),
+        QStringLiteral("Adiciona uma atividade à sua lista. Mantenha a lista em dia: uma atividade por tarefa que você vai fazer. Use current=true se já começou essa tarefa."),
+        activityAddProps, QJsonArray {QStringLiteral("text")}));
+    tools.append(tool(QStringLiteral("start_activity"),
+        QStringLiteral("Marca a atividade como atual e desmarca a anterior. Use ao começar a tarefa."),
+        activityIdProps, QJsonArray {QStringLiteral("id")}));
+    tools.append(tool(QStringLiteral("done_activity"),
+        QStringLiteral("Conclui a atividade e a remove da lista. Use ao terminar a tarefa."),
+        activityIdProps, QJsonArray {QStringLiteral("id")}));
     return response(id, {{QStringLiteral("tools"), tools}});
 }
 
@@ -260,6 +302,14 @@ void McpServer::dispatchTool(const QString& name, const QJsonObject& args, const
         doneNote(args, text, isError);
     } else if (name == QLatin1String("assign_to_me")) {
         assignToMe(args, actors, text, isError);
+    } else if (name == QLatin1String("list_activities")) {
+        listActivities(text, isError);
+    } else if (name == QLatin1String("add_activity")) {
+        addActivity(args, text, isError);
+    } else if (name == QLatin1String("start_activity")) {
+        startActivity(args, text, isError);
+    } else if (name == QLatin1String("done_activity")) {
+        doneActivity(args, text, isError);
     } else {
         fail(text, isError, QStringLiteral("ferramenta desconhecida: %1").arg(name));
     }
@@ -359,6 +409,98 @@ void McpServer::assignToMe(const QJsonObject& args, const Actors& actors, QStrin
         return;
     }
     *text = QStringLiteral("Post-it %1 é seu agora (%2).").arg(noteId, actors.names.value(actors.self, actors.self));
+}
+
+void McpServer::listActivities(QString* text, bool* isError) const
+{
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("activity.list"), {{QStringLiteral("spaceId"), m_board->spaceId()}});
+    if (!reply.ok) {
+        fail(text, isError, activityFailure(reply.errorCode, reply.errorMessage));
+        return;
+    }
+    QStringList lines;
+    for (const QJsonValue& value : reply.result.value(QStringLiteral("activities")).toArray()) {
+        if (const std::optional<protocol::Activity> activity = protocol::activityFromJson(value.toObject())) {
+            lines.append(activityLine(*activity));
+        }
+    }
+    *text = lines.isEmpty() ? QStringLiteral("Nenhuma atividade.") : lines.join(QLatin1Char('\n'));
+}
+
+void McpServer::addActivity(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString activityText = requiredString(args, QStringLiteral("text"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    const BoardClient::Reply reply = m_board->request(
+        QStringLiteral("activity.create"),
+        {{QStringLiteral("terminalId"), m_board->terminalId()},
+         {QStringLiteral("text"), activityText},
+         {QStringLiteral("current"), args.value(QStringLiteral("current")).toBool()}});
+    if (!reply.ok) {
+        fail(text, isError, activityFailure(reply.errorCode, reply.errorMessage));
+        return;
+    }
+    const std::optional<protocol::Activity> activity = protocol::activityFromJson(reply.result);
+    *text = activity ? QStringLiteral("Atividade criada: %1").arg(activityLine(*activity)) : QStringLiteral("Atividade criada.");
+}
+
+void McpServer::startActivity(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString activityId = requiredString(args, QStringLiteral("id"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("activity.start"), {{QStringLiteral("activityId"), activityId}});
+    if (!reply.ok) {
+        fail(text, isError, activityFailure(reply.errorCode, reply.errorMessage));
+        return;
+    }
+    const std::optional<protocol::Activity> activity = protocol::activityFromJson(reply.result);
+    *text = activity ? QStringLiteral("Atividade em andamento: %1").arg(activityLine(*activity))
+                     : QStringLiteral("Atividade %1 em andamento.").arg(activityId);
+}
+
+void McpServer::doneActivity(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString activityId = requiredString(args, QStringLiteral("id"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("activity.done"), {{QStringLiteral("activityId"), activityId}});
+    if (!reply.ok) {
+        fail(text, isError, activityFailure(reply.errorCode, reply.errorMessage));
+        return;
+    }
+    *text = QStringLiteral("Atividade %1 concluída e removida da lista.").arg(activityId);
+}
+
+QString McpServer::activityLine(const protocol::Activity& activity) const
+{
+    QStringList parts {activity.text};
+    if (activity.current) {
+        parts.append(QStringLiteral("atual"));
+    }
+    const QString age = ageText(activity.createdAt);
+    if (!age.isEmpty()) {
+        parts.append(age);
+    }
+    return QStringLiteral("[%1] %2").arg(activity.id, parts.join(QStringLiteral(" · ")));
+}
+
+QString McpServer::activityFailure(const QString& code, const QString& message)
+{
+    if (code == QLatin1String("forbidden")) {
+        return QStringLiteral("Essa atividade não é da sua lista: você só altera as atividades do próprio terminal.");
+    }
+    return message;
 }
 
 QString McpServer::noteLine(const protocol::Note& note, const Actors& actors) const

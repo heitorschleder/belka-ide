@@ -1,5 +1,6 @@
 #include "protocol/protocol.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -41,6 +42,20 @@ QJsonObject terminalObject(const QString& id, const QString& name)
     terminal.spaceId = QStringLiteral("s1");
     terminal.name = name;
     return protocol::toJson(terminal);
+}
+
+QJsonObject activityObject(const QString& id, const QString& text, bool current)
+{
+    protocol::Activity activity;
+    activity.id = id;
+    activity.terminalId = QStringLiteral("t3");
+    activity.spaceId = QStringLiteral("s1");
+    activity.text = text;
+    activity.author = QStringLiteral("t3");
+    activity.current = current;
+    activity.createdAt = QDateTime::currentDateTimeUtc().addSecs(-300).toString(Qt::ISODateWithMs);
+    activity.updatedAt = activity.createdAt;
+    return protocol::toJson(activity);
 }
 
 QJsonObject errorReply(qint64 id, const QString& code, const QString& message)
@@ -144,6 +159,28 @@ private:
             }
             return resultReply(id, {{QStringLiteral("undoToken"), QStringLiteral("u1")}});
         }
+        if (method == QLatin1String("activity.list")) {
+            return resultReply(id, {{QStringLiteral("activities"),
+                                     QJsonArray {activityObject(QStringLiteral("a1"), QStringLiteral("Revisar diff"), false),
+                                                 activityObject(QStringLiteral("a2"), QStringLiteral("Testar MCP"), true)}}});
+        }
+        if (method == QLatin1String("activity.create")) {
+            return resultReply(id, activityObject(QStringLiteral("a5"), params.value(QStringLiteral("text")).toString(),
+                                                  params.value(QStringLiteral("current")).toBool()));
+        }
+        if (method == QLatin1String("activity.start")) {
+            const QString activityId = params.value(QStringLiteral("activityId")).toString();
+            if (activityId == QLatin1String("a9")) {
+                return errorReply(id, QStringLiteral("forbidden"), QStringLiteral("atividade de outro terminal"));
+            }
+            return resultReply(id, activityObject(activityId, QStringLiteral("Testar MCP"), true));
+        }
+        if (method == QLatin1String("activity.done")) {
+            if (params.value(QStringLiteral("activityId")).toString() == QLatin1String("a9")) {
+                return errorReply(id, QStringLiteral("forbidden"), QStringLiteral("atividade de outro terminal"));
+            }
+            return resultReply(id, {{QStringLiteral("undoToken"), QStringLiteral("u2")}});
+        }
         return errorReply(id, QStringLiteral("bad_request"), QStringLiteral("método desconhecido"));
     }
 };
@@ -194,7 +231,7 @@ private slots:
         m_fake.reset();
     }
 
-    void initializeNegotiatesVersionAndListsFiveTools()
+    void initializeNegotiatesVersionAndListsAllTools()
     {
         const Run run = runMcp(BELKA_MCP_PATH, {}, {
             request(1, QStringLiteral("initialize"), {{QStringLiteral("protocolVersion"), QStringLiteral("2025-03-26")}}),
@@ -208,7 +245,10 @@ private slots:
         QCOMPARE(first.value(QStringLiteral("protocolVersion")).toString(), QStringLiteral("2025-03-26"));
         QVERIFY(first.value(QStringLiteral("capabilities")).toObject().contains(QStringLiteral("tools")));
         QCOMPARE(first.value(QStringLiteral("serverInfo")).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("belka"));
-        QVERIFY(!first.value(QStringLiteral("instructions")).toString().isEmpty());
+        const QString instructions = first.value(QStringLiteral("instructions")).toString();
+        QVERIFY(instructions.contains(QStringLiteral("done_note")));
+        QVERIFY(instructions.contains(QStringLiteral("start_activity")));
+        QVERIFY(instructions.contains(QStringLiteral("done_activity")));
 
         const QJsonObject second = run.replyFor(2).value(QStringLiteral("result")).toObject();
         QCOMPARE(second.value(QStringLiteral("protocolVersion")).toString(), QStringLiteral("2025-06-18"));
@@ -220,7 +260,87 @@ private slots:
             names.append(value.toObject().value(QStringLiteral("name")).toString());
         }
         QCOMPARE(names, (QStringList {QStringLiteral("list_notes"), QStringLiteral("add_note"), QStringLiteral("update_note"),
-                                      QStringLiteral("done_note"), QStringLiteral("assign_to_me")}));
+                                      QStringLiteral("done_note"), QStringLiteral("assign_to_me"),
+                                      QStringLiteral("list_activities"), QStringLiteral("add_activity"),
+                                      QStringLiteral("start_activity"), QStringLiteral("done_activity")}));
+    }
+
+    void listActivitiesFormatsOneLinePerActivity()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("list_activities"), {}),
+        }, kToken);
+        QCOMPARE(findRequest(QStringLiteral("activity.list")).value(QStringLiteral("params")).toObject()
+                     .value(QStringLiteral("spaceId")).toString(), QStringLiteral("s1"));
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result).split(QLatin1Char('\n')), (QStringList {
+            QStringLiteral("[a1] Revisar diff · há 5 min"),
+            QStringLiteral("[a2] Testar MCP · atual · há 5 min"),
+        }));
+    }
+
+    void addActivityUsesOwnTerminalAndCurrentFlag()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("add_activity"), {{QStringLiteral("text"), QStringLiteral("Escrever testes")},
+                                                        {QStringLiteral("current"), true}}),
+        }, kToken);
+        const QJsonObject params = findRequest(QStringLiteral("activity.create")).value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("terminalId")).toString(), QStringLiteral("t3"));
+        QCOMPARE(params.value(QStringLiteral("text")).toString(), QStringLiteral("Escrever testes"));
+        QVERIFY(params.value(QStringLiteral("current")).toBool());
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("Atividade criada: [a5] Escrever testes · atual · há 5 min"));
+    }
+
+    void addActivityRequiresText()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("add_activity"), {{QStringLiteral("text"), QStringLiteral("  ")}}),
+        }, kToken);
+        QVERIFY(findRequest(QStringLiteral("activity.create")).isEmpty());
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("text é obrigatório"));
+    }
+
+    void startActivitySendsStartAndShowsCurrent()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("start_activity"), {{QStringLiteral("id"), QStringLiteral("a1")}}),
+        }, kToken);
+        QCOMPARE(findRequest(QStringLiteral("activity.start")).value(QStringLiteral("params")).toObject()
+                     .value(QStringLiteral("activityId")).toString(), QStringLiteral("a1"));
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("Atividade em andamento: [a1] Testar MCP · atual · há 5 min"));
+    }
+
+    void doneActivitySendsDone()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("done_activity"), {{QStringLiteral("id"), QStringLiteral("a1")}}),
+        }, kToken);
+        QCOMPARE(findRequest(QStringLiteral("activity.done")).value(QStringLiteral("params")).toObject()
+                     .value(QStringLiteral("activityId")).toString(), QStringLiteral("a1"));
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("Atividade a1 concluída e removida da lista."));
+    }
+
+    void activityOfAnotherTerminalIsForbiddenInReadableWords()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("start_activity"), {{QStringLiteral("id"), QStringLiteral("a9")}}),
+            toolCall(2, QStringLiteral("done_activity"), {{QStringLiteral("id"), QStringLiteral("a9")}}),
+        }, kToken);
+        for (qint64 id : {1, 2}) {
+            const QJsonObject result = run.replyFor(id).value(QStringLiteral("result")).toObject();
+            QVERIFY(result.value(QStringLiteral("isError")).toBool());
+            QVERIFY(resultText(result).startsWith(QStringLiteral("Essa atividade não é da sua lista")));
+        }
     }
 
     void addNoteCreatesInSpaceBoard()
