@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QMainWindow>
+#include <QSet>
 #include <QStringList>
 
 class QLabel;
@@ -70,6 +71,7 @@ private:
     void requestScan();
     void requestDiscovery();
     void scanWorktrees();
+    bool isScanDue(const QString& key, bool visible) const;
     QString worktreeKey(const QString& path) const;
     void updateTopBar();
     void updateGitTargets();
@@ -85,6 +87,8 @@ private:
     git::WorktreeScanner* m_scanner = nullptr;
     QTimer* m_scanTimer = nullptr;
     QHash<QString, git::WorktreeInfo> m_worktrees;
+    QHash<QString, QElapsedTimer> m_scannedAt;
+    QSet<QString> m_scanKeys;
     QList<git::DiscoveredWorktree> m_discovered;
     QString m_discoveredWorkspace;
     QElapsedTimer m_discoveredAt;

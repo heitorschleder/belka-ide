@@ -12,6 +12,7 @@
 #include <QActionGroup>
 #include <QButtonGroup>
 #include <QCursor>
+#include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFontMetrics>
 
@@ -83,6 +84,13 @@ constexpr int kPanelMaxWidth = 600;
 constexpr int kPanelDefaultWidth = 300;
 constexpr char kPanelWidthKey[] = "git/panelWidth";
 constexpr int kPollIntervalMs = 5000;
+constexpr int kMaxPollIntervalMs = 30000;
+constexpr int kPollLoadFactor = 10;
+
+int pollIntervalAfter(qint64 loadMs)
+{
+    return int(std::clamp<qint64>(loadMs * kPollLoadFactor, kPollIntervalMs, kMaxPollIntervalMs));
+}
 
 QSettings panelSettings()
 {
@@ -979,10 +987,13 @@ struct GitToolView::Private {
         const int generation = targetGeneration;
         auto* watcher = new QFutureWatcher<TargetResult>(q);
         pollWatcher = watcher;
+        QElapsedTimer loadTimer;
+        loadTimer.start();
         QObject::connect(watcher, &QFutureWatcher<TargetResult>::finished, q,
-                         [this, watcher, generation] {
+                         [this, watcher, generation, loadTimer] {
                              if (pollWatcher == watcher)
                                  pollWatcher = nullptr;
+                             pollTimer->setInterval(pollIntervalAfter(loadTimer.elapsed()));
                              if (generation == targetGeneration && !loading)
                                  applyRefresh(watcher->result());
                              watcher->deleteLater();
