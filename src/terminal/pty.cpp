@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <functional>
+#include <map>
 #include <poll.h>
 #include <pthread.h>
 #ifdef __APPLE__
@@ -16,14 +17,19 @@
 #endif
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <string>
 #include <unistd.h>
 #include <vector>
+
+extern char** environ;
 
 namespace belka::terminal {
 
 namespace {
 
 constexpr std::size_t kReadChunk = 65536;
+constexpr int kWriteRetryMs = 100;
+constexpr int kWriteMaxRetries = 20;
 
 bool drainMaster(int fd, const std::function<void(const QByteArray&)>& onChunk)
 {
@@ -42,6 +48,29 @@ bool drainMaster(int fd, const std::function<void(const QByteArray&)>& onChunk)
         }
         return errno != EAGAIN && errno != EWOULDBLOCK;
     }
+}
+
+std::vector<QByteArray> childEnvironment(const std::vector<std::pair<QByteArray, QByteArray>>& extra)
+{
+    std::map<QByteArray, QByteArray> values;
+    for (char** entry = environ; entry && *entry; ++entry) {
+        const QByteArray keyValue(*entry);
+        const qsizetype separator = keyValue.indexOf('=');
+        if (separator > 0) {
+            values[keyValue.left(separator)] = keyValue.mid(separator + 1);
+        }
+    }
+    values["TERM"] = "xterm-256color";
+    values["COLORTERM"] = "truecolor";
+    for (const auto& [key, value] : extra) {
+        values[key] = value;
+    }
+    std::vector<QByteArray> result;
+    result.reserve(values.size());
+    for (const auto& [key, value] : values) {
+        result.push_back(key + '=' + value);
+    }
+    return result;
 }
 
 void resetSignalsForChild(const sigset_t& mask)
@@ -111,6 +140,13 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
     }
     argv.push_back(nullptr);
     const QByteArray cwd = workingDirectory.toLocal8Bit();
+    std::vector<QByteArray> envStore = childEnvironment(d->extraEnvironment);
+    std::vector<char*> envp;
+    envp.reserve(envStore.size() + 1);
+    for (QByteArray& entry : envStore) {
+        envp.push_back(entry.data());
+    }
+    envp.push_back(nullptr);
 
     sigset_t all {};
     sigset_t previous {};
@@ -122,11 +158,7 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
         if (!cwd.isEmpty()) {
             ::chdir(cwd.constData());
         }
-        ::setenv("TERM", "xterm-256color", 1);
-        ::setenv("COLORTERM", "truecolor", 1);
-        for (const auto& [key, value] : d->extraEnvironment) {
-            ::setenv(key.constData(), value.constData(), 1);
-        }
+        environ = envp.data();
         ::execvp(argv[0], argv.data());
         ::_exit(127);
     }
@@ -166,13 +198,18 @@ void Pty::write(const QByteArray& data)
         return;
     }
     qsizetype offset = 0;
+    int stalls = 0;
     while (offset < data.size()) {
         const ssize_t n = ::write(d->masterFd, data.constData() + offset, static_cast<std::size_t>(data.size() - offset));
         if (n > 0) {
             offset += n;
+            stalls = 0;
         } else if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+            if (++stalls > kWriteMaxRetries) {
+                return;
+            }
             pollfd pfd {d->masterFd, POLLOUT, 0};
-            ::poll(&pfd, 1, 100);
+            ::poll(&pfd, 1, kWriteRetryMs);
         } else {
             return;
         }
