@@ -1,0 +1,391 @@
+#include "protocol/protocol.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <memory>
+
+using namespace belka;
+
+namespace {
+
+const QString kToken = QStringLiteral("tok");
+
+QJsonObject noteObject(const QString& id, const QString& boardId, const QString& title, const QStringList& tags)
+{
+    protocol::Note note;
+    note.id = id;
+    note.boardId = boardId;
+    note.title = title;
+    note.tags = tags;
+    note.createdAt = QStringLiteral("2026-12-16T10:00:00Z");
+    note.updatedAt = note.createdAt;
+    return protocol::toJson(note);
+}
+
+QJsonObject errorReply(qint64 id, const QString& code, const QString& message)
+{
+    return {{QStringLiteral("id"), id},
+            {QStringLiteral("error"), QJsonObject {{QStringLiteral("code"), code}, {QStringLiteral("message"), message}}}};
+}
+
+QJsonObject resultReply(qint64 id, const QJsonObject& result)
+{
+    return {{QStringLiteral("id"), id}, {QStringLiteral("result"), result}};
+}
+
+class FakeServer : public QObject {
+    Q_OBJECT
+public:
+    explicit FakeServer(const QString& path)
+        : m_server(this)
+    {
+        QLocalServer::removeServer(path);
+        m_server.listen(path);
+        connect(&m_server, &QLocalServer::newConnection, this, &FakeServer::accept);
+    }
+
+    QList<QJsonObject> requests;
+
+private:
+    QLocalServer m_server;
+    QLocalSocket* m_socket = nullptr;
+    QByteArray m_buffer;
+
+    void accept()
+    {
+        m_socket = m_server.nextPendingConnection();
+        connect(m_socket, &QLocalSocket::readyRead, this, &FakeServer::readRequests);
+    }
+
+    void readRequests()
+    {
+        m_buffer.append(m_socket->readAll());
+        while (m_buffer.contains('\n')) {
+            const qsizetype newline = m_buffer.indexOf('\n');
+            const QJsonObject request = QJsonDocument::fromJson(m_buffer.left(newline)).object();
+            m_buffer.remove(0, newline + 1);
+            requests.append(request);
+            m_socket->write(protocol::encodeLine(answer(request)));
+        }
+    }
+
+    static QJsonObject answer(const QJsonObject& request)
+    {
+        const qint64 id = request.value(QStringLiteral("id")).toInteger();
+        const QString method = request.value(QStringLiteral("method")).toString();
+        const QJsonObject params = request.value(QStringLiteral("params")).toObject();
+
+        if (method == QLatin1String("session.identify")) {
+            if (params.value(QStringLiteral("token")).toString() != kToken) {
+                return errorReply(id, QStringLiteral("forbidden"), QStringLiteral("token inválido"));
+            }
+            return resultReply(id, {{QStringLiteral("terminalId"), QStringLiteral("t3")},
+                                    {QStringLiteral("spaceId"), QStringLiteral("s1")}});
+        }
+        if (method == QLatin1String("note.list")) {
+            const QString boardId = params.value(QStringLiteral("boardId")).toString();
+            return resultReply(id, {{QStringLiteral("notes"),
+                                     QJsonArray {noteObject(QStringLiteral("n1"), boardId, QStringLiteral("Primeiro"),
+                                                            {QStringLiteral("bug")}),
+                                                 noteObject(QStringLiteral("n2"), boardId, QStringLiteral("Segundo"), {})}}});
+        }
+        if (method == QLatin1String("note.create")) {
+            const QString boardId = params.value(QStringLiteral("boardId")).toString();
+            QStringList tags;
+            for (const QJsonValue& tag : params.value(QStringLiteral("tags")).toArray()) {
+                tags.append(tag.toString());
+            }
+            return resultReply(id, noteObject(QStringLiteral("n5"), boardId, params.value(QStringLiteral("title")).toString(), tags));
+        }
+        if (method == QLatin1String("note.update")) {
+            const QString noteId = params.value(QStringLiteral("noteId")).toString();
+            if (noteId == QLatin1String("n404")) {
+                return errorReply(id, QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
+            }
+            QJsonObject note = noteObject(noteId, QStringLiteral("s1"), QStringLiteral("Primeiro"), {});
+            if (params.contains(QStringLiteral("assignee"))) {
+                note.insert(QStringLiteral("assignee"), params.value(QStringLiteral("assignee")));
+            }
+            return resultReply(id, note);
+        }
+        if (method == QLatin1String("note.done")) {
+            if (params.value(QStringLiteral("noteId")).toString() == QLatin1String("n9")) {
+                return errorReply(id, QStringLiteral("forbidden"), QStringLiteral("fora do seu quadro"));
+            }
+            return resultReply(id, {{QStringLiteral("undoToken"), QStringLiteral("u1")}});
+        }
+        return errorReply(id, QStringLiteral("bad_request"), QStringLiteral("método desconhecido"));
+    }
+};
+
+QJsonObject request(qint64 id, const QString& method, const QJsonObject& params = {})
+{
+    return {{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+            {QStringLiteral("id"), id},
+            {QStringLiteral("method"), method},
+            {QStringLiteral("params"), params}};
+}
+
+QJsonObject toolCall(qint64 id, const QString& name, const QJsonObject& arguments)
+{
+    return request(id, QStringLiteral("tools/call"), {{QStringLiteral("name"), name}, {QStringLiteral("arguments"), arguments}});
+}
+
+struct Run {
+    QList<QJsonObject> replies;
+    bool stdoutIsJsonOnly = true;
+    QByteArray stderrText;
+    bool finished = false;
+
+    QJsonObject replyFor(qint64 id) const
+    {
+        for (const QJsonObject& reply : replies) {
+            if (reply.value(QStringLiteral("id")).toInteger(-1) == id) {
+                return reply;
+            }
+        }
+        return {};
+    }
+};
+
+class TstMcp : public QObject {
+    Q_OBJECT
+
+private slots:
+    void init()
+    {
+        QVERIFY(m_dir.isValid());
+        m_socketPath = m_dir.filePath(QStringLiteral("belka.sock"));
+        m_fake = std::make_unique<FakeServer>(m_socketPath);
+    }
+
+    void cleanup()
+    {
+        m_fake.reset();
+    }
+
+    void initializeNegotiatesVersionAndListsFiveTools()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            request(1, QStringLiteral("initialize"), {{QStringLiteral("protocolVersion"), QStringLiteral("2025-03-26")}}),
+            request(2, QStringLiteral("initialize"), {{QStringLiteral("protocolVersion"), QStringLiteral("1999-01-01")}}),
+            request(3, QStringLiteral("tools/list")),
+        }, kToken);
+        QVERIFY(run.finished);
+        QVERIFY(run.stdoutIsJsonOnly);
+
+        const QJsonObject first = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QCOMPARE(first.value(QStringLiteral("protocolVersion")).toString(), QStringLiteral("2025-03-26"));
+        QVERIFY(first.value(QStringLiteral("capabilities")).toObject().contains(QStringLiteral("tools")));
+        QCOMPARE(first.value(QStringLiteral("serverInfo")).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("belka"));
+        QVERIFY(!first.value(QStringLiteral("instructions")).toString().isEmpty());
+
+        const QJsonObject second = run.replyFor(2).value(QStringLiteral("result")).toObject();
+        QCOMPARE(second.value(QStringLiteral("protocolVersion")).toString(), QStringLiteral("2025-06-18"));
+
+        QStringList names;
+        const QJsonArray tools = run.replyFor(3).value(QStringLiteral("result")).toObject().value(QStringLiteral("tools")).toArray();
+        for (const QJsonValue& value : tools) {
+            QVERIFY(value.toObject().contains(QStringLiteral("inputSchema")));
+            names.append(value.toObject().value(QStringLiteral("name")).toString());
+        }
+        QCOMPARE(names, (QStringList {QStringLiteral("list_notes"), QStringLiteral("add_note"), QStringLiteral("update_note"),
+                                      QStringLiteral("done_note"), QStringLiteral("assign_to_me")}));
+    }
+
+    void addNoteCreatesInSpaceBoard()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("add_note"), {{QStringLiteral("title"), QStringLiteral("Revisar X")},
+                                                    {QStringLiteral("tags"), QJsonArray {QStringLiteral("bug")}}}),
+        }, kToken);
+        const QJsonObject create = findRequest(QStringLiteral("note.create"));
+        QCOMPARE(create.value(QStringLiteral("params")).toObject().value(QStringLiteral("boardId")).toString(), QStringLiteral("s1"));
+        QCOMPARE(create.value(QStringLiteral("params")).toObject().value(QStringLiteral("title")).toString(), QStringLiteral("Revisar X"));
+
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QVERIFY(resultText(result).contains(QStringLiteral("[n5] Revisar X")));
+    }
+
+    void addNoteToGeneralBoard()
+    {
+        runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("add_note"), {{QStringLiteral("title"), QStringLiteral("Ideia")},
+                                                    {QStringLiteral("board"), QStringLiteral("general")}}),
+        }, kToken);
+        const QJsonObject create = findRequest(QStringLiteral("note.create"));
+        QCOMPARE(create.value(QStringLiteral("params")).toObject().value(QStringLiteral("boardId")).toString(), QStringLiteral("general"));
+    }
+
+    void listNotesFiltersByTag()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("list_notes"), {{QStringLiteral("tag"), QStringLiteral("bug")}}),
+        }, kToken);
+        const QString text = resultText(run.replyFor(1).value(QStringLiteral("result")).toObject());
+        QCOMPARE(text, QStringLiteral("[n1] Primeiro · bug · sem responsável"));
+    }
+
+    void doneNoteSendsNoteDone()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("done_note"), {{QStringLiteral("id"), QStringLiteral("n1")}}),
+        }, kToken);
+        QCOMPARE(findRequest(QStringLiteral("note.done")).value(QStringLiteral("params")).toObject().value(QStringLiteral("noteId")).toString(),
+                 QStringLiteral("n1"));
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QVERIFY(resultText(result).contains(QStringLiteral("removido do quadro")));
+    }
+
+    void serverErrorBecomesToolError()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("done_note"), {{QStringLiteral("id"), QStringLiteral("n9")}}),
+        }, kToken);
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("fora do seu quadro"));
+    }
+
+    void assignToMeUsesTerminalIdentity()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("assign_to_me"), {{QStringLiteral("id"), QStringLiteral("n2")}}),
+        }, kToken);
+        const QJsonObject params = findRequest(QStringLiteral("note.update")).value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("noteId")).toString(), QStringLiteral("n2"));
+        QCOMPARE(params.value(QStringLiteral("assignee")).toString(), QStringLiteral("t3"));
+        QVERIFY(!run.replyFor(1).value(QStringLiteral("result")).toObject().value(QStringLiteral("isError")).toBool());
+    }
+
+    void withoutTokenToolCallsFailWithoutIdentifying()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            request(1, QStringLiteral("initialize")),
+            toolCall(2, QStringLiteral("list_notes"), {}),
+        }, QString());
+        QVERIFY(m_fake->requests.isEmpty());
+        QVERIFY(run.replyFor(1).contains(QStringLiteral("result")));
+        const QJsonObject result = run.replyFor(2).value(QStringLiteral("result")).toObject();
+        QVERIFY(result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("O MCP da Belka só funciona dentro de um terminal da Belka."));
+    }
+
+    void refusedTokenFailsToolCalls()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("list_notes"), {}),
+        }, QStringLiteral("errado"));
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("O MCP da Belka só funciona dentro de um terminal da Belka."));
+    }
+
+    void unknownMethodReturnsMethodNotFound()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            request(7, QStringLiteral("resources/list")),
+        }, kToken);
+        QCOMPARE(run.replyFor(7).value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt(), -32601);
+    }
+
+    void unknownBoardIsRejected()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("list_notes"), {{QStringLiteral("board"), QStringLiteral("outro")}}),
+        }, kToken);
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(result.value(QStringLiteral("isError")).toBool());
+        QVERIFY(m_fake->requests.size() == 1);
+    }
+
+    void belkaIdeMcpDispatchesToBelkaMcp()
+    {
+        const Run run = runMcp(BELKA_IDE_PATH, {QStringLiteral("mcp")}, {
+            request(1, QStringLiteral("initialize")),
+        }, QString());
+        QVERIFY(run.finished);
+        QVERIFY(run.stdoutIsJsonOnly);
+        QCOMPARE(run.replyFor(1).value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("serverInfo")).toObject().value(QStringLiteral("name")).toString(),
+                 QStringLiteral("belka"));
+    }
+
+private:
+    QTemporaryDir m_dir;
+    QString m_socketPath;
+    std::unique_ptr<FakeServer> m_fake;
+
+    QJsonObject findRequest(const QString& method) const
+    {
+        for (const QJsonObject& request : m_fake->requests) {
+            if (request.value(QStringLiteral("method")).toString() == method) {
+                return request;
+            }
+        }
+        return {};
+    }
+
+    static QString resultText(const QJsonObject& result)
+    {
+        return result.value(QStringLiteral("content")).toArray().at(0).toObject().value(QStringLiteral("text")).toString();
+    }
+
+    Run runMcp(const QString& program, const QStringList& arguments, const QList<QJsonObject>& messages,
+               const QString& token)
+    {
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("BELKA_SOCKET_PATH"), m_socketPath);
+        env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+        if (token.isEmpty()) {
+            env.remove(QStringLiteral("BELKA_TERMINAL_TOKEN"));
+        } else {
+            env.insert(QStringLiteral("BELKA_TERMINAL_TOKEN"), token);
+        }
+
+        QProcess process;
+        process.setProcessEnvironment(env);
+        process.start(program, arguments);
+        if (!process.waitForStarted()) {
+            return {};
+        }
+        for (const QJsonObject& message : messages) {
+            process.write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+        }
+        process.closeWriteChannel();
+
+        QSignalSpy finished(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished));
+        Run run;
+        run.finished = finished.wait(10000);
+        run.stderrText = process.readAllStandardError();
+        for (const QByteArray& line : process.readAllStandardOutput().split('\n')) {
+            if (line.trimmed().isEmpty()) {
+                continue;
+            }
+            QJsonParseError error;
+            const QJsonDocument document = QJsonDocument::fromJson(line, &error);
+            if (error.error != QJsonParseError::NoError || !document.isObject()) {
+                run.stdoutIsJsonOnly = false;
+                continue;
+            }
+            run.replies.append(document.object());
+        }
+        return run;
+    }
+};
+
+}
+
+QTEST_GUILESS_MAIN(TstMcp)
+#include "tst_mcp.moc"

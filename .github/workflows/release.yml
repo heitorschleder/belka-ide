@@ -34,6 +34,7 @@ jobs:
           ./linuxdeploy-x86_64.AppImage --appdir AppDir \
             --executable AppDir/usr/bin/belka-ide \
             --executable AppDir/usr/bin/belka-server \
+            --executable AppDir/usr/bin/belka-mcp \
             --desktop-file AppDir/usr/share/applications/belka-ide.desktop \
             --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/belka-ide.svg \
             --plugin qt --output appimage
