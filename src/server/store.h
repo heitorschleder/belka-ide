@@ -1,0 +1,46 @@
+#pragma once
+
+#include "protocol/protocol.h"
+
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+namespace belka::server {
+
+struct StoredTerminal {
+    protocol::Terminal terminal;
+    QStringList command;
+};
+
+class Store {
+public:
+    explicit Store(const QString& dataDir);
+    ~Store();
+
+    Store(const Store&) = delete;
+    Store& operator=(const Store&) = delete;
+
+    bool isOpen() const;
+    QString errorText() const;
+
+    QString nextId(const QString& prefix);
+
+    QList<protocol::Space> loadSpaces() const;
+    QList<StoredTerminal> loadTerminals() const;
+
+    bool saveSpace(const protocol::Space& space);
+    bool deleteSpace(const QString& spaceId);
+    bool saveTerminal(const StoredTerminal& terminal);
+    bool deleteTerminal(const QString& terminalId);
+
+private:
+    bool open(const QString& path);
+    bool createSchema();
+
+    QString m_connectionName;
+    QString m_error;
+    bool m_open = false;
+};
+
+}

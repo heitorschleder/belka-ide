@@ -50,6 +50,7 @@ struct Pty::Private {
     pid_t pid = -1;
     QSocketNotifier* notifier = nullptr;
     bool running = false;
+    std::vector<std::pair<QByteArray, QByteArray>> extraEnvironment;
 };
 
 Pty::Pty(QObject* parent) : QObject(parent), d(std::make_unique<Private>()) {}
@@ -64,6 +65,18 @@ Pty::~Pty()
     }
     if (d->masterFd >= 0) {
         ::close(d->masterFd);
+    }
+}
+
+void Pty::setExtraEnvironment(const QStringList& keyValues)
+{
+    d->extraEnvironment.clear();
+    for (const QString& keyValue : keyValues) {
+        const qsizetype separator = keyValue.indexOf(QLatin1Char('='));
+        if (separator <= 0) {
+            continue;
+        }
+        d->extraEnvironment.emplace_back(keyValue.left(separator).toLocal8Bit(), keyValue.mid(separator + 1).toLocal8Bit());
     }
 }
 
@@ -96,6 +109,9 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
         }
         ::setenv("TERM", "xterm-256color", 1);
         ::setenv("COLORTERM", "truecolor", 1);
+        for (const auto& [key, value] : d->extraEnvironment) {
+            ::setenv(key.constData(), value.constData(), 1);
+        }
         ::execvp(argv[0], argv.data());
         ::_exit(127);
     }
