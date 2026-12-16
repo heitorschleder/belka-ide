@@ -79,6 +79,9 @@ public:
     Result<protocol::Note> createNote(protocol::Note draft);
     Result<protocol::Note> updateNote(const QString& noteId, const NotePatch& patch);
     Result<protocol::Note> moveNote(const QString& noteId, int x, int y);
+    Result<QList<protocol::Note>> enqueueNote(const QString& noteId);
+    Result<QList<protocol::Note>> reorderNote(const QString& noteId, int position);
+    Result<QList<protocol::Note>> dequeueNote(const QString& noteId, int x, int y);
     Result<QString> doneNote(const QString& noteId, const QString& actorTerminalId);
     Result<protocol::Note> undoNote(const QString& undoToken);
     Result<protocol::Terminal> setTerminalPermissions(const QString& terminalId, bool canWriteGeneral);
@@ -113,6 +116,7 @@ signals:
     void noteCreated(const QJsonObject& data);
     void noteUpdated(const QJsonObject& data);
     void noteDone(const QJsonObject& data);
+    void noteChanged(const QJsonObject& data);
     void activityChanged(const QJsonObject& data);
     void activityRemoved(const QJsonObject& data);
 
@@ -135,6 +139,8 @@ private:
     };
 
     bool boardExists(const QString& boardId) const;
+    Result<QList<protocol::Note>> commitQueue(const QList<protocol::Note>& before, const QList<protocol::Note>& after,
+                                              const QString& removedNoteId);
     void forgetExpiredUndos();
     void forgetExpiredActivityUndos();
     void unmarkCurrentActivities(const QString& spaceId, const QString& terminalId, const QString& exceptId);

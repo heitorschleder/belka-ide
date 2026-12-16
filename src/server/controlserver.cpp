@@ -170,6 +170,7 @@ QString forbiddenReason(const ServerState& state, const ClientScope& scope, cons
         QStringLiteral("space.create"),     QStringLiteral("space.rename"),    QStringLiteral("space.close"),
         QStringLiteral("terminal.create"),  QStringLiteral("terminal.close"),  QStringLiteral("terminal.restart"),
         QStringLiteral("server.shutdown"),  QStringLiteral("space.configure"), QStringLiteral("terminal.setPermissions"),
+        QStringLiteral("note.enqueue"),     QStringLiteral("note.reorder"),    QStringLiteral("note.dequeue"),
     };
     if (windowOnly.contains(method)) {
         return QStringLiteral("só a janela pode fazer isso");
@@ -415,6 +416,18 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
     if (method == QLatin1String("note.undo")) {
         return mapped(state.undoNote(text(params, QStringLiteral("undoToken"))), noteObject);
     }
+    if (method == QLatin1String("note.enqueue")) {
+        return mapped(state.enqueueNote(text(params, QStringLiteral("noteId"))), notesObject);
+    }
+    if (method == QLatin1String("note.reorder")) {
+        return mapped(state.reorderNote(text(params, QStringLiteral("noteId")), integer(params, QStringLiteral("position"))),
+                      notesObject);
+    }
+    if (method == QLatin1String("note.dequeue")) {
+        return mapped(state.dequeueNote(text(params, QStringLiteral("noteId")), integer(params, QStringLiteral("x")),
+                                        integer(params, QStringLiteral("y"))),
+                      notesObject);
+    }
     if (method == QLatin1String("activity.list")) {
         return mapped(state.listActivities(text(params, QStringLiteral("spaceId"))),
                       [&scope](const QList<protocol::Activity>& activities) { return activitiesObject(activities, scope); });
@@ -477,6 +490,8 @@ ControlServer::ControlServer(ServerState* state, QObject* parent) : QObject(pare
             [this](const QJsonObject& data) { broadcast(QStringLiteral("note.updated"), data); });
     connect(m_state, &ServerState::noteDone, this,
             [this](const QJsonObject& data) { broadcast(QStringLiteral("note.done"), data); });
+    connect(m_state, &ServerState::noteChanged, this,
+            [this](const QJsonObject& data) { broadcast(QStringLiteral("note.changed"), data); });
     connect(m_state, &ServerState::activityChanged, this,
             [this](const QJsonObject& data) { broadcast(QStringLiteral("activity.changed"), data); });
     connect(m_state, &ServerState::activityRemoved, this,
