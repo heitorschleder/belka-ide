@@ -147,10 +147,19 @@ public:
         done(true, workspaceId, {});
     }
 
+    bool supportsNotes() const override { return notesSupported; }
+    void setTerminalPermissions(const QString& paneId, bool canWriteGeneral, belka::backend::Done done) override
+    {
+        permissions.append({paneId, canWriteGeneral});
+        done(true, paneId, {});
+    }
+
     QList<QPair<QString, bool>> restarts;
+    QList<QPair<QString, bool>> permissions;
     QStringList closes;
     QStringList closedSpaces;
     bool spaceClose = true;
+    bool notesSupported = true;
 
 private:
     herdr::Snapshot m_snapshot;
@@ -243,6 +252,8 @@ void closedTerminalSelectsNextOrEmpty();
     void closeIconRequestsCloseKeepingSelection();
     void closeSpaceMenuRequestsClose();
     void closeSpaceNeedsBackendSupport();
+    void generalPermissionMenuTogglesBackend();
+    void generalPermissionNeedsBackendSupport();
     void closingCurrentSpaceSelectsNeighbor();
     void closeSpaceSnapshot();
     void consoleTerminalsSnapshot();
@@ -1463,6 +1474,44 @@ void TestConsoleView::closeSpaceNeedsBackendSupport()
 
     QCOMPARE(spy.count(), 0);
     QVERIFY(!findAction(tree, QStringLiteral("Fechar space…")));
+}
+
+void TestConsoleView::generalPermissionMenuTogglesBackend()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    herdr::Snapshot snapshot = makeSnapshot();
+    snapshot.agents[0].canWriteGeneral = true;
+    view.setSnapshot(snapshot);
+    QTreeWidget* tree = consoleTree(view);
+
+    emit tree->customContextMenuRequested(tree->visualItemRect(itemWithId(tree, QStringLiteral("w1:p1"))).center());
+    QAction* permission = findAction(tree, QStringLiteral("Pode escrever no quadro Geral"));
+    QVERIFY(permission);
+    QVERIFY(permission->isCheckable());
+    QVERIFY(permission->isChecked());
+    permission->trigger();
+
+    QCOMPARE(backend.permissions.size(), 1);
+    QCOMPARE(backend.permissions.first().first, QStringLiteral("w1:p1"));
+    QCOMPARE(backend.permissions.first().second, false);
+}
+
+void TestConsoleView::generalPermissionNeedsBackendSupport()
+{
+    FakeBackend backend;
+    backend.notesSupported = false;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    QTreeWidget* tree = consoleTree(view);
+
+    emit tree->customContextMenuRequested(tree->visualItemRect(itemWithId(tree, QStringLiteral("w1:p1"))).center());
+    QVERIFY(!findAction(tree, QStringLiteral("Pode escrever no quadro Geral")));
+    QVERIFY(backend.permissions.isEmpty());
 }
 
 void TestConsoleView::closingCurrentSpaceSelectsNeighbor()
