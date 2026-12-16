@@ -1,6 +1,7 @@
 #include "git/repository.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QIODevice>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -88,7 +89,7 @@ void TstRepository::openDirectory()
 {
     const auto repo = Repository::open(m_path);
     QVERIFY(repo.has_value());
-    QCOMPARE(repo->workdir(), m_path);
+    QCOMPARE(QFileInfo(repo->workdir()).canonicalFilePath(), QFileInfo(m_path).canonicalFilePath());
 }
 
 void TstRepository::openMissingPathFails()
