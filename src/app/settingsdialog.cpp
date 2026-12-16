@@ -2,9 +2,12 @@
 
 #include "theme.h"
 
+#include "app/importdialog.h"
 #include "backend/agentbackend.h"
+#include "herdr/herdrclient.h"
 
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -13,7 +16,12 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
+#include <QTimer>
 #include <QVBoxLayout>
+
+#include <functional>
+#include <memory>
+#include <optional>
 
 namespace belka::app {
 
@@ -55,8 +63,69 @@ QString backendKind()
 namespace {
 
 constexpr int kWidth = 420;
-constexpr int kHeight = 340;
+constexpr int kHeight = 400;
 constexpr int kMargin = 20;
+constexpr int kHerdrWaitMs = 3000;
+
+bool splashEnabled()
+{
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    return settings.value(QStringLiteral("appearance/splash"), true).toBool();
+}
+
+void setSplashEnabled(bool enabled)
+{
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    settings.setValue(QStringLiteral("appearance/splash"), enabled);
+}
+
+void fetchHerdrSnapshot(QObject* parent, std::function<void(const std::optional<herdr::Snapshot>&)> done)
+{
+    auto* client = new herdr::HerdrClient(parent);
+    auto* timer = new QTimer(client);
+    timer->setSingleShot(true);
+    auto settled = std::make_shared<bool>(false);
+    auto settle = [client, done, settled](const std::optional<herdr::Snapshot>& snapshot) {
+        if (*settled) {
+            return;
+        }
+        *settled = true;
+        client->stop();
+        client->deleteLater();
+        done(snapshot);
+    };
+    QObject::connect(client, &herdr::HerdrClient::snapshotChanged, client,
+                     [client, settle] { settle(client->snapshot()); });
+    QObject::connect(timer, &QTimer::timeout, client, [settle] { settle(std::nullopt); });
+    timer->start(kHerdrWaitMs);
+    client->start(herdr::HerdrClient::defaultSocketPath());
+}
+
+void importFromHerdr(QWidget* dialog, backend::AgentBackend* source, QPushButton* button)
+{
+    const QString title = QStringLiteral("Importar do herdr");
+    const QString idle = button->text();
+    button->setEnabled(false);
+    button->setText(QStringLiteral("Lendo o herdr…"));
+
+    QPointer<QWidget> guard(dialog);
+    QPointer<QPushButton> buttonGuard(button);
+    fetchHerdrSnapshot(dialog, [guard, buttonGuard, source, title, idle](const std::optional<herdr::Snapshot>& snapshot) {
+        if (buttonGuard) {
+            buttonGuard->setText(idle);
+            buttonGuard->setEnabled(source->isConnected());
+        }
+        if (!guard) {
+            return;
+        }
+        if (!snapshot) {
+            QMessageBox::information(guard, title, QStringLiteral("herdr não encontrado ou parado: nada a importar."));
+            return;
+        }
+        ImportDialog importer(*snapshot, source, guard);
+        importer.exec();
+    });
+}
 
 QPushButton* makeSegment(const QString& text, QWidget* parent)
 {
@@ -136,6 +205,12 @@ void SettingsDialog::build()
 
     row->addWidget(segmented);
     root->addLayout(row);
+
+    auto* splash = new QCheckBox(QStringLiteral("Mostrar tela de abertura"), this);
+    splash->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
+    splash->setChecked(splashEnabled());
+    connect(splash, &QCheckBox::toggled, this, [](bool checked) { setSplashEnabled(checked); });
+    root->addWidget(splash);
     root->addSpacing(8);
 
     auto* serverHeading = new QLabel(QStringLiteral("Servidor de terminais"), this);
@@ -156,14 +231,28 @@ void SettingsDialog::build()
     hint->setStyleSheet(QStringLiteral("color: #7F8691;"));
     root->addWidget(hint);
 
+    auto* serverRow = new QHBoxLayout;
+    auto* importButton = new QPushButton(QStringLiteral("Importar do herdr…"), this);
+    importButton->setCursor(Qt::PointingHandCursor);
+    const bool belkaActive = m_backend && m_backend->name() == QLatin1String("belka");
+    importButton->setVisible(belkaActive);
+    importButton->setEnabled(belkaActive && m_backend->isConnected());
+    if (belkaActive) {
+        connect(m_backend, &backend::AgentBackend::connectedChanged, importButton,
+                [importButton](bool connected) { importButton->setEnabled(connected); });
+    }
+    connect(importButton, &QPushButton::clicked, this, [this, importButton] {
+        importFromHerdr(this, m_backend, importButton);
+    });
+    serverRow->addWidget(importButton);
+
     m_shutdown = new QPushButton(QStringLiteral("Encerrar servidor"), this);
     m_shutdown->setCursor(Qt::PointingHandCursor);
     m_shutdown->setVisible(m_backend && stored == QLatin1String("belka"));
     connect(m_shutdown, &QPushButton::clicked, this, [this] { confirmShutdown(); });
-    auto* shutdownRow = new QHBoxLayout;
-    shutdownRow->addWidget(m_shutdown);
-    shutdownRow->addStretch(1);
-    root->addLayout(shutdownRow);
+    serverRow->addWidget(m_shutdown);
+    serverRow->addStretch(1);
+    root->addLayout(serverRow);
 
     connect(belkaOption, &QRadioButton::toggled, this, [this, belkaOption](bool) {
         const QString kind = belkaOption->isChecked() ? QStringLiteral("belka") : QStringLiteral("herdr");

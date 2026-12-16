@@ -2,6 +2,8 @@
 #include "app/settingsdialog.h"
 #include "backend/agentbackend.h"
 
+#include <QCheckBox>
+#include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -10,6 +12,63 @@
 
 namespace app = belka::app;
 namespace backend = belka::backend;
+
+namespace {
+
+class FakeBelkaBackend : public backend::AgentBackend {
+public:
+    using backend::AgentBackend::AgentBackend;
+
+    QString name() const override { return QStringLiteral("belka"); }
+    void start() override {}
+    bool isConnected() const override { return m_connected; }
+    const belka::herdr::Snapshot& snapshot() const override { return m_snapshot; }
+    QStringList attachCommand(const QString&) const override { return {}; }
+
+    void createSpace(const QString&, const QString&, backend::Done done) override { done(false, {}, {}); }
+    void renameSpace(const QString&, const QString&, backend::Done done) override { done(false, {}, {}); }
+    void createTerminal(const QString&, const QString&, const QString&, const QString&, backend::Done done) override
+    {
+        done(false, {}, {});
+    }
+    void renameTerminal(const QString&, const QString&, backend::Done done) override { done(false, {}, {}); }
+    void prompt(const QString&, const QString&, backend::Done done) override { done(false, {}, {}); }
+
+    void setConnected(bool connected)
+    {
+        m_connected = connected;
+        emit connectedChanged(connected);
+    }
+
+private:
+    bool m_connected = false;
+    belka::herdr::Snapshot m_snapshot;
+};
+
+QPushButton* buttonWithText(QWidget* parent, const QString& text)
+{
+    for (QPushButton* button : parent->findChildren<QPushButton*>()) {
+        if (button->text() == text) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+QCheckBox* checkBoxWithText(QWidget* parent, const QString& text)
+{
+    for (QCheckBox* box : parent->findChildren<QCheckBox*>()) {
+        if (box->text() == text) {
+            return box;
+        }
+    }
+    return nullptr;
+}
+
+const QString kImportText = QStringLiteral("Importar do herdr…");
+const QString kSplashText = QStringLiteral("Mostrar tela de abertura");
+
+}
 
 class TstSettingsDialog : public QObject {
     Q_OBJECT
@@ -23,6 +82,9 @@ private slots:
     void environmentOverridesStoredChoice();
     void invalidEnvironmentValueIsIgnored();
     void factoryBuildsBackendForKind();
+    void splashBoxIsOnByDefaultAndStoresChoice();
+    void importButtonAppearsOnlyWithBelkaBackend();
+    void importButtonFollowsBackendConnection();
 
 private:
     QTemporaryDir m_dir;
@@ -90,5 +152,49 @@ void TstSettingsDialog::factoryBuildsBackendForKind()
     QCOMPARE(belka->name(), QStringLiteral("belka"));
 }
 
-QTEST_GUILESS_MAIN(TstSettingsDialog)
+void TstSettingsDialog::splashBoxIsOnByDefaultAndStoresChoice()
+{
+    app::SettingsDialog dialog(nullptr);
+    QCheckBox* box = checkBoxWithText(&dialog, kSplashText);
+    QVERIFY(box);
+    QVERIFY(box->isChecked());
+
+    box->setChecked(false);
+    QSettings raw(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    QCOMPARE(raw.value(QStringLiteral("appearance/splash")).toBool(), false);
+
+    box->setChecked(true);
+    QCOMPARE(raw.value(QStringLiteral("appearance/splash")).toBool(), true);
+}
+
+void TstSettingsDialog::importButtonAppearsOnlyWithBelkaBackend()
+{
+    app::SettingsDialog withoutBackend(nullptr);
+    QPushButton* absent = buttonWithText(&withoutBackend, kImportText);
+    QVERIFY(absent);
+    QVERIFY(absent->isHidden());
+
+    FakeBelkaBackend belka;
+    app::SettingsDialog withBackend(&belka, nullptr);
+    QPushButton* shown = buttonWithText(&withBackend, kImportText);
+    QVERIFY(shown);
+    QVERIFY(!shown->isHidden());
+}
+
+void TstSettingsDialog::importButtonFollowsBackendConnection()
+{
+    FakeBelkaBackend belka;
+    app::SettingsDialog dialog(&belka, nullptr);
+    QPushButton* button = buttonWithText(&dialog, kImportText);
+    QVERIFY(button);
+    QVERIFY(!button->isEnabled());
+
+    belka.setConnected(true);
+    QVERIFY(button->isEnabled());
+
+    belka.setConnected(false);
+    QVERIFY(!button->isEnabled());
+}
+
+QTEST_MAIN(TstSettingsDialog)
 #include "tst_settingsdialog.moc"
