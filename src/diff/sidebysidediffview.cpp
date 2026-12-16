@@ -1,6 +1,7 @@
 #include "diff/sidebysidediffview.h"
 
 #include "app/theme.h"
+#include "diff/chunkminimap.h"
 #include "diff/codehighlighter.h"
 #include "diff/worddiff.h"
 
@@ -10,6 +11,7 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -287,6 +289,17 @@ QRect viewportRect(const DiffEditor* editor, const QWidget* overlay)
     return QRect(overlay->mapFromGlobal(editor->viewport()->mapToGlobal(QPoint(0, 0))), editor->viewport()->size());
 }
 
+QWidget* makePane(QWidget* parent, QWidget* editor, QWidget* minimap)
+{
+    auto* pane = new QWidget(parent);
+    auto* row = new QHBoxLayout(pane);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+    row->addWidget(editor, 1);
+    row->addWidget(minimap);
+    return pane;
+}
+
 void paintRangeMarks(QPainter& painter, const QWidget* overlay, const DiffEditor* editor, int start, int count,
                      ChunkKind kind, bool current)
 {
@@ -539,10 +552,17 @@ struct SideBySideDiffView::Private {
     bool leftShown = true;
     bool rightShown = true;
     ChunkOverlay* overlay = nullptr;
+    QWidget* leftPane = nullptr;
+    QWidget* rightPane = nullptr;
+    ChunkMinimap* leftMinimap = nullptr;
+    ChunkMinimap* rightMinimap = nullptr;
 
-    double mapRightToLeft(double rightLine) const;
+    double mapLine(double line, bool fromLeft) const;
     void applyHighlights();
     void refresh();
+    void setMinimapMarks();
+    void updateMinimapViewport();
+    void scrollToLine(DiffEditor* editor, double line);
 };
 
 void SideBySideDiffView::Private::applyHighlights()
@@ -632,46 +652,86 @@ void SideBySideDiffView::Private::refresh()
     middleHeader->setVisible(leftShown && rightShown);
 
     leftEditor->setVisible(leftShown);
+    leftPane->setVisible(leftShown);
     leftGutter->setVisible(leftShown);
     strip->setVisible(leftShown && rightShown);
     rightEditor->setVisible(rightShown);
+    rightPane->setVisible(rightShown);
     rightGutter->setVisible(rightShown);
     leftEditor->setWheelRedirect(rightShown ? rightEditor : nullptr);
     leftEditor->setVerticalScrollBarPolicy(rightShown ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
 
     leftEditor->verticalScrollBar()->setValue(0);
     rightEditor->verticalScrollBar()->setValue(0);
+    setMinimapMarks();
+    updateMinimapViewport();
     strip->update();
     overlay->update();
 }
 
-double SideBySideDiffView::Private::mapRightToLeft(double rightLine) const
+double SideBySideDiffView::Private::mapLine(double line, bool fromLeft) const
 {
     struct Anchor {
-        int right;
-        int left;
+        int from;
+        int to;
+    };
+    auto anchor = [fromLeft](int leftValue, int rightValue) {
+        return fromLeft ? Anchor{leftValue, rightValue} : Anchor{rightValue, leftValue};
     };
     QList<Anchor> anchors;
-    anchors.append({0, 0});
+    anchors.append(anchor(0, 0));
     for (const Chunk& chunk : document.chunks) {
-        anchors.append({chunk.rightStart, chunk.leftStart});
-        anchors.append({chunk.rightStart + chunk.rightCount, chunk.leftStart + chunk.leftCount});
+        anchors.append(anchor(chunk.leftStart, chunk.rightStart));
+        anchors.append(anchor(chunk.leftStart + chunk.leftCount, chunk.rightStart + chunk.rightCount));
     }
-    anchors.append({static_cast<int>(document.rightLines.size()), static_cast<int>(document.leftLines.size())});
+    anchors.append(anchor(static_cast<int>(document.leftLines.size()), static_cast<int>(document.rightLines.size())));
 
     for (qsizetype i = 0; i + 1 < anchors.size(); ++i) {
         const Anchor& a = anchors.at(i);
         const Anchor& b = anchors.at(i + 1);
-        if (rightLine < a.right || rightLine > b.right) {
+        if (line < a.from || line > b.from) {
             continue;
         }
-        if (b.right == a.right) {
-            return b.left;
+        if (b.from == a.from) {
+            return b.to;
         }
-        const double t = (rightLine - a.right) / (b.right - a.right);
-        return a.left + t * (b.left - a.left);
+        const double t = (line - a.from) / (b.from - a.from);
+        return a.to + t * (b.to - a.to);
     }
-    return rightLine <= 0 ? 0 : static_cast<double>(document.leftLines.size());
+    const int targetSize = static_cast<int>(fromLeft ? document.rightLines.size() : document.leftLines.size());
+    return line <= 0 ? 0 : static_cast<double>(targetSize);
+}
+
+void SideBySideDiffView::Private::setMinimapMarks()
+{
+    QList<MinimapMark> leftMarks;
+    QList<MinimapMark> rightMarks;
+    for (int c = 0; c < document.chunks.size(); ++c) {
+        const Chunk& chunk = document.chunks.at(c);
+        const bool current = c == currentChunk;
+        if (chunk.leftCount > 0) {
+            leftMarks.append({chunk.leftStart, chunk.leftCount, chunk.kind, current});
+        }
+        if (chunk.rightCount > 0) {
+            rightMarks.append({chunk.rightStart, chunk.rightCount, chunk.kind, current});
+        }
+    }
+    leftMinimap->setTotalLines(leftEditor->document()->blockCount());
+    leftMinimap->setMarks(std::move(leftMarks));
+    rightMinimap->setTotalLines(rightEditor->document()->blockCount());
+    rightMinimap->setMarks(std::move(rightMarks));
+}
+
+void SideBySideDiffView::Private::updateMinimapViewport()
+{
+    leftMinimap->setVisibleLines(leftEditor->lineAtY(0), leftEditor->lineAtY(leftEditor->viewport()->height()));
+    rightMinimap->setVisibleLines(rightEditor->lineAtY(0), rightEditor->lineAtY(rightEditor->viewport()->height()));
+}
+
+void SideBySideDiffView::Private::scrollToLine(DiffEditor* editor, double line)
+{
+    const double half = qMax(1, editor->viewport()->height() / editor->lineHeight()) / 2.0;
+    editor->verticalScrollBar()->setValue(editor->documentYOfLine(qMax(0.0, line - half)));
 }
 
 SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
@@ -704,11 +764,18 @@ SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std
     layout->addWidget(d->middleHeader, 0, 2);
     layout->addWidget(d->rightFiller, 0, 3);
     layout->addWidget(d->rightHeader, 0, 4);
-    layout->addWidget(d->leftEditor, 1, 0);
+    d->leftMinimap = new ChunkMinimap(this);
+    d->rightMinimap = new ChunkMinimap(this);
+    d->leftMinimap->setObjectName(QStringLiteral("leftMinimap"));
+    d->rightMinimap->setObjectName(QStringLiteral("rightMinimap"));
+    d->leftPane = makePane(this, d->leftEditor, d->leftMinimap);
+    d->rightPane = makePane(this, d->rightEditor, d->rightMinimap);
+
+    layout->addWidget(d->leftPane, 1, 0);
     layout->addWidget(d->leftGutter, 1, 1);
     layout->addWidget(d->strip, 1, 2);
     layout->addWidget(d->rightGutter, 1, 3);
-    layout->addWidget(d->rightEditor, 1, 4);
+    layout->addWidget(d->rightPane, 1, 4);
 
     d->overlay = new ChunkOverlay(this);
     d->overlay->setGeometry(rect());
@@ -728,6 +795,7 @@ SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std
         d->leftGutter->update();
         d->rightGutter->update();
         d->strip->update();
+        d->updateMinimapViewport();
         d->overlay->update();
     });
     connect(d->rightEditor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
@@ -735,13 +803,35 @@ SideBySideDiffView::SideBySideDiffView(QWidget* parent) : QWidget(parent), d(std
         if (value >= d->rightEditor->verticalScrollBar()->maximum()) {
             leftBar->setValue(leftBar->maximum());
         } else {
-            const double leftLine = d->mapRightToLeft(d->rightEditor->lineAtDocumentY(value));
+            const double leftLine = d->mapLine(d->rightEditor->lineAtDocumentY(value), false);
             leftBar->setValue(d->leftEditor->documentYOfLine(leftLine));
         }
         d->leftGutter->update();
         d->rightGutter->update();
         d->strip->update();
+        d->updateMinimapViewport();
         d->overlay->update();
+    });
+
+    connect(d->leftMinimap, &ChunkMinimap::lineRequested, this, [this](double line) {
+        if (d->rightShown) {
+            d->scrollToLine(d->rightEditor, d->mapLine(line, true));
+        } else {
+            d->scrollToLine(d->leftEditor, line);
+        }
+    });
+    connect(d->rightMinimap, &ChunkMinimap::lineRequested, this,
+            [this](double line) { d->scrollToLine(d->rightEditor, line); });
+
+    new EventTap(d->leftEditor, [this](QEvent* event) {
+        if (event->type() == QEvent::Resize) {
+            d->updateMinimapViewport();
+        }
+    });
+    new EventTap(d->rightEditor, [this](QEvent* event) {
+        if (event->type() == QEvent::Resize) {
+            d->updateMinimapViewport();
+        }
     });
 
     new EventTap(this, [this](QEvent* event) {
@@ -784,6 +874,7 @@ void SideBySideDiffView::goToChunk(int index)
     d->currentChunk = index;
     d->strip->currentChunk = index;
     d->applyHighlights();
+    d->setMinimapMarks();
     d->overlay->update();
     const Chunk& chunk = d->document.chunks.at(index);
     DiffEditor* scroller = d->rightShown ? d->rightEditor : d->leftEditor;

@@ -1,5 +1,7 @@
 #include "diff/unifieddiffview.h"
 
+#include "diff/chunkminimap.h"
+
 #include <QAbstractTextDocumentLayout>
 #include <QFont>
 #include <QFontMetrics>
@@ -9,6 +11,7 @@
 #include <QTextEdit>
 #include <QTest>
 
+using belka::diff::ChunkMinimap;
 using belka::diff::Chunk;
 using belka::diff::ChunkKind;
 using belka::diff::DiffDocument;
@@ -26,6 +29,7 @@ private slots:
     void fontChangeWidensNumberGutter();
     void lineHeightIsCompact();
     void addedLinesFillBackgroundWithoutGaps();
+    void minimapClickScrollsToLine();
 
 private:
     static DiffDocument modifiedAndAdded();
@@ -197,7 +201,35 @@ void tst_UnifiedDiffView::addedLinesFillBackgroundWithoutGaps()
     QCOMPARE(gaps, 0);
 }
 
+void tst_UnifiedDiffView::minimapClickScrollsToLine()
+{
+    DiffDocument doc;
+    doc.leftTitle = QStringLiteral("antes");
+    doc.rightTitle = QStringLiteral("depois");
+    for (int i = 0; i < 600; ++i) {
+        doc.leftLines.append(QStringLiteral("linha %1").arg(i));
+        doc.rightLines.append(QStringLiteral("linha %1").arg(i));
+    }
+    doc.rightLines[10] = QStringLiteral("alterada");
+    doc.chunks = {Chunk{10, 1, 10, 1, ChunkKind::Modified}, Chunk{300, 1, 300, 1, ChunkKind::Modified}};
 
+    UnifiedDiffView view;
+    view.resize(400, 300);
+    view.setDocument(doc);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTextEdit* editor = view.findChild<QTextEdit*>(QStringLiteral("diffEditor"));
+    auto* minimap = view.findChild<ChunkMinimap*>(QStringLiteral("minimap"));
+    QCOMPARE(minimap->marks().size(), qsizetype(2));
+    QVERIFY(minimap->marks().at(0).current);
+
+    QTest::mouseClick(minimap, Qt::LeftButton, Qt::NoModifier, QPoint(4, minimap->height() / 2));
+
+    const int top = editor->cursorForPosition(QPoint(0, 0)).blockNumber();
+    QVERIFY(top >= 280 && top <= 320);
+    QVERIFY(minimap->visibleRect().top() > 0);
+}
 
 QTEST_MAIN(tst_UnifiedDiffView)
 #include "tst_unifieddiffview.moc"

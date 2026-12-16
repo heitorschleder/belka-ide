@@ -1,5 +1,7 @@
 #include "diff/sidebysidediffview.h"
 
+#include "diff/chunkminimap.h"
+
 #include <QAbstractTextDocumentLayout>
 #include <QFont>
 #include <QScrollBar>
@@ -13,6 +15,7 @@
 using belka::diff::Chunk;
 using belka::diff::ChunkKind;
 using belka::diff::DiffDocument;
+using belka::diff::ChunkMinimap;
 using belka::diff::SideBySideDiffView;
 
 class tst_SideBySideDiffView : public QObject {
@@ -31,6 +34,8 @@ private slots:
     void lineHeightIsCompact();
     void addedLinesFillBackgroundWithoutGaps();
     void scrollingRightKeepsLeftInStepAcrossInsertion();
+    void minimapMarksFollowEachSide();
+    void minimapClickScrollsBothSides();
 
 private:
     static DiffDocument sampleDocument();
@@ -297,7 +302,46 @@ void tst_SideBySideDiffView::scrollingRightKeepsLeftInStepAcrossInsertion()
     QCOMPARE(right->cursorForPosition(QPoint(0, right->viewport()->height() - 1)).blockNumber(), 749);
 }
 
+void tst_SideBySideDiffView::minimapMarksFollowEachSide()
+{
+    SideBySideDiffView view;
+    view.resize(400, 300);
+    view.setDocument(sampleDocument());
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
 
+    auto* left = view.findChild<ChunkMinimap*>(QStringLiteral("leftMinimap"));
+    auto* right = view.findChild<ChunkMinimap*>(QStringLiteral("rightMinimap"));
+    QCOMPARE(left->marks().size(), qsizetype(3));
+    QCOMPARE(right->marks().size(), qsizetype(3));
+    QCOMPARE(left->marks().at(1).first, 4);
+    QCOMPARE(right->marks().at(1).first, 4);
+    QVERIFY(left->marks().at(0).current);
+    QVERIFY(!left->marks().at(1).current);
+    QCOMPARE(left->totalLines(), 10);
+}
+
+void tst_SideBySideDiffView::minimapClickScrollsBothSides()
+{
+    SideBySideDiffView view;
+    view.resize(400, 300);
+    view.setDocument(bigInsertionDocument());
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTextEdit* left = view.findChild<QTextEdit*>(QStringLiteral("leftEditor"));
+    QTextEdit* right = view.findChild<QTextEdit*>(QStringLiteral("rightEditor"));
+    auto* rightMinimap = view.findChild<ChunkMinimap*>(QStringLiteral("rightMinimap"));
+    QCOMPARE(rightMinimap->totalLines(), 750);
+
+    QTest::mouseClick(rightMinimap, Qt::LeftButton, Qt::NoModifier, QPoint(4, rightMinimap->height() / 2));
+
+    const int rightTop = right->cursorForPosition(QPoint(0, 0)).blockNumber();
+    const int leftTop = left->cursorForPosition(QPoint(0, 0)).blockNumber();
+    QVERIFY(rightTop >= 360 && rightTop <= 380);
+    QVERIFY(leftTop >= 299 && leftTop <= 301);
+    QVERIFY(rightMinimap->visibleRect().top() > 0);
+}
 
 QTEST_MAIN(tst_SideBySideDiffView)
 #include "tst_sidebysidediffview.moc"
