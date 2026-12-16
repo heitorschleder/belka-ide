@@ -19,6 +19,7 @@ namespace belka::server {
 namespace {
 
 constexpr int kReportWindowSeconds = 30;
+constexpr qint64 kGenericWorkingMs = 2000;
 
 QString readProcFile(const QString& path)
 {
@@ -92,6 +93,32 @@ bool hasTrustDialog(const QStringList& lines)
     return false;
 }
 
+QString baseNameOf(const QString& path)
+{
+    return path.section(QLatin1Char('/'), -1);
+}
+
+QString scriptNameOf(const QString& path)
+{
+    QString name = baseNameOf(path);
+    for (const char* extension : {".js", ".mjs", ".cjs", ".py"}) {
+        if (name.endsWith(QLatin1String(extension))) {
+            name.chop(static_cast<qsizetype>(std::strlen(extension)));
+            break;
+        }
+    }
+    return name;
+}
+
+bool isInterpreter(const QString& program)
+{
+    static const QStringList interpreters = {
+        QStringLiteral("node"), QStringLiteral("nodejs"), QStringLiteral("bun"), QStringLiteral("deno"),
+        QStringLiteral("python"), QStringLiteral("python3"),
+    };
+    return interpreters.contains(program);
+}
+
 }
 
 QStringList commandLineFromKernArgs(const QByteArray& buffer)
@@ -126,24 +153,54 @@ QString foregroundProcessName(int ptyMasterFd)
         return {};
 
     const QString name = executableNameOf(group);
-    if (name != QLatin1String("claude") && commandLineIsClaude(commandLineOf(group)))
-        return QStringLiteral("claude");
-    return name;
+    if (!agentForProcess(name).isEmpty())
+        return name;
+    const QString agent = agentFromCommandLine(commandLineOf(group));
+    return agent.isEmpty() ? name : agent;
+}
+
+QString agentFromCommandLine(const QStringList& arguments)
+{
+    if (arguments.isEmpty())
+        return {};
+
+    for (const QString& argument : arguments) {
+        if (argument.contains(QLatin1String("@anthropic-ai/claude-code")))
+            return QStringLiteral("claude");
+    }
+
+    const QString program = baseNameOf(arguments.first());
+    const QString direct = agentForProcess(program);
+    if (!direct.isEmpty() || !isInterpreter(program))
+        return direct;
+
+    for (qsizetype i = 1; i < arguments.size(); ++i) {
+        const QString& argument = arguments.at(i);
+        if (argument == QLatin1String("-m") && i + 1 < arguments.size())
+            return agentForProcess(arguments.at(i + 1));
+        if (!argument.startsWith(QLatin1Char('-')))
+            return agentForProcess(scriptNameOf(argument));
+    }
+    return {};
 }
 
 bool commandLineIsClaude(const QStringList& arguments)
 {
-    for (const QString& argument : arguments) {
-        if (argument.endsWith(QLatin1String("/claude")) || argument.contains(QLatin1String("@anthropic-ai/claude-code")))
-            return true;
-    }
-    return false;
+    return agentFromCommandLine(arguments) == QLatin1String("claude");
 }
 
 QString agentForProcess(const QString& processName)
 {
     static const QHash<QString, QString> agents = {
         {QStringLiteral("claude"), QStringLiteral("claude")},
+        {QStringLiteral("codex"), QStringLiteral("codex")},
+        {QStringLiteral("gemini"), QStringLiteral("gemini")},
+        {QStringLiteral("opencode"), QStringLiteral("opencode")},
+        {QStringLiteral("aider"), QStringLiteral("aider")},
+        {QStringLiteral("cursor-agent"), QStringLiteral("cursor-agent")},
+        {QStringLiteral("amp"), QStringLiteral("amp")},
+        {QStringLiteral("goose"), QStringLiteral("goose")},
+        {QStringLiteral("qwen"), QStringLiteral("qwen")},
     };
     return agents.value(processName);
 }
@@ -172,16 +229,39 @@ AgentTracker::Update AgentTracker::observe(const QString& processName, const QSt
     if (m_agent.isEmpty()) {
         m_status = protocol::Status::Unknown;
         m_reported = protocol::Status::Unknown;
+        m_hasScreen = false;
         return {};
     }
 
+    const protocol::Status fromScreen = statusFromScreen(screenLines, now);
     const bool reportIsFresh = m_reported != protocol::Status::Unknown && m_reportedAt.secsTo(now) < kReportWindowSeconds;
-    if (reportIsFresh)
-        m_status = m_reported;
-    else
-        m_status = claudeStatusFromScreen(screenLines, m_status);
+    m_status = reportIsFresh ? m_reported : fromScreen;
 
     return {m_agent, m_status};
+}
+
+protocol::Status AgentTracker::statusFromScreen(const QStringList& screenLines, const QDateTime& now)
+{
+    if (m_agent == QLatin1String("claude"))
+        return claudeStatusFromScreen(screenLines, m_status);
+    return genericStatusFromScreen(screenLines, now);
+}
+
+protocol::Status AgentTracker::genericStatusFromScreen(const QStringList& screenLines, const QDateTime& now)
+{
+    const std::size_t hash = qHash(screenLines.join(QLatin1Char('\n')));
+    if (!m_hasScreen) {
+        m_hasScreen = true;
+    } else if (hash != m_screenHash) {
+        m_screenChangedAt = now;
+    }
+    m_screenHash = hash;
+
+    if (m_screenChangedAt.isValid() && m_screenChangedAt.msecsTo(now) < kGenericWorkingMs)
+        return protocol::Status::Working;
+    if (m_status == protocol::Status::Working || m_status == protocol::Status::Blocked || m_status == protocol::Status::Done)
+        return protocol::Status::Done;
+    return protocol::Status::Idle;
 }
 
 void AgentTracker::report(protocol::Status status, const QDateTime& now)

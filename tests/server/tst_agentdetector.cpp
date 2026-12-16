@@ -82,11 +82,49 @@ private slots:
         QCOMPARE(update.status, Status::Unknown);
     }
 
+    void genericAgentFirstScreenIsIdle()
+    {
+        AgentTracker tracker;
+        const auto update = tracker.observe(QStringLiteral("codex"), {QStringLiteral("prompt")}, kStart);
+        QCOMPARE(update.agent, QStringLiteral("codex"));
+        QCOMPARE(update.status, Status::Idle);
+    }
+
+    void genericAgentWorkingWhileScreenChanges()
+    {
+        AgentTracker tracker;
+        const QStringList first{QStringLiteral("prompt")};
+        const QStringList second{QStringLiteral("thinking")};
+        tracker.observe(QStringLiteral("gemini"), first, kStart);
+        QCOMPARE(tracker.observe(QStringLiteral("gemini"), second, kStart.addMSecs(1000)).status, Status::Working);
+        QCOMPARE(tracker.observe(QStringLiteral("gemini"), second, kStart.addMSecs(2500)).status, Status::Working);
+        QCOMPARE(tracker.observe(QStringLiteral("gemini"), second, kStart.addMSecs(3500)).status, Status::Done);
+        tracker.markSeen();
+        QCOMPARE(tracker.observe(QStringLiteral("gemini"), second, kStart.addSecs(5)).status, Status::Idle);
+    }
+
+    void genericAgentHookReportHoldsForAnyAgent()
+    {
+        AgentTracker tracker;
+        const QStringList screen{QStringLiteral("prompt")};
+        tracker.observe(QStringLiteral("aider"), screen, kStart);
+        tracker.report(Status::Blocked, kStart);
+        QCOMPARE(tracker.observe(QStringLiteral("aider"), screen, kStart.addSecs(10)).status, Status::Blocked);
+    }
+
     void agentForProcess_data()
     {
         QTest::addColumn<QString>("process");
         QTest::addColumn<QString>("agent");
         QTest::newRow("claude") << QStringLiteral("claude") << QStringLiteral("claude");
+        QTest::newRow("codex") << QStringLiteral("codex") << QStringLiteral("codex");
+        QTest::newRow("gemini") << QStringLiteral("gemini") << QStringLiteral("gemini");
+        QTest::newRow("opencode") << QStringLiteral("opencode") << QStringLiteral("opencode");
+        QTest::newRow("aider") << QStringLiteral("aider") << QStringLiteral("aider");
+        QTest::newRow("cursor-agent") << QStringLiteral("cursor-agent") << QStringLiteral("cursor-agent");
+        QTest::newRow("amp") << QStringLiteral("amp") << QStringLiteral("amp");
+        QTest::newRow("goose") << QStringLiteral("goose") << QStringLiteral("goose");
+        QTest::newRow("qwen") << QStringLiteral("qwen") << QStringLiteral("qwen");
         QTest::newRow("bash") << QStringLiteral("bash") << QString();
         QTest::newRow("node") << QStringLiteral("node") << QString();
         QTest::newRow("empty") << QString() << QString();
@@ -97,6 +135,36 @@ private slots:
         QFETCH(QString, process);
         QFETCH(QString, agent);
         QCOMPARE(belka::server::agentForProcess(process), agent);
+    }
+
+    void agentFromCommandLine_data()
+    {
+        QTest::addColumn<QStringList>("arguments");
+        QTest::addColumn<QString>("agent");
+        QTest::newRow("claude binary") << QStringList{QStringLiteral("/usr/local/bin/claude")} << QStringLiteral("claude");
+        QTest::newRow("codex binary") << QStringList{QStringLiteral("codex")} << QStringLiteral("codex");
+        QTest::newRow("node codex script")
+            << QStringList{QStringLiteral("node"), QStringLiteral("/usr/lib/node_modules/@openai/codex/bin/codex.js")}
+            << QStringLiteral("codex");
+        QTest::newRow("node gemini module") << QStringList{QStringLiteral("node"), QStringLiteral("/opt/gemini-cli/bin/gemini.mjs")}
+                                             << QStringLiteral("gemini");
+        QTest::newRow("python aider module") << QStringList{QStringLiteral("python3"), QStringLiteral("-m"), QStringLiteral("aider")}
+                                              << QStringLiteral("aider");
+        QTest::newRow("node with flag") << QStringList{QStringLiteral("node"), QStringLiteral("--no-warnings"), QStringLiteral("/x/qwen.js")}
+                                        << QStringLiteral("qwen");
+        QTest::newRow("cursor-agent") << QStringList{QStringLiteral("/usr/bin/cursor-agent")} << QStringLiteral("cursor-agent");
+        QTest::newRow("bash") << QStringList{QStringLiteral("bash")} << QString();
+        QTest::newRow("grep naming an agent") << QStringList{QStringLiteral("grep"), QStringLiteral("aider"), QStringLiteral("log.txt")} << QString();
+        QTest::newRow("other node") << QStringList{QStringLiteral("node"), QStringLiteral("server.js")} << QString();
+        QTest::newRow("claudette") << QStringList{QStringLiteral("claudette")} << QString();
+        QTest::newRow("empty") << QStringList() << QString();
+    }
+
+    void agentFromCommandLine()
+    {
+        QFETCH(QStringList, arguments);
+        QFETCH(QString, agent);
+        QCOMPARE(belka::server::agentFromCommandLine(arguments), agent);
     }
 
     void commandLineIsClaude_data()

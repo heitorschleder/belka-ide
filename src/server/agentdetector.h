@@ -7,11 +7,14 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstddef>
+
 namespace belka::server {
 
 QString foregroundProcessName(int ptyMasterFd);
 QString agentForProcess(const QString& processName);
 bool commandLineIsClaude(const QStringList& arguments);
+QString agentFromCommandLine(const QStringList& arguments);
 QStringList commandLineFromKernArgs(const QByteArray& buffer);
 protocol::Status claudeStatusFromScreen(const QStringList& screenLines, protocol::Status previous);
 
@@ -30,10 +33,16 @@ public:
     protocol::Status status() const { return m_status; }
 
 private:
+    protocol::Status statusFromScreen(const QStringList& screenLines, const QDateTime& now);
+    protocol::Status genericStatusFromScreen(const QStringList& screenLines, const QDateTime& now);
+
     QString m_agent;
     protocol::Status m_status = protocol::Status::Unknown;
     QDateTime m_reportedAt;
     protocol::Status m_reported = protocol::Status::Unknown;
+    bool m_hasScreen = false;
+    std::size_t m_screenHash = 0;
+    QDateTime m_screenChangedAt;
 };
 
 }
