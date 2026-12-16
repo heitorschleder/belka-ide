@@ -15,6 +15,8 @@ class QLocalSocket;
 
 namespace belka::backend {
 
+bool isServerOutdated(const QJsonObject& serverInfo, const QString& localExecutable);
+
 class BelkaBackend : public AgentBackend {
     Q_OBJECT
 
@@ -45,6 +47,7 @@ public:
     bool supportsSpaceClose() const override;
     void closeSpace(const QString& workspaceId, Done done) override;
     void shutdownServer(Done done) override;
+    void restartServer();
 
     bool supportsNotes() const override;
     void listNotes(const QString& boardId, NotesDone done) override;
@@ -59,6 +62,7 @@ private:
 
     void connectSocket();
     void handleConnected();
+    void checkServerInfo(const QJsonObject& response);
     void handleDisconnected();
     void handleSocketError();
     void handleConnectFailed();
@@ -74,6 +78,7 @@ private:
     QTimer m_retryTimer;
     QElapsedTimer m_lastLaunch;
     QByteArray m_pending;
+    QString m_outdatedDetail;
     protocol::Snapshot m_state;
     herdr::Snapshot m_snapshot;
     QHash<int, Reply> m_replies;

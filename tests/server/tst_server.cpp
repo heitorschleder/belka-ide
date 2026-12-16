@@ -2,6 +2,8 @@
 #include "server/controlserver.h"
 #include "server/serverstate.h"
 
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -266,8 +268,10 @@ void TstServer::controlProtocolAndSpaceEvents()
     TestClient client(harness.socketPath);
     QVERIFY(client.connected());
 
-    QCOMPARE(resultOf(client.request(QStringLiteral("server.info"))).value(QStringLiteral("protocol")).toInt(),
-             protocol::kVersion);
+    const QJsonObject info = resultOf(client.request(QStringLiteral("server.info")));
+    QCOMPARE(info.value(QStringLiteral("protocol")).toInt(), protocol::kVersion);
+    QCOMPARE(info.value(QStringLiteral("executable")).toString(), QCoreApplication::applicationFilePath());
+    QVERIFY(QDateTime::fromString(info.value(QStringLiteral("startedAt")).toString(), Qt::ISODateWithMs).isValid());
     QVERIFY(client.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
 
     const QString spaceId = createSpace(client, harness);

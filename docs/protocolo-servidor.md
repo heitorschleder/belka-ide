@@ -53,7 +53,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 
 | Método | params | result |
 |---|---|---|
-| `server.info` | — | `{ "version": "0.2.0", "protocol": 1, "pid": 1234 }` |
+| `server.info` | — | `{ "version": "0.2.0", "protocol": 1, "pid": 1234, "executable": "/caminho/belka-server", "startedAt": "2026-12-16T12:00:00.000Z" }`; `startedAt` é o instante em UTC em que o servidor subiu. A janela compara com o binário ao lado dela e avisa (sem reiniciar) quando o servidor é mais antigo |
 | `server.shutdown` | — | `{}`; encerra todos os terminais e o servidor |
 | `state.snapshot` | — | `{ "spaces": [Space], "terminals": [Terminal] }` |
 | `events.subscribe` | — | `{}`; a partir daí a conexão recebe eventos |

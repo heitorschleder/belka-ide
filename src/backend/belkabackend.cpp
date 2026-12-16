@@ -1,6 +1,8 @@
 #include "backend/belkabackend.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocalSocket>
@@ -29,6 +31,22 @@ QString serverExecutable()
 QJsonObject failure(const QString& code, const QString& message)
 {
     return {{QStringLiteral("error"), QJsonObject {{QStringLiteral("code"), code}, {QStringLiteral("message"), message}}}};
+}
+
+QJsonObject withOutdatedHint(const QJsonObject& response, const QString& outdatedDetail)
+{
+    if (outdatedDetail.isEmpty()) {
+        return response;
+    }
+    const QJsonObject error = response.value(QStringLiteral("error")).toObject();
+    if (!error.value(QStringLiteral("message")).toString().startsWith(QStringLiteral("método desconhecido"))) {
+        return response;
+    }
+    QJsonObject patched = response;
+    patched.insert(QStringLiteral("error"),
+                   QJsonObject {{QStringLiteral("code"), error.value(QStringLiteral("code"))},
+                                {QStringLiteral("message"), outdatedDetail}});
+    return patched;
 }
 
 QString describe(const QJsonObject& error)
@@ -99,6 +117,12 @@ void removeById(QList<Item>& items, const QString& id)
     items.removeIf([&id](const Item& item) { return item.id == id; });
 }
 
+QString outdatedDetailText()
+{
+    return QStringLiteral("O belka-server em execução é de uma versão anterior. Reinicie o servidor para usar as novidades; "
+                          "os terminais abertos serão encerrados.");
+}
+
 herdr::Snapshot toHerdr(const protocol::Snapshot& state)
 {
     herdr::Snapshot snapshot;
@@ -127,6 +151,31 @@ herdr::Snapshot toHerdr(const protocol::Snapshot& state)
     return snapshot;
 }
 
+}
+
+bool isServerOutdated(const QJsonObject& serverInfo, const QString& localExecutable)
+{
+    const QDateTime startedAt =
+        QDateTime::fromString(serverInfo.value(QStringLiteral("startedAt")).toString(), Qt::ISODateWithMs);
+    if (!startedAt.isValid()) {
+        return true;
+    }
+    const QFileInfo local(localExecutable);
+    if (!local.exists()) {
+        return false;
+    }
+    if (local.lastModified() > startedAt) {
+        return true;
+    }
+    const QString serverPath = serverInfo.value(QStringLiteral("executable")).toString();
+    if (serverPath.isEmpty()) {
+        return false;
+    }
+    const QFileInfo server(serverPath);
+    if (server.canonicalFilePath() == local.canonicalFilePath()) {
+        return false;
+    }
+    return !server.exists() || server.lastModified() < local.lastModified();
 }
 
 BelkaBackend::BelkaBackend(QObject* parent) : AgentBackend(parent), m_socket(new QLocalSocket(this))
@@ -308,6 +357,14 @@ void BelkaBackend::shutdownServer(Done done)
             [done](const QJsonObject& response) { finish(response, done, {}); });
 }
 
+void BelkaBackend::restartServer()
+{
+    if (!m_connected) {
+        return;
+    }
+    request(QStringLiteral("server.shutdown"), {}, [](const QJsonObject&) {});
+}
+
 bool BelkaBackend::supportsNotes() const
 {
     return true;
@@ -383,6 +440,7 @@ void BelkaBackend::handleConnected()
 {
     m_connected = true;
     m_warned = false;
+    m_outdatedDetail.clear();
     emit connectedChanged(true);
     request(QStringLiteral("events.subscribe"), {}, [](const QJsonObject&) {});
     request(QStringLiteral("state.snapshot"), {}, [this](const QJsonObject& response) {
@@ -392,6 +450,19 @@ void BelkaBackend::handleConnected()
         }
         applySnapshot(response.value(QStringLiteral("result")).toObject());
     });
+    request(QStringLiteral("server.info"), {}, [this](const QJsonObject& response) { checkServerInfo(response); });
+}
+
+void BelkaBackend::checkServerInfo(const QJsonObject& response)
+{
+    const QJsonObject info = response.contains(QStringLiteral("error"))
+                                 ? QJsonObject()
+                                 : response.value(QStringLiteral("result")).toObject();
+    if (!isServerOutdated(info, serverExecutable())) {
+        return;
+    }
+    m_outdatedDetail = outdatedDetailText();
+    emit serverOutdated(m_outdatedDetail);
 }
 
 void BelkaBackend::handleDisconnected()
@@ -526,7 +597,9 @@ void BelkaBackend::request(const QString& method, const QJsonObject& params, Rep
         return;
     }
     const int id = ++m_nextId;
-    m_replies.insert(id, std::move(reply));
+    m_replies.insert(id, [this, reply = std::move(reply)](const QJsonObject& response) {
+        reply(withOutdatedHint(response, m_outdatedDetail));
+    });
     m_socket->write(protocol::encodeLine({{QStringLiteral("id"), id},
                                           {QStringLiteral("method"), method},
                                           {QStringLiteral("params"), params}}));

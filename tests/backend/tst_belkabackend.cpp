@@ -4,8 +4,15 @@
 #include "server/serverstate.h"
 #include "terminal/pty.h"
 
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -57,6 +64,52 @@ void createSpaceThrough(backend::BelkaBackend& agentBackend, const QString& cwd,
     QVERIFY(QTest::qWaitFor([&spaceId] { return !spaceId.isEmpty(); }, 5000));
 }
 
+class FakeServer {
+public:
+    FakeServer(const QString& path, const QJsonObject& info) : m_info(info)
+    {
+        m_server.listen(path);
+        QObject::connect(&m_server, &QLocalServer::newConnection, &m_server, [this] {
+            while (QLocalSocket* socket = m_server.nextPendingConnection()) {
+                socket->setParent(&m_server);
+                QObject::connect(socket, &QLocalSocket::readyRead, socket, [this, socket] { answer(socket); });
+            }
+        });
+    }
+
+private:
+    void answer(QLocalSocket* socket)
+    {
+        QByteArray& buffer = m_buffers[socket];
+        buffer.append(socket->readAll());
+        for (qsizetype newline = buffer.indexOf('\n'); newline >= 0; newline = buffer.indexOf('\n')) {
+            const QJsonObject request = QJsonDocument::fromJson(buffer.left(newline)).object();
+            buffer.remove(0, newline + 1);
+            const QString method = request.value(QStringLiteral("method")).toString();
+            QJsonObject reply {{QStringLiteral("id"), request.value(QStringLiteral("id"))}};
+            if (method == QLatin1String("server.info")) {
+                reply.insert(QStringLiteral("result"), m_info);
+            } else if (method == QLatin1String("state.snapshot")) {
+                reply.insert(QStringLiteral("result"),
+                             QJsonObject {{QStringLiteral("spaces"), QJsonArray()},
+                                          {QStringLiteral("terminals"), QJsonArray()}});
+            } else if (method == QLatin1String("note.list")) {
+                reply.insert(QStringLiteral("error"),
+                             QJsonObject {{QStringLiteral("code"), QStringLiteral("bad_request")},
+                                          {QStringLiteral("message"),
+                                           QStringLiteral("método desconhecido: note.list")}});
+            } else {
+                reply.insert(QStringLiteral("result"), QJsonObject());
+            }
+            socket->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+        }
+    }
+
+    QLocalServer m_server;
+    QJsonObject m_info;
+    QHash<QLocalSocket*, QByteArray> m_buffers;
+};
+
 void createShellThrough(backend::BelkaBackend& agentBackend, const QString& spaceId, QString& paneId)
 {
     agentBackend.createTerminal(spaceId, QStringLiteral("sh"), QString(), QString(),
@@ -87,6 +140,9 @@ private slots:
     void agentCwdFollowsForegroundDirectory();
     void configureSpaceUpdatesWorkspacePatterns();
     void notesRoundTripThroughServer();
+    void outdatedRuleFollowsBinaryAndStart();
+    void outdatedServerIsReportedOnceAndHintsUnknownMethods();
+    void restartServerReconnectsAfterShutdown();
 };
 
 void TstBelkaBackend::connectsWithEmptySnapshot()
@@ -405,6 +461,86 @@ void TstBelkaBackend::notesRoundTripThroughServer()
 
     QTRY_COMPARE(doneTitles, QStringList {QStringLiteral("Revisar tudo")});
     QTRY_VERIFY(changes >= 3);
+}
+
+void TstBelkaBackend::outdatedRuleFollowsBinaryAndStart()
+{
+    QTemporaryDir dir;
+    const QString older = dir.path() + QStringLiteral("/older");
+    const QString local = dir.path() + QStringLiteral("/belka-server");
+    const QString missing = dir.path() + QStringLiteral("/gone");
+    const auto write = [](const QString& path) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+    };
+    write(older);
+    QTest::qSleep(50);
+    write(local);
+
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const auto info = [](const QDateTime& startedAt, const QString& executable) {
+        return QJsonObject {{QStringLiteral("startedAt"), startedAt.toString(Qt::ISODateWithMs)},
+                            {QStringLiteral("executable"), executable}};
+    };
+
+    QVERIFY(!backend::isServerOutdated(info(now.addSecs(3600), local), local));
+    QVERIFY(!backend::isServerOutdated(info(now.addSecs(3600), dir.path() + QStringLiteral("/./belka-server")), local));
+    QVERIFY(backend::isServerOutdated(info(now.addSecs(-3600), local), local));
+    QVERIFY(backend::isServerOutdated(QJsonObject {{QStringLiteral("executable"), local}}, local));
+    QVERIFY(backend::isServerOutdated(info(now.addSecs(3600), older), local));
+    QVERIFY(backend::isServerOutdated(info(now.addSecs(3600), missing), local));
+    QVERIFY(!backend::isServerOutdated(info(now.addSecs(-3600), local), missing));
+}
+
+void TstBelkaBackend::outdatedServerIsReportedOnceAndHintsUnknownMethods()
+{
+    QTemporaryDir dir;
+    const QString socketPath = dir.path() + QStringLiteral("/fake.sock");
+    qputenv("BELKA_SOCKET_PATH", socketPath.toLocal8Bit());
+    FakeServer fake(socketPath, QJsonObject {{QStringLiteral("version"), QStringLiteral("0.1.0")}});
+
+    backend::BelkaBackend agentBackend;
+    QSignalSpy outdated(&agentBackend, &backend::AgentBackend::serverOutdated);
+    agentBackend.start();
+    QTRY_VERIFY(agentBackend.isConnected());
+    QTRY_COMPARE(outdated.count(), 1);
+    QVERIFY(outdated.first().first().toString().contains(QStringLiteral("versão anterior")));
+
+    QString listError;
+    bool listed = false;
+    agentBackend.listNotes(QStringLiteral("general"), [&](bool ok, const QList<protocol::Note>&, const QString& error) {
+        listed = !ok;
+        listError = error;
+    });
+    QTRY_VERIFY(listed);
+    QVERIFY(listError.contains(QStringLiteral("versão anterior")));
+    QCOMPARE(outdated.count(), 1);
+}
+
+void TstBelkaBackend::restartServerReconnectsAfterShutdown()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QSignalSpy outdated(fixture.agentBackend.get(), &backend::AgentBackend::serverOutdated);
+    QSignalSpy connection(fixture.agentBackend.get(), &backend::AgentBackend::connectedChanged);
+    QSignalSpy shutdown(fixture.server.get(), &server::ControlServer::shutdownRequested);
+
+    fixture.agentBackend->restartServer();
+    QTRY_COMPARE(shutdown.count(), 1);
+    fixture.server.reset();
+    fixture.state.reset();
+    QTRY_COMPARE(connection.count(), 1);
+    QVERIFY(!fixture.agentBackend->isConnected());
+
+    fixture.state = std::make_unique<server::ServerState>(fixture.dataDir, fixture.socketPath);
+    fixture.server = std::make_unique<server::ControlServer>(fixture.state.get());
+    QString error;
+    QVERIFY(fixture.server->start(fixture.socketPath, &error));
+
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QCOMPARE(outdated.count(), 0);
 }
 
 QTEST_MAIN(TstBelkaBackend)
