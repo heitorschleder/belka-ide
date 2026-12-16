@@ -109,6 +109,7 @@ QTreeWidgetItem* makeSpaceItem(Parent* parent, const QString& id)
 const QColor kIconNeutral(0x9D, 0xA0, 0xA8);
 const QColor kSpaceText(0xDF, 0xE1, 0xE5);
 const QColor kCloseHover(0xB9, 0x53, 0x4F);
+const QColor kIdleSpaceDot(0x3A, 0x3E, 0x46);
 const QString kSidebarCollapsedKey = QStringLiteral("console/sidebarCollapsed");
 const QString kExpandedPrefix = QStringLiteral("console/expanded/");
 const QString kSidebarWidthKey = QStringLiteral("console/sidebarWidth");
@@ -139,6 +140,8 @@ QString consoleStyleSheet()
         QToolButton#newSpaceButton:hover { background: %6; color: #DFE1E5; }
         QWidget#tabStrip { background: %2; border-bottom: 1px solid %4; }
         QTabBar#consoleTabs { background: transparent; border: none; }
+        QTabBar#consoleTabs QToolButton { background: #2B2D30; border: none; }
+        QTabBar#consoleTabs QToolButton:hover { background: #393B40; }
         QToolButton#tabStripPlus { background: transparent; color: #9DA0A8; border: none; border-radius: 4px;
                                    padding: 2px 12px; margin: 4px 2px; }
         QToolButton#tabStripPlus:hover:enabled { background: %6; color: #DFE1E5; }
@@ -515,17 +518,20 @@ private:
         const QFontMetrics metrics(regular);
         const int status = index.data(kStatusRole).toInt();
         const bool idle = status < 0;
-        const QFont& nameFont = idle ? regular : semibold;
-        const QFontMetrics nameMetrics(nameFont);
+        const QFontMetrics nameMetrics(semibold);
         painter->setFont(regular);
-        if (!idle && index.model()->hasChildren(index))
+        if (index.model()->hasChildren(index))
             paintChevron(painter, rect, option);
 
         const bool closable = canClose(option, index);
         const int padRight = rect.right() - kRowPadding - (closable ? kCloseSlot : 0);
         const int dotLeft = kChevronInset + kChevronSize + kTextGap;
         const int nameLeft = dotLeft + kTabDotSize + kTextGap;
-        if (!idle) {
+        if (idle) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(kIdleSpaceDot);
+            painter->drawEllipse(QRect(dotLeft, rect.top(), kTabDotSize, rect.height()).center(), 4, 4);
+        } else {
             const auto state = static_cast<herdr::AgentStatus>(status);
             painter->setPen(statusColor(state));
             painter->drawText(QRect(dotLeft, rect.top(), kTabDotSize, rect.height()), Qt::AlignCenter,
@@ -553,8 +559,8 @@ private:
             right = drawRight(painter, rect, right, metrics, elided(metrics, branch, budget - kRightGap),
                               theme::textDim, kRightGap);
 
-        painter->setFont(nameFont);
-        painter->setPen(idle ? theme::textDim : kSpaceText);
+        painter->setFont(semibold);
+        painter->setPen(kSpaceText);
         painter->drawText(QRect(nameLeft, rect.top(), right - nameLeft, rect.height()),
                           Qt::AlignLeft | Qt::AlignVCenter, elided(nameMetrics, name, right - nameLeft));
     }
@@ -1548,6 +1554,12 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->tabs->setFont(theme::monoFont(10));
     d->tabs->setExpanding(false);
     d->tabs->setUsesScrollButtons(true);
+    for (QToolButton* arrow : d->tabs->findChildren<QToolButton*>()) {
+        QPalette palette = arrow->palette();
+        palette.setColor(QPalette::ButtonText, QColor(0xC8, 0xCC, 0xD4));
+        palette.setColor(QPalette::WindowText, QColor(0xC8, 0xCC, 0xD4));
+        arrow->setPalette(palette);
+    }
     d->tabs->setDrawBase(false);
     d->tabs->setFixedHeight(kTabStripHeight - 1);
     d->tabStrip = styledWidget(QStringLiteral("tabStrip"));

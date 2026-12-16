@@ -218,7 +218,7 @@ void closedTerminalSelectsNextOrEmpty();
     void createdSpaceIsSelectedWhenItAppears();
     void spacesAreSortedAlphabetically();
     void emptySpaceOffersCreateAgentRow();
-    void idleSpaceNameIsDimmed();
+    void idleSpaceLooksLikeOtherSpaces();
     void sharedCwdChangesShowOnSpace();
     void differentCwdChangesShowOnAgent();
     void agentRightTextFollowsStatus();
@@ -792,7 +792,7 @@ int brightestRed(QTreeWidget* tree, QTreeWidgetItem* item)
     return brightest;
 }
 
-void TestConsoleView::idleSpaceNameIsDimmed()
+void TestConsoleView::idleSpaceLooksLikeOtherSpaces()
 {
     ConsoleView view;
     view.setAttachEnabled(false);
@@ -807,8 +807,7 @@ void TestConsoleView::idleSpaceNameIsDimmed()
     QTreeWidgetItem* busy = itemWithId(tree, QStringLiteral("w1"));
     QVERIFY(busy->data(0, kStatusRole).toInt() >= 0);
 
-    const int dim = belka::theme::textDim.red();
-    QVERIFY(qAbs(brightestRed(tree, idle) - dim) <= 8);
+    QVERIFY(brightestRed(tree, idle) >= 0xD0);
     QVERIFY(brightestRed(tree, busy) >= 0xD0);
 }
 
