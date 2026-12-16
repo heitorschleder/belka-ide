@@ -325,6 +325,11 @@ void MainWindow::connectHerdr()
         showTool(Tool::Git);
         m_git->showTarget(paneId);
     });
+    connect(m_activity, &ActivityView::agentCountsChanged, m_console, &ConsoleView::setActivityCounts);
+    connect(m_console, &ConsoleView::activitiesRequested, this, [this](const QString& paneId) {
+        showTool(Tool::Activity);
+        m_activity->focusAgent(paneId);
+    });
 }
 
 void MainWindow::connectReview()

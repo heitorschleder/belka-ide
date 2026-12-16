@@ -15,6 +15,8 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTest>
 #include <QToolButton>
 
@@ -171,6 +173,8 @@ private slots:
     void countTracksActivities();
     void agentDoneShowsToast();
     void unsupportedShowsMessage();
+    void agentCountsFollowActivities();
+    void focusAgentScrollsAndHighlights();
     void screenshotWhenRequested();
 
 private:
@@ -402,6 +406,53 @@ void TstActivityView::unsupportedShowsMessage()
     QVERIFY(!message->isHidden());
     QCOMPARE(message->text(), QStringLiteral("A Atividade precisa do servidor da Belka."));
     QCOMPARE(counts.last().first().toInt(), 0);
+}
+
+void TstActivityView::agentCountsFollowActivities()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    QHash<QString, int> latest;
+    connect(&view, &ActivityView::agentCountsChanged, &view,
+            [&latest](const QHash<QString, int>& counts) { latest = counts; });
+    setUpSpace(backend, view);
+
+    QCOMPARE(latest.value(QStringLiteral("p1")), 2);
+    QCOMPARE(latest.value(QStringLiteral("p3")), 1);
+    QVERIFY(!latest.contains(QStringLiteral("p2")));
+
+    emit backend.activityRemoved(QStringLiteral("a2"), QStringLiteral("p1"), QStringLiteral("Testes do fluxo"),
+                                 QString());
+    QCOMPARE(latest.value(QStringLiteral("p1")), 1);
+}
+
+void TstActivityView::focusAgentScrollsAndHighlights()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    setUpSpace(backend, view);
+    view.resize(420, 180);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    flush();
+
+    QFrame* card = cardFor(view, QStringLiteral("worker2"));
+    QVERIFY(card);
+    auto* scroll = view.findChild<QScrollArea*>(QStringLiteral("activityScroll"));
+    QVERIFY(scroll);
+
+    QVERIFY(scroll->verticalScrollBar()->maximum() > 0);
+    view.focusAgent(QStringLiteral("p2"));
+    QVERIFY(card->property("highlighted").toBool());
+    const QPoint top = card->mapTo(scroll->viewport(), QPoint(0, 0));
+    QVERIFY(top.y() < scroll->viewport()->height());
+    QVERIFY(top.y() + card->height() > 0);
+    QVERIFY(scroll->verticalScrollBar()->value() > 0);
+
+    QTest::qWait(1700);
+    QVERIFY(!card->property("highlighted").toBool());
 }
 
 void TstActivityView::screenshotWhenRequested()

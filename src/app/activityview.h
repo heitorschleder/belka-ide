@@ -35,10 +35,12 @@ public:
     void selectSpace(const QString& workspaceId);
     void setActive(bool active);
     bool hasAttention() const;
+    void focusAgent(const QString& paneId);
 
 signals:
     void attentionChanged(bool attention);
     void countChanged(int count);
+    void agentCountsChanged(const QHash<QString, int>& activitiesByAgent);
     void statusMessage(const QString& message);
     void agentActivityDone(const QString& message);
     void terminalRequested(const QString& paneId);

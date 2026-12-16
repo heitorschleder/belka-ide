@@ -29,6 +29,7 @@ public:
     void setAgentStatus(const QString& paneId, herdr::AgentStatus status);
     void setChangeCounts(const QHash<QString, int>& changedFilesByPane);
     void setBranches(const QHash<QString, QString>& branchByPane);
+    void setActivityCounts(const QHash<QString, int>& activitiesByPane);
 
     QString currentWorkspaceId() const;
     QString currentPaneId() const;
@@ -51,6 +52,7 @@ signals:
     void currentWorkspaceChanged(const QString& workspaceId);
     void currentAgentChanged(const QString& paneId);
     void reviewRequested(const QString& paneId);
+    void activitiesRequested(const QString& paneId);
     void sidebarCollapsedChanged(bool collapsed);
 
 private:
