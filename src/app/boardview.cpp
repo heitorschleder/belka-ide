@@ -182,6 +182,8 @@ QString boardStyleSheet()
         #addNote { background: #3574F0; color: #FFFFFF; border: none; border-radius: 4px; padding: 5px 12px;
                    font-weight: bold; }
         #addNote:disabled { background: #343B47; color: #7F8691; }
+        #organizeNotes { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 5px 12px; }
+        #organizeNotes:hover { background: #4A5466; }
         #boardScroll { background: #1E1F22; border: none; }
         #boardUnsupported { color: #7F8691; background: #1E1F22; padding: 24px; }
         #boardFooter { background: #2B2D30; border-top: 1px solid #393B40; }
