@@ -36,6 +36,8 @@ public:
 signals:
     void newSpaceRequested();
     void newAgentRequested(const QString& workspaceId);
+    void renameSpaceRequested(const QString& workspaceId);
+    void renameAgentRequested(const QString& paneId);
     void currentWorkspaceChanged(const QString& workspaceId);
     void currentAgentChanged(const QString& paneId);
     void reviewRequested(const QString& paneId);
