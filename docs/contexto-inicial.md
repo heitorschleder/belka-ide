@@ -61,6 +61,7 @@ Referência navegável: o protótipo em `docs/prototipo/` (ver *Referências*).
   - Envio: diálogo com os dois destinos (agente ou PR) e a prévia do texto gerado.
 - **Canal:** linha do tempo das mensagens: hora, origem → destino, tipo (brief, resultado, entrega, bloqueio) e texto.
 - **Barra de status:** "herdr 0.9.5 · socket conectado", contagem de agentes por estado, worktree atual.
+- **Configurações:** desde 16/12/2026 é uma tela da janela (engrenagem no pé da barra de ícones), como Console, Git e Quadro, e não um pop-up; Esc volta à tela anterior.
 
 ## Identidade visual
 
