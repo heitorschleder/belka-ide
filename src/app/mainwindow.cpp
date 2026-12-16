@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include "closespacedialog.h"
+#include "boardview.h"
 #include "consoleview.h"
 #include "frameless.h"
 #include "icons.h"
@@ -187,6 +188,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_tools->addWidget(m_console);
     m_tools->addWidget(m_git);
     m_tools->addWidget(buildPlaceholder(QStringLiteral("Canal"), QStringLiteral("Mensagens entre os agentes")));
+    m_board = new BoardView;
+    m_board->setBackend(m_backend);
+    m_board->setSnapshot(m_backend->snapshot());
+    m_tools->addWidget(m_board);
     body->addWidget(m_tools, 1);
     body->setContentsMargins(0, 0, theme::islandGap, 0);
     outer->addLayout(body, 1);
@@ -215,6 +220,7 @@ void MainWindow::showTool(Tool tool)
     const int index = static_cast<int>(tool);
     m_tools->setCurrentIndex(index);
     m_rail->setCurrent(static_cast<ToolRail::Tool>(index));
+    m_board->setActive(tool == Tool::Board);
 }
 
 QString MainWindow::connectionText(bool connected) const
@@ -266,6 +272,20 @@ void MainWindow::connectHerdr()
         updateGitTargets();
     });
     connect(m_console, &ConsoleView::currentAgentChanged, this, [this] { updateTopBar(); });
+    connect(m_console, &ConsoleView::currentWorkspaceChanged, this, [this] {
+        m_board->selectSpace(m_console->currentWorkspaceId());
+    });
+    connect(m_board, &BoardView::attentionChanged, this, [this](bool attention) {
+        m_rail->setDot(ToolRail::Tool::Board, attention, theme::statusDone);
+    });
+    connect(m_board, &BoardView::statusMessage, this, [this](const QString& message) {
+        statusBar()->showMessage(message);
+    });
+    connect(m_board, &BoardView::worktreeRequested, this, [this](const QString&) { showTool(Tool::Git); });
+    connect(m_board, &BoardView::terminalRequested, this, [this](const QString& paneId) {
+        m_console->selectAgent(paneId);
+        showTool(Tool::Console);
+    });
     connect(m_console, &ConsoleView::reviewRequested, this, [this](const QString& paneId) {
         updateGitTargets();
         showTool(Tool::Git);
@@ -296,6 +316,7 @@ void MainWindow::connectReview()
 void MainWindow::onSnapshotChanged()
 {
     m_console->setSnapshot(m_backend->snapshot());
+    m_board->setSnapshot(m_backend->snapshot());
     updateTopBar();
     requestScan();
     if (!m_pendingAgentPane.isEmpty() && m_backend->snapshot().findAgent(m_pendingAgentPane)) {

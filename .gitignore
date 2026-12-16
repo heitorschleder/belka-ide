@@ -4,3 +4,4 @@ build/
 CMakeLists.txt.user
 coordenacao/
 tests/img_test/
+.idea/

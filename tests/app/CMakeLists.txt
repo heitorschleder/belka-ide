@@ -11,3 +11,4 @@ belka_add_test(tst_spaceconfigdialog SOURCES tst_spaceconfigdialog.cpp LIBS belk
 belka_add_test(tst_closespacedialog SOURCES tst_closespacedialog.cpp LIBS belka_app)
 belka_add_test(tst_splashscreen SOURCES tst_splashscreen.cpp LIBS belka_app)
 belka_add_test(tst_bundledfonts SOURCES tst_bundledfonts.cpp LIBS belka_app)
+belka_add_test(tst_boardview SOURCES tst_boardview.cpp LIBS belka_app)

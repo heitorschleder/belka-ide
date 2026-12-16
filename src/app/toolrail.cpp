@@ -24,6 +24,8 @@ constexpr int kIconSize = 18;
 constexpr int kBadgeHeight = 14;
 constexpr int kBadgeInset = 2;
 constexpr int kBadgePadding = 8;
+constexpr qreal kDotInset = 7;
+constexpr qreal kDotRadius = 3.5;
 
 const QColor kIconIdle{0x9D, 0xA0, 0xA8};
 const QColor kIconActive{0xFF, 0xFF, 0xFF};
@@ -35,6 +37,7 @@ icons::Icon iconFor(ToolRail::Tool tool)
     case ToolRail::Tool::Console: return icons::Icon::Terminal;
     case ToolRail::Tool::Git: return icons::Icon::GitCompare;
     case ToolRail::Tool::Channel: return icons::Icon::Message;
+    case ToolRail::Tool::Board: return icons::Icon::Board;
     }
     return icons::Icon::Terminal;
 }
@@ -45,6 +48,7 @@ QString labelFor(ToolRail::Tool tool)
     case ToolRail::Tool::Console: return QStringLiteral("Spaces e terminais");
     case ToolRail::Tool::Git: return QStringLiteral("Git");
     case ToolRail::Tool::Channel: return QStringLiteral("Canal");
+    case ToolRail::Tool::Board: return QStringLiteral("Quadro");
     }
     return {};
 }
@@ -65,10 +69,24 @@ public:
         update();
     }
 
+    void setDot(bool visible, const QColor& color)
+    {
+        dotVisible_ = visible;
+        dotColor_ = color;
+        update();
+    }
+
 protected:
     void paintEvent(QPaintEvent* event) override
     {
         QToolButton::paintEvent(event);
+        if (dotVisible_) {
+            QPainter dot(this);
+            dot.setRenderHint(QPainter::Antialiasing);
+            dot.setPen(Qt::NoPen);
+            dot.setBrush(dotColor_);
+            dot.drawEllipse(QPointF(width() - kDotInset, kDotInset), kDotRadius, kDotRadius);
+        }
         if (count_ <= 0)
             return;
 
@@ -93,13 +111,15 @@ protected:
 private:
     int count_ = 0;
     QColor badgeColor_;
+    bool dotVisible_ = false;
+    QColor dotColor_;
 };
 
 }
 
 struct ToolRail::Private {
     Tool current = Tool::Console;
-    std::array<ToolButton*, 3> buttons{};
+    std::array<ToolButton*, 4> buttons{};
     QToolButton* settingsButton = nullptr;
     QButtonGroup group;
 };
@@ -115,7 +135,7 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Privat
     layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
     layout->setSpacing(kSpacing);
 
-    const std::array<Tool, 3> tools{Tool::Console, Tool::Git, Tool::Channel};
+    const std::array<Tool, 4> tools{Tool::Console, Tool::Git, Tool::Channel, Tool::Board};
     for (const Tool tool : tools) {
         const int index = static_cast<int>(tool);
         auto* button = new ToolButton(this);
@@ -173,6 +193,11 @@ ToolRail::Tool ToolRail::current() const { return d->current; }
 void ToolRail::setBadge(Tool tool, int count, const QColor& color)
 {
     d->buttons[static_cast<int>(tool)]->setBadge(count, color);
+}
+
+void ToolRail::setDot(Tool tool, bool visible, const QColor& color)
+{
+    d->buttons[static_cast<int>(tool)]->setDot(visible, color);
 }
 
 }

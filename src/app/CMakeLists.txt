@@ -15,6 +15,8 @@ add_library(belka_app STATIC
     spaceconfigdialog.h spaceconfigdialog.cpp
     closespacedialog.h closespacedialog.cpp
     splashscreen.h splashscreen.cpp
+    noteitem.h noteitem.cpp
+    boardview.h boardview.cpp
 )
 target_include_directories(belka_app PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/app)
 target_link_libraries(belka_app PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent belka_herdr belka_backend belka_terminal belka_git belka_diff belka_review)
