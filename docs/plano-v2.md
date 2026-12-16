@@ -21,7 +21,7 @@ Aprovado em 16/12/2026.
 
 - Executável separado no mesmo repositório (`src/server/`), em C++/Qt Core (sem Widgets), reaproveitando `src/terminal/pty`.
 - A janela inicia o servidor se o socket não responder (processo destacado com `setsid`, sobrevive ao fechar a janela). Instância única por trava de arquivo.
-- Socket Unix em `$XDG_RUNTIME_DIR/belka/belka.sock` (no macOS, `~/Library/Application Support/belka/`). Log em `~/.local/state/belka/server.log`.
+- Socket Unix em `$XDG_RUNTIME_DIR/belka/belka.sock` (no macOS, `~/Library/Application Support/belka/`). Log em `~/.local/share/belka/server.log`, junto do banco (macOS: `~/Library/Application Support/belka/`).
 - Encerrar o servidor só por ação explícita na janela ("Encerrar servidor"), com confirmação, porque mata os agentes.
 
 ### 2. Protocolo
