@@ -4,3 +4,4 @@ target_compile_definitions(tst_belkabackend PRIVATE BELKA_SERVER_BINARY=$<TARGET
 belka_add_test(tst_herdrbackend SOURCES tst_herdrbackend.cpp LIBS belka_backend)
 belka_add_test(tst_herdrimport SOURCES tst_herdrimport.cpp LIBS belka_backend belka_server_core belka_terminal_core)
 belka_add_test(tst_activitybackend SOURCES tst_activitybackend.cpp LIBS belka_backend)
+belka_add_test(tst_queuebackend SOURCES tst_queuebackend.cpp LIBS belka_backend)
