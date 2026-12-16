@@ -9,13 +9,16 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFontMetricsF>
+#include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMetaMethod>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPropertyAnimation>
 #include <QRegion>
 #include <QRegularExpression>
 #include <QResizeEvent>
@@ -218,6 +221,57 @@ void copyToClipboard(const QString& text)
     QGuiApplication::clipboard()->setText(text);
     setSelectionClipboard(text);
 }
+
+constexpr int kCopyToastVisibleMs = 1500;
+constexpr int kCopyToastFadeMs = 200;
+constexpr int kCopyToastMargin = 12;
+
+class CopyToast : public QLabel {
+public:
+    explicit CopyToast(QWidget* parent) : QLabel(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFocusPolicy(Qt::NoFocus);
+        setFont(QGuiApplication::font());
+        setStyleSheet(QStringLiteral("background: #343B47; color: #C8CCD4; border-radius: 6px; padding: 6px 12px;"));
+
+        opacity = new QGraphicsOpacityEffect(this);
+        setGraphicsEffect(opacity);
+        fade = new QPropertyAnimation(opacity, "opacity", this);
+        fade->setDuration(kCopyToastFadeMs);
+        fade->setStartValue(1.0);
+        fade->setEndValue(0.0);
+        connect(fade, &QPropertyAnimation::finished, this, &QWidget::hide);
+
+        hideTimer.setSingleShot(true);
+        connect(&hideTimer, &QTimer::timeout, this, [this] { fade->start(); });
+
+        hide();
+    }
+
+    void showCopied(int lines)
+    {
+        fade->stop();
+        opacity->setOpacity(1.0);
+        setText(lines > 1 ? QStringLiteral("Copiado (%1 linhas)").arg(lines) : QStringLiteral("Copiado"));
+        adjustSize();
+        placeInCorner();
+        show();
+        raise();
+        hideTimer.start(kCopyToastVisibleMs);
+    }
+
+    void placeInCorner()
+    {
+        const QWidget* host = parentWidget();
+        move(host->width() - width() - kCopyToastMargin, host->height() - height() - kCopyToastMargin);
+    }
+
+private:
+    QGraphicsOpacityEffect* opacity = nullptr;
+    QPropertyAnimation* fade = nullptr;
+    QTimer hideTimer;
+};
 
 struct TextUrl {
     int start = 0;
@@ -690,6 +744,7 @@ struct TerminalWidget::Private {
     bool framePending = false;
     bool echoPending = false;
     GlyphFits glyphFits;
+    CopyToast* toast = nullptr;
 
     void queue(const QByteArray& bytes)
     {
@@ -826,6 +881,7 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
         font.setPointSize(10);
     }
     d->setCellFont(font);
+    d->toast = new CopyToast(this);
 
     static const VTermScreenCallbacks callbacks {
         .damage = [](VTermRect rect, void* user) -> int {
@@ -1009,6 +1065,18 @@ QString TerminalWidget::selectedText() const
     return lines.join(QLatin1Char('\n'));
 }
 
+void TerminalWidget::copySelection()
+{
+    const QString text = selectedText();
+    if (text.isEmpty()) {
+        return;
+    }
+    copyToClipboard(text);
+    const int lines = static_cast<int>(text.count(QLatin1Char('\n'))) + 1;
+    d->toast->showCopied(lines);
+    emit copied(static_cast<int>(text.size()), lines);
+}
+
 int TerminalWidget::scrollbackLines() const { return static_cast<int>(d->scrollback.size()); }
 
 int TerminalWidget::scrollOffset() const { return d->scrollOffset; }
@@ -1094,6 +1162,7 @@ QVariant TerminalWidget::inputMethodQuery(Qt::InputMethodQuery query) const
 void TerminalWidget::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    d->toast->placeInCorner();
     if (d->fitGrid(width(), height())) {
         update();
     }
@@ -1116,7 +1185,7 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event)
     d->echoPending = true;
     if (clipboardChord(key, modifiers, Qt::Key_C)) {
         if (d->hasSelection) {
-            QGuiApplication::clipboard()->setText(selectedText());
+            copySelection();
         }
         event->accept();
         return;
@@ -1268,7 +1337,7 @@ void TerminalWidget::mouseReleaseEvent(QMouseEvent* event)
     }
     d->selecting = false;
     if (d->hasSelection) {
-        copyToClipboard(selectedText());
+        copySelection();
     } else if (const auto link = linkAt(d->scrollback, d->scrollOffset, d->screen, d->cols, d->anchor.y(),
                                         d->anchor.x())) {
         emit linkActivated(link->url);
@@ -1319,7 +1388,7 @@ void TerminalWidget::mouseDoubleClickEvent(QMouseEvent* event)
     d->focus = QPoint(right, row);
     d->selecting = false;
     d->hasSelection = true;
-    copyToClipboard(selectedText());
+    copySelection();
     update();
     event->accept();
 }
