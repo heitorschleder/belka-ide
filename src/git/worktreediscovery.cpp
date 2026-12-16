@@ -36,6 +36,11 @@ bool isRepository(const QString& path)
     return QFileInfo::exists(path + QStringLiteral("/.git"));
 }
 
+bool isLinkedWorktree(const QString& path)
+{
+    return QFileInfo(path + QStringLiteral("/.git")).isFile();
+}
+
 QStringList defaultPatterns(const QString& spaceCwd)
 {
     const QString name = QFileInfo(spaceCwd).fileName();
@@ -69,37 +74,7 @@ QStringList expandPattern(const QString& spaceCwd, const QString& pattern)
     return current;
 }
 
-QStringList worktreesOf(const QString& repoDir)
-{
-    QStringList paths;
-    const QString output = gitOutput(repoDir, {QStringLiteral("worktree"), QStringLiteral("list"),
-                                               QStringLiteral("--porcelain")});
-    for (const QString& line : output.split(QLatin1Char('\n'))) {
-        if (line.startsWith(QLatin1String("worktree ")))
-            paths.append(line.mid(QStringLiteral("worktree ").size()));
-    }
-    return paths;
-}
-
-QStringList repositoryRoots(const QString& spaceCwd, const QStringList& agentCwds)
-{
-    QStringList roots;
-    if (isRepository(spaceCwd))
-        roots.append(spaceCwd);
-    const QStringList children = QDir(spaceCwd).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    for (const QString& child : children) {
-        const QString path = spaceCwd + QLatin1Char('/') + child;
-        if (isRepository(path))
-            roots.append(path);
-    }
-    for (const QString& cwd : agentCwds) {
-        if (!cwd.isEmpty() && QFileInfo(cwd).isDir())
-            roots.append(cwd);
-    }
-    return roots;
-}
-
-QDateTime lastChange(const QString& path, const Repository& repo)
+QDateTime lastChange(const QString& path, const QList<FileChange>& changes)
 {
     QDateTime latest;
     const auto consider = [&latest](const QString& file) {
@@ -113,7 +88,7 @@ QDateTime lastChange(const QString& path, const Repository& repo)
                                      .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     for (const QString& file : gitFiles)
         consider(QDir(path).absoluteFilePath(file));
-    for (const FileChange& change : repo.changes(QStringLiteral("HEAD")))
+    for (const FileChange& change : changes)
         consider(path + QLatin1Char('/') + change.path);
     return latest;
 }
@@ -124,8 +99,10 @@ DiscoveredWorktree describe(const QString& path)
     worktree.path = path;
     worktree.repoName = QFileInfo(path).fileName();
     if (const auto repo = Repository::open(path)) {
+        const QList<FileChange> changes = repo->changes(QStringLiteral("HEAD"));
         worktree.branch = repo->currentBranch();
-        worktree.lastChange = lastChange(path, *repo);
+        worktree.changedFiles = changes.size();
+        worktree.lastChange = lastChange(path, changes);
     }
     return worktree;
 }
@@ -133,28 +110,27 @@ DiscoveredWorktree describe(const QString& path)
 }
 
 QList<DiscoveredWorktree> discoverWorktrees(const QString& spaceCwd, const QStringList& patterns,
-                                            const QStringList& agentCwds)
+                                            bool includeMainCheckouts)
 {
     QStringList candidates;
     for (const QString& pattern : patterns.isEmpty() ? defaultPatterns(spaceCwd) : patterns)
         candidates.append(expandPattern(spaceCwd, pattern));
-    if (patterns.isEmpty()) {
-        for (const QString& root : repositoryRoots(spaceCwd, agentCwds))
-            candidates.append(worktreesOf(root));
-    }
 
+    const QString spaceRoot = QFileInfo(spaceCwd).canonicalFilePath();
     QSet<QString> seen;
     QList<DiscoveredWorktree> found;
     for (const QString& candidate : candidates) {
-        if (!isRepository(candidate))
+        if (!isRepository(candidate) || (!includeMainCheckouts && !isLinkedWorktree(candidate)))
             continue;
         const QString canonical = QFileInfo(candidate).canonicalFilePath();
-        if (canonical.isEmpty() || seen.contains(canonical))
+        if (canonical.isEmpty() || canonical == spaceRoot || seen.contains(canonical))
             continue;
         seen.insert(canonical);
         found.append(describe(canonical));
     }
     std::stable_sort(found.begin(), found.end(), [](const DiscoveredWorktree& a, const DiscoveredWorktree& b) {
+        if ((a.changedFiles > 0) != (b.changedFiles > 0))
+            return a.changedFiles > 0;
         return a.lastChange > b.lastChange;
     });
     return found;
