@@ -86,7 +86,7 @@ private slots:
     void splashBoxIsOnByDefaultAndStoresChoice();
     void importButtonAppearsOnlyWithBelkaBackend();
     void importButtonFollowsBackendConnection();
-    void sectionsListShowsAppearanceAndServer();
+    void sectionsListShowsThreeSections();
     void lastSectionIsRemembered();
 
 private:
@@ -202,24 +202,25 @@ void TstSettingsDialog::importButtonFollowsBackendConnection()
     QVERIFY(!button->isEnabled());
 }
 
-void TstSettingsDialog::sectionsListShowsAppearanceAndServer()
+void TstSettingsDialog::sectionsListShowsThreeSections()
 {
     app::SettingsDialog dialog(nullptr);
     QListWidget* sections = dialog.findChild<QListWidget*>();
     QVERIFY(sections);
-    QCOMPARE(sections->count(), 2);
+    QCOMPARE(sections->count(), 3);
     QCOMPARE(sections->item(0)->text(), QStringLiteral("Aparência"));
     QCOMPARE(sections->item(1)->text(), QStringLiteral("Servidor de terminais"));
+    QCOMPARE(sections->item(2)->text(), QStringLiteral("Agentes e MCP"));
 }
 
 void TstSettingsDialog::lastSectionIsRemembered()
 {
     {
         app::SettingsDialog dialog(nullptr);
-        dialog.findChild<QListWidget*>()->setCurrentRow(1);
+        dialog.findChild<QListWidget*>()->setCurrentRow(2);
     }
     app::SettingsDialog reopened(nullptr);
-    QCOMPARE(reopened.findChild<QListWidget*>()->currentRow(), 1);
+    QCOMPARE(reopened.findChild<QListWidget*>()->currentRow(), 2);
 }
 
 QTEST_MAIN(TstSettingsDialog)

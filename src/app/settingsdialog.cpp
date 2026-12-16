@@ -4,12 +4,20 @@
 
 #include "app/dialogframe.h"
 #include "app/importdialog.h"
+#include "app/mcpsetup.h"
 #include "backend/agentbackend.h"
 #include "herdr/herdrclient.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QFrame>
+#include <QFontMetrics>
+#include <QTextOption>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QPlainTextEdit>
+#include <QStandardPaths>
+#include <QTabWidget>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
@@ -24,6 +32,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -70,6 +79,12 @@ namespace {
 constexpr int kMargin = 20;
 
 constexpr int kSectionsWidth = 180;
+constexpr int kSnippetMaxLines = 14;
+constexpr int kSnippetTextWidth = 400;
+constexpr int kSnippetPadding = 16;
+constexpr int kClaudeOutputHeight = 96;
+constexpr int kClaudeCheckMs = 5000;
+constexpr int kClaudeAddMs = 60000;
 constexpr auto kSectionKey = "settings/section";
 
 QWidget* pageTitle(const QString& text, QWidget* parent)
@@ -87,6 +102,53 @@ QWidget* withScroll(QWidget* page)
     scroll->viewport()->setAutoFillBackground(false);
     scroll->setWidget(page);
     return scroll;
+}
+
+int wrappedLineCount(const QString& text, const QFontMetrics& metrics)
+{
+    int lines = 0;
+    for (const QString& line : text.split(QLatin1Char('\n'))) {
+        const int wrapped = static_cast<int>(std::ceil(metrics.horizontalAdvance(line) / static_cast<double>(kSnippetTextWidth)));
+        lines += qMax(1, wrapped);
+    }
+    return lines;
+}
+
+QPlainTextEdit* snippetBox(const QString& text, QWidget* parent)
+{
+    auto* box = new QPlainTextEdit(text, parent);
+    box->setReadOnly(true);
+    box->setFont(theme::monoFont(10));
+    box->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    box->setWordWrapMode(QTextOption::WrapAnywhere);
+    const QFontMetrics metrics(box->font());
+    box->setFixedHeight(metrics.lineSpacing() * qMin(wrappedLineCount(text, metrics), kSnippetMaxLines)
+                        + kSnippetPadding);
+    box->setStyleSheet(QStringLiteral("QPlainTextEdit { background: #1E1F22; color: #BCBEC4; border: 1px solid #3C3E42; }"));
+    return box;
+}
+
+QWidget* snippetBlock(const QString& description, const QString& text, QWidget* parent)
+{
+    auto* block = new QWidget(parent);
+    auto* layout = new QVBoxLayout(block);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+
+    auto* label = new QLabel(description, block);
+    label->setWordWrap(true);
+    layout->addWidget(label);
+    layout->addWidget(snippetBox(text, block));
+
+    auto* row = new QHBoxLayout;
+    row->addStretch(1);
+    auto* copy = new QPushButton(QStringLiteral("Copiar"), block);
+    copy->setCursor(Qt::PointingHandCursor);
+    QObject::connect(copy, &QPushButton::clicked, copy, [text] { QGuiApplication::clipboard()->setText(text); });
+    row->addWidget(copy);
+    layout->addLayout(row);
+    layout->addStretch(1);
+    return block;
 }
 
 int storedSection()
@@ -200,10 +262,12 @@ void SettingsDialog::build()
         "QListWidget::item:selected { background: #343B47; color: #FFFFFF; }"));
     m_sections->addItem(QStringLiteral("Aparência"));
     m_sections->addItem(QStringLiteral("Servidor de terminais"));
+    m_sections->addItem(QStringLiteral("Agentes e MCP"));
 
     m_pages = new QStackedWidget(this);
     m_pages->addWidget(withScroll(buildAppearancePage()));
     m_pages->addWidget(withScroll(buildServerPage()));
+    m_pages->addWidget(withScroll(buildAgentsPage()));
 
     connect(m_sections, &QListWidget::currentRowChanged, this, [this](int row) {
         m_pages->setCurrentIndex(row);
@@ -341,6 +405,137 @@ QWidget* SettingsDialog::buildServerPage()
 
     root->addStretch(1);
     return page;
+}
+
+QWidget* SettingsDialog::buildAgentsPage()
+{
+    auto* page = new QWidget;
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
+    root->setSpacing(10);
+    root->addWidget(pageTitle(QStringLiteral("Agentes e MCP"), page));
+
+    auto* serverStatus = new QLabel(page);
+    const auto refreshServer = [this, serverStatus] {
+        const bool connected = m_backend && m_backend->name() == QLatin1String("belka") && m_backend->isConnected();
+        serverStatus->setText(connected ? QStringLiteral("Servidor da Belka: conectado")
+                                        : QStringLiteral("Servidor da Belka: desconectado"));
+        serverStatus->setStyleSheet(connected ? QStringLiteral("color: #73BD79;")
+                                              : QStringLiteral("color: #8A919C;"));
+    };
+    refreshServer();
+    if (m_backend) {
+        connect(m_backend, &backend::AgentBackend::connectedChanged, serverStatus,
+                [refreshServer](bool) { refreshServer(); });
+    }
+    root->addWidget(serverStatus);
+
+    const mcp::Launcher launcher = mcp::launcher();
+    auto* mcpLine = new QLabel(QStringLiteral("MCP: %1").arg(mcp::commandText(launcher)), page);
+    mcpLine->setWordWrap(true);
+    mcpLine->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    root->addWidget(mcpLine);
+
+    auto* missing = new QLabel(QStringLiteral("belka-mcp ainda não instalado"), page);
+    missing->setStyleSheet(QStringLiteral("color: #E5A23B;"));
+    missing->setVisible(!mcp::isInstalled(launcher));
+    root->addWidget(missing);
+
+    auto* tabs = new QTabWidget(page);
+    tabs->setStyleSheet(QStringLiteral(
+        "QTabWidget::pane { border: 1px solid #3C3E42; }"
+        "QTabBar::tab { background: #262A31; color: #C8CCD4; padding: 6px 14px; }"
+        "QTabBar::tab:selected { background: #4A5466; }"));
+    tabs->addTab(buildClaudeTab(tabs), QStringLiteral("Claude Code"));
+    tabs->addTab(snippetBlock(QStringLiteral("Cole este trecho em ~/.codex/config.toml:"),
+                              mcp::codexSnippet(launcher), tabs),
+                 QStringLiteral("Codex"));
+    tabs->addTab(snippetBlock(QStringLiteral("Cole este trecho em ~/.gemini/settings.json. Se o arquivo já "
+                                             "tiver mcpServers, acrescente só o belka dentro dele."),
+                              mcp::geminiSnippet(launcher), tabs),
+                 QStringLiteral("Gemini"));
+    root->addWidget(tabs);
+
+    root->addSpacing(8);
+    auto* hooksTitle = new QLabel(QStringLiteral("Hooks do Claude Code (opcional)"), page);
+    hooksTitle->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold;"));
+    root->addWidget(hooksTitle);
+    root->addWidget(snippetBlock(QStringLiteral("Sem hooks, a Belka lê a tela do terminal. Com estes, o Claude Code "
+                                                "avisa a Belka quando pede permissão, termina ou volta a trabalhar. "
+                                                "Cole em ~/.claude/settings.json; a Belka não edita arquivos seus."),
+                                 mcp::hooksSnippet(), page));
+
+    auto* note = new QLabel(QStringLiteral("O MCP da Belka só funciona dentro de um terminal da Belka, e cada agente "
+                                           "só vê o quadro do próprio space."),
+                            page);
+    note->setProperty("dim", true);
+    note->setWordWrap(true);
+    root->addWidget(note);
+    root->addStretch(1);
+    return page;
+}
+
+QWidget* SettingsDialog::buildClaudeTab(QWidget* parent)
+{
+    QWidget* block = snippetBlock(QStringLiteral("Rode este comando uma vez, ou use Configurar agora. Ele vale "
+                                                 "para todos os seus projetos."),
+                                  mcp::claudeAddCommandText(mcp::launcher()), parent);
+    auto* layout = static_cast<QVBoxLayout*>(block->layout());
+
+    auto* row = new QHBoxLayout;
+    m_claudeStatus = new QLabel(QStringLiteral("Verificando…"), block);
+    m_configureClaude = new QPushButton(QStringLiteral("Configurar agora"), block);
+    m_configureClaude->setCursor(Qt::PointingHandCursor);
+    row->addWidget(m_claudeStatus, 1);
+    row->addWidget(m_configureClaude);
+    layout->insertLayout(layout->count() - 1, row);
+
+    m_claudeOutput = new QPlainTextEdit(block);
+    m_claudeOutput->setReadOnly(true);
+    m_claudeOutput->setFont(theme::monoFont(10));
+    m_claudeOutput->setFixedHeight(kClaudeOutputHeight);
+    m_claudeOutput->setVisible(false);
+    layout->insertWidget(layout->count() - 1, m_claudeOutput);
+
+    connect(m_configureClaude, &QPushButton::clicked, this, [this] { addClaudeServer(); });
+    refreshClaudeStatus();
+    return block;
+}
+
+void SettingsDialog::refreshClaudeStatus()
+{
+    if (QStandardPaths::findExecutable(QStringLiteral("claude")).isEmpty()) {
+        m_claudeStatus->setText(QStringLiteral("Claude Code não encontrado"));
+        m_configureClaude->setEnabled(false);
+        return;
+    }
+    m_configureClaude->setEnabled(true);
+    m_claudeStatus->setText(QStringLiteral("Verificando…"));
+    const QPointer<SettingsDialog> self(this);
+    mcp::runCommand(QStringLiteral("claude"),
+                    {QStringLiteral("mcp"), QStringLiteral("get"), QStringLiteral("belka")}, kClaudeCheckMs,
+                    [self](const mcp::CommandResult& result) {
+                        if (self)
+                            self->m_claudeStatus->setText(result.success ? QStringLiteral("Configurado")
+                                                                         : QStringLiteral("Não configurado"));
+                    });
+}
+
+void SettingsDialog::addClaudeServer()
+{
+    const QStringList args = mcp::claudeAddArguments(mcp::launcher());
+    m_configureClaude->setEnabled(false);
+    m_claudeOutput->setPlainText(QStringLiteral("Executando: claude %1").arg(args.join(QLatin1Char(' '))));
+    m_claudeOutput->setVisible(true);
+    const QPointer<SettingsDialog> self(this);
+    mcp::runCommand(QStringLiteral("claude"), args, kClaudeAddMs, [self](const mcp::CommandResult& result) {
+        if (!self)
+            return;
+        self->m_configureClaude->setEnabled(true);
+        self->m_claudeOutput->setPlainText(
+            QStringLiteral("Código de saída: %1\n%2").arg(result.exitCode).arg(result.output));
+        self->refreshClaudeStatus();
+    });
 }
 
 void SettingsDialog::confirmShutdown()
