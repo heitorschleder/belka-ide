@@ -22,6 +22,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QInputDialog>
 #include <QLineEdit>
 #include <QProcess>
 #include <QPushButton>
@@ -47,6 +48,30 @@ namespace {
 constexpr int kScanIntervalMs = 15000;
 constexpr int kStatusMessageMs = 8000;
 constexpr int kBulletSize = 10;
+
+QString dialogStyleSheet()
+{
+    return QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; }");
+}
+
+bool askName(QWidget* parent, const QString& title, const QString& current, QString& name)
+{
+    QInputDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    dialog.setLabelText(QStringLiteral("Nome"));
+    dialog.setTextValue(current);
+    dialog.setStyleSheet(dialogStyleSheet());
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+    name = dialog.textValue().trimmed();
+    return true;
+}
+
+QString firstLine(const QByteArray& text)
+{
+    const QStringList lines = QString::fromUtf8(text).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    return lines.isEmpty() ? QString() : lines.first().trimmed();
+}
 
 QString hex(const QColor& color)
 {
@@ -410,6 +435,16 @@ QString MainWindow::agentName(const QString& paneId) const
     return agent ? agent->title : paneId;
 }
 
+QStringList renameSpaceArgs(const QString& workspaceId, const QString& name)
+{
+    return {QStringLiteral("workspace"), QStringLiteral("rename"), workspaceId, name};
+}
+
+QStringList renameAgentArgs(const QString& paneId, const QString& name)
+{
+    return {QStringLiteral("agent"), QStringLiteral("rename"), paneId, name};
+}
+
 void MainWindow::connectChrome()
 {
     connect(m_rail, &ToolRail::toolSelected, this, [this](ToolRail::Tool tool) { showTool(static_cast<Tool>(tool)); });
@@ -431,13 +466,52 @@ void MainWindow::connectChrome()
             m_console->selectAgent(paneId);
     });
     connect(m_console, &ConsoleView::newSpaceRequested, this, &MainWindow::createSpace);
+    connect(m_console, &ConsoleView::renameSpaceRequested, this, &MainWindow::renameSpace);
+    connect(m_console, &ConsoleView::renameAgentRequested, this, &MainWindow::renameAgent);
+}
+
+void MainWindow::renameSpace(const QString& workspaceId)
+{
+    QString current;
+    for (const herdr::Workspace& workspace : m_herdr->snapshot().workspaces) {
+        if (workspace.id == workspaceId) {
+            current = workspace.label;
+            break;
+        }
+    }
+    QString name;
+    if (!askName(this, QStringLiteral("Renomear space"), current, name) || name.isEmpty() || name == current)
+        return;
+    runHerdrRename(renameSpaceArgs(workspaceId, name), QStringLiteral("Space renomeado"));
+}
+
+void MainWindow::renameAgent(const QString& paneId)
+{
+    const herdr::Agent* agent = m_herdr->snapshot().findAgent(paneId);
+    const QString current = agent ? agent->title : QString();
+    QString name;
+    if (!askName(this, QStringLiteral("Renomear agente"), current, name) || name.isEmpty() || name == current)
+        return;
+    runHerdrRename(renameAgentArgs(paneId, name), QStringLiteral("Agente renomeado"));
+}
+
+void MainWindow::runHerdrRename(const QStringList& args, const QString& doneMessage)
+{
+    auto* process = new QProcess(this);
+    connect(process, &QProcess::finished, this, [this, process, doneMessage](int exitCode) {
+        const QString message = exitCode == 0 ? doneMessage
+                                              : QStringLiteral("Falha ao renomear: %1").arg(firstLine(process->readAllStandardError()));
+        statusBar()->showMessage(message, kStatusMessageMs);
+        process->deleteLater();
+    });
+    process->start(QStringLiteral("herdr"), args);
 }
 
 void MainWindow::createSpace()
 {
     QDialog dialog(this);
     dialog.setWindowTitle(QStringLiteral("Novo space"));
-    dialog.setStyleSheet(QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; }"));
+    dialog.setStyleSheet(dialogStyleSheet());
     auto* form = new QFormLayout(&dialog);
     auto* label = new QLineEdit;
     label->setPlaceholderText(QStringLiteral("Nome do space"));
