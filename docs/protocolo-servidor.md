@@ -83,7 +83,7 @@ O cliente faz um `state.snapshot` ao conectar e depois aplica os eventos.
 
 Ao anexar, o servidor manda bytes que, aplicados num terminal limpo do mesmo tamanho, reproduzem a tela atual:
 
-1. `ESC[?1049l` se a tela alternativa não estiver ativa (ou `ESC[?1049h` se estiver), `ESC[H ESC[2J`.
+1. Tela principal: `ESC[?1049h ESC[?1049l` (o `?1049l` sozinho, num terminal que já está na principal, apaga o fundo com a cor padrão errada); tela alternativa: `ESC[?1049h`. Depois `ESC[H ESC[2J`.
 2. As últimas até 1000 linhas do scrollback, depois as linhas da tela, cada célula com SGR de cor (256 cores ou RGB) e atributos (negrito, itálico, sublinhado, inverso) só quando mudam; `\r\n` entre linhas.
 3. Posição do cursor (`ESC[<row>;<col>H`), visibilidade (`ESC[?25h`/`l`) e modos que o programa ativou e que importam para a janela: teclado de aplicação (`ESC[?1h`), colar entre colchetes (`ESC[?2004h`), relato de mouse (`ESC[?1000h`/`1002h`/`1006h`).
 
