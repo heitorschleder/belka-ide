@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QTimer>
 
 #include <algorithm>
@@ -47,6 +48,39 @@ QString defaultShell()
 {
     const QString shell = qEnvironmentVariable("SHELL");
     return shell.isEmpty() ? QStringLiteral("/bin/sh") : shell;
+}
+
+bool isPlainShell(const QStringList& command)
+{
+    static const QStringList shells {QStringLiteral("sh"),   QStringLiteral("bash"), QStringLiteral("zsh"),
+                                     QStringLiteral("fish"), QStringLiteral("dash"), QStringLiteral("ksh"),
+                                     QStringLiteral("tcsh"), QStringLiteral("csh")};
+    if (command.isEmpty()) {
+        return true;
+    }
+    return command.size() == 1
+           && (command.first() == defaultShell() || shells.contains(QFileInfo(command.first()).fileName()));
+}
+
+QString shellQuoted(const QString& argument)
+{
+    static const QRegularExpression safe(QStringLiteral("^[A-Za-z0-9_./:=@%+-]+$"));
+    if (safe.match(argument).hasMatch()) {
+        return argument;
+    }
+    QString quoted = argument;
+    quoted.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QLatin1Char('\'') + quoted + QLatin1Char('\'');
+}
+
+QByteArray shellLine(const QStringList& command)
+{
+    QStringList words;
+    words.reserve(command.size());
+    for (const QString& argument : command) {
+        words.append(shellQuoted(argument));
+    }
+    return words.join(QLatin1Char(' ')).toUtf8() + '\r';
 }
 
 QString logPathFor(const QString& dataDir)
@@ -688,10 +722,13 @@ TerminalSession* ServerState::launch(const protocol::Terminal& terminal, const Q
     const QStringList environment {QStringLiteral("BELKA_TERMINAL_ID=") + terminalId,
                                    QStringLiteral("BELKA_SOCKET_PATH=") + m_socketPath,
                                    QStringLiteral("BELKA_TERMINAL_TOKEN=") + QString::fromLatin1(token)};
-    if (!session->start(command, terminal.cwd, QSize(terminal.cols, terminal.rows), environment)) {
+    if (!session->start({defaultShell()}, terminal.cwd, QSize(terminal.cols, terminal.rows), environment)) {
         delete session;
         log(QStringLiteral("falha ao abrir terminal %1").arg(terminalId));
         return nullptr;
+    }
+    if (!isPlainShell(command)) {
+        session->typeWhenReady(shellLine(command));
     }
     log(QStringLiteral("terminal %1 aberto").arg(terminalId));
     return session;

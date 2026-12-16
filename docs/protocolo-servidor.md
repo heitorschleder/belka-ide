@@ -61,12 +61,12 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `space.rename` | `{ "spaceId", "name" }` | `Space` |
 | `space.configure` | `{ "spaceId", "worktreePatterns": [string] }` | `Space` |
 | `space.close` | `{ "spaceId" }` | `{}`; encerra os terminais dele e apaga os post-its do quadro dele |
-| `terminal.create` | `{ "spaceId", "name"?, "cwd"?, "command"?: ["claude"], "cols", "rows" }` | `Terminal`; sem `command`, abre o shell do usuário (`$SHELL`); sem `cwd`, a do space |
+| `terminal.create` | `{ "spaceId", "name"?, "cwd"?, "command"?: ["claude"], "cols", "rows" }` | `Terminal`; o terminal sempre roda o shell do usuário (`$SHELL`); com `command`, a linha é digitada nesse shell interativo logo depois de subir, e o programa sai de volta ao prompt; sem `cwd`, a do space |
 | `terminal.rename` | `{ "terminalId", "name" }` | `Terminal` |
 | `terminal.close` | `{ "terminalId" }` | `{}`; manda SIGHUP ao processo e remove |
 | `terminal.resize` | `{ "terminalId", "cols", "rows" }` | `{}` |
 | `terminal.attach` | `{ "terminalId" }` | `{ "terminal": Terminal }`; a conexão vira modo terminal |
-| `terminal.restart` | `{ "terminalId", "resume"?: false, "cols", "rows" }` | `Terminal`; reabre um terminal com `alive: false` no mesmo id, com o mesmo comando; com `resume` e `agentSession`, roda `claude --resume <sessão>` |
+| `terminal.restart` | `{ "terminalId", "resume"?: false, "cols", "rows" }` | `Terminal`; reabre um terminal com `alive: false` no mesmo id, com o mesmo comando digitado num shell interativo novo; com `resume` e `agentSession`, digita `claude --resume <sessão>` |
 | `terminal.read` | `{ "terminalId", "lines"?: 50 }` | `{ "text": "..." }`; texto da tela, sem cor |
 | `agent.prompt` | `{ "terminalId", "text" }` | `{}`; escreve o texto e Enter; `agent_blocked` se o status for `blocked`; `bad_request` se não for agente |
 | `agent.report` | `{ "terminalId", "status", "agentSession"? }` | `{}`; usado pelos hooks (ver *Hooks*) |

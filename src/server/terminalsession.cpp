@@ -13,6 +13,7 @@ constexpr int kObserveIntervalMs = 500;
 constexpr int kExitSettleMs = 150;
 constexpr qint64 kReportWindowMs = 30000;
 constexpr int kRawTailBytes = 64 * 1024;
+constexpr int kTypeDelayMs = 300;
 
 QStringList plainLines(const QByteArray& raw)
 {
@@ -33,6 +34,8 @@ TerminalSession::TerminalSession(QObject* parent)
     connect(m_pty.get(), &terminal::Pty::finished, this, &TerminalSession::handleExit);
     m_timer.setInterval(kObserveIntervalMs);
     connect(&m_timer, &QTimer::timeout, this, [this] { observe(QDateTime::currentDateTime()); });
+    m_inputTimer.setSingleShot(true);
+    connect(&m_inputTimer, &QTimer::timeout, this, &TerminalSession::flushPendingInput);
 }
 
 TerminalSession::~TerminalSession() = default;
@@ -84,6 +87,27 @@ void TerminalSession::resize(QSize cells)
 void TerminalSession::terminate()
 {
     m_pty->terminate();
+}
+
+void TerminalSession::typeWhenReady(const QByteArray& input)
+{
+    if (input.isEmpty()) {
+        return;
+    }
+    m_pendingInput = input;
+    m_inputTimer.start(kTypeDelayMs);
+}
+
+void TerminalSession::flushPendingInput()
+{
+    m_inputTimer.stop();
+    if (m_pendingInput.isEmpty()) {
+        return;
+    }
+    const QByteArray input = std::exchange(m_pendingInput, {});
+    if (isRunning()) {
+        m_pty->write(input);
+    }
 }
 
 void TerminalSession::report(protocol::Status status, const QDateTime& now)
@@ -138,11 +162,16 @@ void TerminalSession::handleOutput(const QByteArray& chunk)
     if (!answer.isEmpty()) {
         m_pty->write(answer);
     }
+    if (!m_pendingInput.isEmpty()) {
+        flushPendingInput();
+    }
 }
 
 void TerminalSession::handleExit(int exitCode)
 {
     m_timer.stop();
+    m_inputTimer.stop();
+    m_pendingInput.clear();
     QTimer::singleShot(kExitSettleMs, this, [this, exitCode] {
         observe(QDateTime::currentDateTime());
         emit exited(exitCode);
