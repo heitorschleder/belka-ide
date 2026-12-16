@@ -250,7 +250,7 @@ void MainWindow::connectHerdr()
     connect(m_backend, &backend::AgentBackend::errorOccurred, this, [this](const QString& message) {
         m_serverStarting = false;
         m_connectionLabel->setText(connectionText(m_backend->isConnected()));
-        statusBar()->showMessage(m_backend->name() + QStringLiteral(": ") + message, kStatusMessageMs);
+        showStatus(m_backend->name() + QStringLiteral(": ") + message, kStatusMessageMs);
     });
 
     connect(m_scanner, &git::WorktreeScanner::finished, this, &MainWindow::onScanFinished);
@@ -268,7 +268,7 @@ void MainWindow::connectHerdr()
         m_rail->setDot(ToolRail::Tool::Board, attention, theme::statusDone);
     });
     connect(m_board, &BoardView::statusMessage, this, [this](const QString& message) {
-        statusBar()->showMessage(message);
+        showStatus(message);
     });
     connect(m_board, &BoardView::worktreeRequested, this, [this](const QString&) { showTool(Tool::Git); });
     connect(m_board, &BoardView::terminalRequested, this, [this](const QString& paneId) {
@@ -296,10 +296,10 @@ void MainWindow::connectReview()
     connect(m_git, &GitToolView::currentTargetChanged, this, &MainWindow::updatePendingCount);
     connect(m_git, &GitToolView::sendReviewRequested, this, &MainWindow::sendReview);
     connect(m_git, &GitToolView::approveRequested, this, [this](const QString& paneId) {
-        statusBar()->showMessage(QStringLiteral("Revisão de %1 aprovada").arg(agentName(paneId)), kStatusMessageMs);
+        showStatus(QStringLiteral("Revisão de %1 aprovada").arg(agentName(paneId)), kStatusMessageMs);
     });
     connect(m_sender, &review::ReviewSender::finished, this,
-            [this](bool, const QString& message) { statusBar()->showMessage(message, kStatusMessageMs); });
+            [this](bool, const QString& message) { showStatus(message, kStatusMessageMs); });
 }
 
 void MainWindow::onSnapshotChanged()
@@ -607,7 +607,7 @@ void MainWindow::renameSpace(const QString& workspaceId)
     if (!askName(this, QStringLiteral("Renomear space"), current, name) || name.isEmpty() || name == current)
         return;
     m_backend->renameSpace(workspaceId, name, [this](bool ok, const QString&, const QString& error) {
-        statusBar()->showMessage(ok ? QStringLiteral("Space renomeado")
+        showStatus(ok ? QStringLiteral("Space renomeado")
                                     : QStringLiteral("Falha ao renomear: %1").arg(error),
                                  kStatusMessageMs);
     });
@@ -636,7 +636,7 @@ void MainWindow::closeSpace(const QString& workspaceId)
             if (dialog.exec() != QDialog::Accepted)
                 return;
             m_backend->closeSpace(workspaceId, [this, name](bool closed, const QString&, const QString& error) {
-                statusBar()->showMessage(closed ? QStringLiteral("Space %1 fechado").arg(name)
+                showStatus(closed ? QStringLiteral("Space %1 fechado").arg(name)
                                                 : QStringLiteral("Falha ao fechar o space: %1").arg(error),
                                          kStatusMessageMs);
             });
@@ -652,7 +652,7 @@ void MainWindow::renameAgent(const QString& paneId)
     if (!askName(this, QStringLiteral("Renomear agente"), current, name) || name.isEmpty() || name == current)
         return;
     m_backend->renameTerminal(paneId, name, [this](bool ok, const QString&, const QString& error) {
-        statusBar()->showMessage(ok ? QStringLiteral("Agente renomeado")
+        showStatus(ok ? QStringLiteral("Agente renomeado")
                                     : QStringLiteral("Falha ao renomear: %1").arg(error),
                                  kStatusMessageMs);
     });
@@ -689,7 +689,7 @@ void MainWindow::createSpace()
         return;
 
     m_backend->createSpace(label->text().trimmed(), folder->text(), [this](bool ok, const QString&, const QString& error) {
-        statusBar()->showMessage(ok ? QStringLiteral("Space criado")
+        showStatus(ok ? QStringLiteral("Space criado")
                                     : QStringLiteral("Falha ao criar o space: %1").arg(error),
                                  kStatusMessageMs);
     });
@@ -707,17 +707,17 @@ void MainWindow::createAgent(const QString& workspaceId)
 
     const QString name = dialog.agentName();
     const QString label = name.isEmpty() ? QStringLiteral("terminal") : name;
-    statusBar()->showMessage(QStringLiteral("Criando %1…").arg(label));
+    showStatus(QStringLiteral("Criando %1…").arg(label));
     m_backend->createTerminal(workspaceId, name, dialog.folder(), dialog.agentKind(),
                               [this, label](bool ok, const QString& paneId, const QString& error) {
                                   if (ok) {
                                       m_pendingAgentPane = paneId;
-                                      statusBar()->showMessage(QStringLiteral("%1 criado").arg(label), kStatusMessageMs);
+                                      showStatus(QStringLiteral("%1 criado").arg(label), kStatusMessageMs);
                                   } else if (paneId.isEmpty()) {
-                                      statusBar()->showMessage(QStringLiteral("Falha ao criar %1: %2").arg(label, error),
+                                      showStatus(QStringLiteral("Falha ao criar %1: %2").arg(label, error),
                                                                kStatusMessageMs);
                                   } else {
-                                      statusBar()->showMessage(error, kStatusMessageMs);
+                                      showStatus(error, kStatusMessageMs);
                                   }
                               });
 }
@@ -737,7 +737,7 @@ void MainWindow::configureSpace(const QString& workspaceId)
         return;
     m_discoveryStale = true;
     m_backend->configureSpace(workspaceId, dialog.patterns(), [this](bool ok, const QString&, const QString& error) {
-        statusBar()->showMessage(ok ? QStringLiteral("Padrões do space salvos")
+        showStatus(ok ? QStringLiteral("Padrões do space salvos")
                                     : QStringLiteral("Falha ao salvar os padrões: %1").arg(error),
                                  kStatusMessageMs);
     });
@@ -811,11 +811,25 @@ QWidget* MainWindow::buildPlaceholder(const QString& title, const QString& subti
 void MainWindow::buildStatusBar()
 {
     m_connectionLabel = new QLabel(connectionText(false));
+    m_messageLabel = new QLabel;
+    m_messageLabel->setObjectName(QStringLiteral("statusMessage"));
     m_agentsLabel = new QLabel;
     m_worktreeLabel = new QLabel(QStringLiteral("nenhuma worktree"));
+    m_messageTimer = new QTimer(this);
+    m_messageTimer->setSingleShot(true);
+    connect(m_messageTimer, &QTimer::timeout, this, [this] { m_messageLabel->clear(); });
     statusBar()->addWidget(m_connectionLabel);
+    statusBar()->addWidget(m_messageLabel);
     statusBar()->addWidget(m_agentsLabel);
     statusBar()->addPermanentWidget(m_worktreeLabel);
+}
+
+void MainWindow::showStatus(const QString& message, int timeoutMs)
+{
+    m_messageTimer->stop();
+    m_messageLabel->setText(message);
+    if (timeoutMs > 0)
+        m_messageTimer->start(timeoutMs);
 }
 
 }

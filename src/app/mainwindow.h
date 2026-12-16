@@ -44,6 +44,7 @@ public:
     ~MainWindow() override;
 
     void showTool(Tool tool);
+    void showStatus(const QString& message, int timeoutMs = 0);
     backend::AgentBackend* backend() const { return m_backend; }
 
 protected:
@@ -104,7 +105,9 @@ private:
     TopBar* m_topBar = nullptr;
     ToolRail* m_rail = nullptr;
     QLabel* m_connectionLabel = nullptr;
+    QLabel* m_messageLabel = nullptr;
     QLabel* m_agentsLabel = nullptr;
+    QTimer* m_messageTimer = nullptr;
     QLabel* m_worktreeLabel = nullptr;
 };
 
