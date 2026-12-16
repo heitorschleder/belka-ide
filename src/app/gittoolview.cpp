@@ -1004,6 +1004,10 @@ struct GitToolView::Private {
     QStackedWidget* stack = nullptr;
     diff::SideBySideDiffView* sideView = nullptr;
     diff::UnifiedDiffView* unifiedView = nullptr;
+    diff::DiffDocument shownDocument;
+    bool sideStale = false;
+    bool unifiedStale = false;
+    int shownChunk = -1;
 
     const ReviewTarget* findTarget(const QString& paneId) const
     {
@@ -1107,6 +1111,8 @@ struct GitToolView::Private {
     {
         const ReviewTarget* target = findTarget(paneId);
         if (!target)
+            return;
+        if (!keepFile && loading && paneId == currentPane)
             return;
 
         const QString previousFile = keepFile ? currentFile : QString();
@@ -1448,16 +1454,37 @@ struct GitToolView::Private {
         } else if (result.lines > kMaxSideLines) {
             showMessage(QStringLiteral("Arquivo grande demais para o diff lado a lado (%1 linhas)").arg(result.lines));
         } else {
-            sideView->setDocument(result.document);
-            unifiedView->setDocument(result.document);
+            shownDocument = result.document;
+            sideStale = true;
+            unifiedStale = true;
+            mountActiveView();
             documentShown = true;
             showDocument();
-            if (!result.document.chunks.isEmpty()) {
-                sideView->goToChunk(0);
-                unifiedView->goToChunk(0);
-            }
+            if (!shownDocument.chunks.isEmpty())
+                goToChunk(0);
         }
         updateControls();
+    }
+
+    void mountActiveView()
+    {
+        if (sideActive()) {
+            if (sideStale) {
+                sideView->setDocument(shownDocument);
+                sideStale = false;
+            }
+        } else if (unifiedStale) {
+            unifiedView->setDocument(shownDocument);
+            unifiedStale = false;
+        }
+    }
+
+    void goToChunk(int index)
+    {
+        if (sideActive())
+            sideView->goToChunk(index);
+        else
+            unifiedView->goToChunk(index);
     }
 
     void showMessage(const QString& text)
@@ -1529,8 +1556,13 @@ struct GitToolView::Private {
 
     void showMode()
     {
-        if (documentShown)
+        if (documentShown) {
+            const int chunk = shownChunk;
             showDocument();
+            mountActiveView();
+            if (chunk >= 0 && chunk < chunkCount())
+                goToChunk(chunk);
+        }
         updateControls();
     }
 
@@ -1917,13 +1949,19 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
             });
 
     auto requestComment = [this](int line) {
-        const QStringList& lines = d->sideView->document().rightLines;
+        const QStringList& lines = d->shownDocument.rightLines;
         emit commentRequested(d->currentFile, line, line >= 0 && line < lines.size() ? lines.at(line) : QString(), QCursor::pos());
     };
     connect(d->sideView, &diff::SideBySideDiffView::addCommentRequested, this, requestComment);
     connect(d->unifiedView, &diff::UnifiedDiffView::addCommentRequested, this, requestComment);
-    connect(d->sideView, &diff::SideBySideDiffView::currentChunkChanged, this, [this] { d->updateControls(); });
-    connect(d->unifiedView, &diff::UnifiedDiffView::currentChunkChanged, this, [this] { d->updateControls(); });
+    connect(d->sideView, &diff::SideBySideDiffView::currentChunkChanged, this, [this](int index) {
+        d->shownChunk = index;
+        d->updateControls();
+    });
+    connect(d->unifiedView, &diff::UnifiedDiffView::currentChunkChanged, this, [this](int index) {
+        d->shownChunk = index;
+        d->updateControls();
+    });
     connect(d->tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current) {
         if (!current || isFolder(current))
             return;
