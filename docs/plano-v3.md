@@ -1,5 +1,7 @@
 # Plano da V3: quadro de post-its
 
+**Andamento (16/12/2026):** o autor pediu para começar já, junto com a fase D da V2. Contrato (`protocol::Note`, métodos de post-it no `AgentBackend`) no main; tela (fase C) e servidor (fase B) em paralelo.
+
 Proposto em 16/12/2026, para revisão. A ideia nasceu em `proximas-features.md` (V3: quadro de tarefas do manager) e ficou mais ampla: um lugar visível para tudo que hoje está espalhado em docs e no chat (features futuras, pendências, decisões em aberto). Começa depois que a V2 estiver estável no uso diário (fase D).
 
 ## O que é

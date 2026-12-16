@@ -175,4 +175,45 @@ QByteArray encodeLine(const QJsonObject& message)
     return QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
 }
 
+
+QJsonObject toJson(const Note& note)
+{
+    return {{QStringLiteral("id"), note.id},
+            {QStringLiteral("boardId"), note.boardId},
+            {QStringLiteral("title"), note.title},
+            {QStringLiteral("body"), note.body},
+            {QStringLiteral("color"), note.color},
+            {QStringLiteral("tags"), QJsonArray::fromStringList(note.tags)},
+            {QStringLiteral("author"), note.author},
+            {QStringLiteral("assignee"), note.assignee.isEmpty() ? QJsonValue() : QJsonValue(note.assignee)},
+            {QStringLiteral("links"), QJsonArray::fromStringList(note.links)},
+            {QStringLiteral("x"), note.x},
+            {QStringLiteral("y"), note.y},
+            {QStringLiteral("createdAt"), note.createdAt},
+            {QStringLiteral("updatedAt"), note.updatedAt}};
+}
+
+std::optional<Note> noteFromJson(const QJsonObject& object)
+{
+    Note note;
+    note.id = object.value(QStringLiteral("id")).toString();
+    note.boardId = object.value(QStringLiteral("boardId")).toString();
+    if (note.id.isEmpty() || note.boardId.isEmpty())
+        return std::nullopt;
+    note.title = object.value(QStringLiteral("title")).toString();
+    note.body = object.value(QStringLiteral("body")).toString();
+    note.color = object.value(QStringLiteral("color")).toString(QStringLiteral("yellow"));
+    for (const QJsonValue& v : object.value(QStringLiteral("tags")).toArray())
+        note.tags.append(v.toString());
+    note.author = object.value(QStringLiteral("author")).toString();
+    note.assignee = object.value(QStringLiteral("assignee")).toString();
+    for (const QJsonValue& v : object.value(QStringLiteral("links")).toArray())
+        note.links.append(v.toString());
+    note.x = object.value(QStringLiteral("x")).toInt();
+    note.y = object.value(QStringLiteral("y")).toInt();
+    note.createdAt = object.value(QStringLiteral("createdAt")).toString();
+    note.updatedAt = object.value(QStringLiteral("updatedAt")).toString();
+    return note;
+}
+
 }

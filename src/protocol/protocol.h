@@ -41,6 +41,24 @@ struct Terminal {
     int order = 0;
 };
 
+inline constexpr auto kGeneralBoard = "general";
+
+struct Note {
+    QString id;
+    QString boardId;
+    QString title;
+    QString body;
+    QString color = QStringLiteral("yellow");
+    QStringList tags;
+    QString author;
+    QString assignee;
+    QStringList links;
+    int x = 0;
+    int y = 0;
+    QString createdAt;
+    QString updatedAt;
+};
+
 struct Snapshot {
     QList<Space> spaces;
     QList<Terminal> terminals;
@@ -52,6 +70,8 @@ QJsonObject toJson(const Snapshot& snapshot);
 std::optional<Space> spaceFromJson(const QJsonObject& object);
 std::optional<Terminal> terminalFromJson(const QJsonObject& object);
 std::optional<Snapshot> snapshotFromJson(const QJsonObject& object);
+QJsonObject toJson(const Note& note);
+std::optional<Note> noteFromJson(const QJsonObject& object);
 
 QString defaultSocketPath();
 QString defaultDataDir();

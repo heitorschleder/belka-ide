@@ -1,6 +1,7 @@
 #pragma once
 
 #include "herdr/herdrtypes.h"
+#include "protocol/protocol.h"
 
 #include <QObject>
 #include <QString>
@@ -10,6 +11,8 @@
 
 namespace belka::backend {
 
+using NotesDone = std::function<void(bool ok, const QList<protocol::Note>& notes, const QString& error)>;
+using NoteDone = std::function<void(bool ok, const protocol::Note& note, const QString& error)>;
 using Done = std::function<void(bool ok, const QString& id, const QString& error)>;
 
 class AgentBackend : public QObject {
@@ -57,7 +60,24 @@ public:
     }
     virtual void shutdownServer(Done done) { done(false, {}, QStringLiteral("não suportado por este backend")); }
 
+    virtual bool supportsNotes() const { return false; }
+    virtual void listNotes(const QString& boardId, NotesDone done) { Q_UNUSED(boardId); done(false, {}, unsupported()); }
+    virtual void createNote(const protocol::Note& note, NoteDone done) { Q_UNUSED(note); done(false, {}, unsupported()); }
+    virtual void updateNote(const protocol::Note& note, NoteDone done) { Q_UNUSED(note); done(false, {}, unsupported()); }
+    virtual void moveNote(const QString& noteId, int x, int y, NoteDone done)
+    {
+        Q_UNUSED(noteId); Q_UNUSED(x); Q_UNUSED(y);
+        done(false, {}, unsupported());
+    }
+    virtual void doneNote(const QString& noteId, Done done) { Q_UNUSED(noteId); done(false, {}, unsupported()); }
+    virtual void undoNote(const QString& undoToken, NoteDone done) { Q_UNUSED(undoToken); done(false, {}, unsupported()); }
+
+protected:
+    static QString unsupported() { return QStringLiteral("não suportado por este backend"); }
+
 signals:
+    void noteChanged(const belka::protocol::Note& note);
+    void noteDone(const QString& noteId, const QString& boardId, const QString& title, const QString& byTerminalId);
     void connectedChanged(bool connected);
     void snapshotChanged();
     void agentStatusChanged(const QString& paneId, belka::herdr::AgentStatus status);
