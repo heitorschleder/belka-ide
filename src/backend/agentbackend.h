@@ -79,6 +79,17 @@ public:
     }
     virtual void doneNote(const QString& noteId, Done done) { Q_UNUSED(noteId); done(false, {}, unsupported()); }
     virtual void undoNote(const QString& undoToken, NoteDone done) { Q_UNUSED(undoToken); done(false, {}, unsupported()); }
+    virtual void enqueueNote(const QString& noteId, NotesDone done) { Q_UNUSED(noteId); done(false, {}, unsupported()); }
+    virtual void reorderNote(const QString& noteId, int position, NotesDone done)
+    {
+        Q_UNUSED(noteId); Q_UNUSED(position);
+        done(false, {}, unsupported());
+    }
+    virtual void dequeueNote(const QString& noteId, int x, int y, NotesDone done)
+    {
+        Q_UNUSED(noteId); Q_UNUSED(x); Q_UNUSED(y);
+        done(false, {}, unsupported());
+    }
 
     virtual bool supportsActivities() const { return false; }
     virtual void listActivities(const QString& spaceId, ActivitiesDone done) { Q_UNUSED(spaceId); done(false, {}, unsupported()); }

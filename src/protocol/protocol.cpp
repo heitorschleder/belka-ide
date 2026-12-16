@@ -191,6 +191,7 @@ QJsonObject toJson(const Note& note)
             {QStringLiteral("links"), QJsonArray::fromStringList(note.links)},
             {QStringLiteral("x"), note.x},
             {QStringLiteral("y"), note.y},
+            {QStringLiteral("queuePosition"), note.queuePosition},
             {QStringLiteral("createdAt"), note.createdAt},
             {QStringLiteral("updatedAt"), note.updatedAt}};
 }
@@ -213,6 +214,7 @@ std::optional<Note> noteFromJson(const QJsonObject& object)
         note.links.append(v.toString());
     note.x = object.value(QStringLiteral("x")).toInt();
     note.y = object.value(QStringLiteral("y")).toInt();
+    note.queuePosition = object.value(QStringLiteral("queuePosition")).toInt();
     note.createdAt = object.value(QStringLiteral("createdAt")).toString();
     note.updatedAt = object.value(QStringLiteral("updatedAt")).toString();
     return note;

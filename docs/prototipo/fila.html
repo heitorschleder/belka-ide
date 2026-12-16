@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Belka IDE: Fila no Quadro (protótipo)</title>
+<style>
+  :root {
+    --chrome: #26282C; --island: #1E1F22; --toolbar: #2B2D30; --sel: #343B47; --line: #393B40;
+    --text: #C8CCD4; --dim: #7F8691; --accent: #3574F0;
+    --n-yellow: #E8D27A; --n-blue: #8DB7F0; --n-green: #9FD3A3; --n-pink: #E9A6C0; --n-gray: #B9BEC7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1440px; height: 900px; background: var(--chrome); color: var(--text);
+         font: 13px Inter, "Noto Sans", sans-serif; display: grid;
+         grid-template-rows: 40px 1fr 24px; grid-template-columns: 44px 1fr; overflow: hidden; }
+  .top { grid-column: 1 / 3; display: flex; align-items: center; gap: 14px; padding: 0 14px; }
+  .logo { width: 22px; height: 22px; border-radius: 6px; background: #2A2F3A; display: grid; place-items: center; font-size: 11px; color: #F4EDE1; }
+  .brand b { color: #fff; } .brand span { color: var(--dim); }
+  .rail { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 6px; }
+  .rail div { width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; color: var(--dim); font-size: 14px; }
+  .rail .on { background: var(--accent); color: #fff; }
+  main { padding: 6px; min-height: 0; }
+  .island { background: var(--island); border-radius: 8px; height: 100%; display: grid; grid-template-rows: 44px auto auto auto 1fr; overflow: hidden; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--toolbar); }
+  .select { border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; background: var(--island); }
+  .chip { border: 1px solid var(--line); border-radius: 10px; padding: 2px 9px; color: var(--dim); font-size: 12px; }
+  .search { margin-left: auto; width: 200px; border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; color: var(--dim); background: var(--island); }
+  .btn { background: var(--accent); color: #fff; border-radius: 4px; padding: 5px 12px; font-weight: 600; }
+  .btn2 { background: var(--sel); color: var(--text); border-radius: 4px; padding: 5px 12px; }
+  .section { display: flex; align-items: center; gap: 8px; padding: 10px 16px 6px; color: #DFE1E5; font-weight: 700; font-size: 12.5px; letter-spacing: .3px; }
+  .section .sub { color: var(--dim); font-weight: 400; }
+  .section .hint { margin-left: auto; color: var(--dim); font-weight: 400; font-size: 11.5px; }
+  .queue { margin: 0 12px 8px; height: 184px; border: 1px solid var(--line); border-radius: 8px; background: #23252A;
+           display: flex; gap: 14px; align-items: center; padding: 0 12px; overflow: hidden; position: relative; }
+  .queue::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 60px; background: linear-gradient(90deg, transparent, #23252A); }
+  .ideas { position: relative; border-top: 1px solid var(--line); overflow: hidden;
+           background-image: radial-gradient(#2C2F35 1px, transparent 1px); background-size: 22px 22px; }
+  .note { width: 200px; height: 156px; flex: none; border-radius: 3px; padding: 10px 12px; color: #23252A;
+          box-shadow: 0 6px 14px rgba(0,0,0,.35); position: relative; }
+  .ideas .note { position: absolute; }
+  .note h4 { margin: 0 0 6px; font-size: 13px; line-height: 1.3; }
+  .note p { margin: 0; font-size: 11.5px; line-height: 1.4; color: #3A3D44; }
+  .note .meta { position: absolute; left: 12px; right: 12px; bottom: 8px; display: flex; gap: 5px; font-size: 10.5px; }
+  .note .tag { background: rgba(0,0,0,.12); border-radius: 8px; padding: 0 6px; }
+  .num { position: absolute; top: -9px; left: -9px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent);
+         color: #fff; font-weight: 700; font-size: 12px; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+  .yellow { background: var(--n-yellow); } .blue { background: var(--n-blue); } .green { background: var(--n-green); }
+  .pink { background: var(--n-pink); } .gray { background: var(--n-gray); }
+  .slot { width: 200px; height: 156px; flex: none; border: 2px dashed var(--accent); border-radius: 4px; display: grid; place-items: center;
+          color: #8DB7F0; font-size: 12px; background: rgba(53,116,240,.07); }
+  .ghost { position: absolute; left: 980px; top: 92px; transform: rotate(-3deg); opacity: .92; outline: 2px solid var(--accent); }
+  .cursor { position: absolute; left: 1080px; top: 150px; font-size: 18px; color: #fff; }
+  .arrow { position: absolute; left: 1020px; top: 4px; color: #8DB7F0; font-size: 12px; }
+  .legend { position: absolute; right: 16px; bottom: 14px; width: 360px; background: var(--toolbar); border: 1px solid var(--line);
+            border-radius: 8px; padding: 12px 14px; font-size: 12px; line-height: 1.55; color: var(--text); }
+  .legend b { color: #fff; }
+  .status { grid-column: 1 / 3; color: var(--dim); font-size: 12px; display: flex; align-items: center; gap: 18px; padding: 0 12px; }
+</style>
+</head>
+<body>
+  <div class="top"><div class="logo">B</div><div class="brand"><b>Belka</b> <span>IDE</span></div></div>
+  <div class="rail"><div>&gt;_</div><div>⑂</div><div>≡</div><div class="on">▤</div></div>
+  <main>
+    <section class="island">
+      <div class="bar">
+        <span class="select">meu-projeto ⌄</span>
+        <span class="chip">feature</span><span class="chip">ideia</span><span class="chip">bug</span>
+        <span class="search">Buscar post-its</span>
+        <span class="btn2">Organizar</span><span class="btn">+ Post-it</span>
+      </div>
+
+      <div class="section">Priorizados <span class="sub">· 4 na ordem de implantação</span><span class="hint">arraste um post-it para cá: entra no fim · arraste dentro da fila para mudar a ordem</span></div>
+      <div class="queue">
+        <div class="note green"><span class="num">1</span><h4>Exportar relatório em CSV</h4><p>Botão na tela de vendas; respeita o filtro atual.</p><div class="meta"><span class="tag">feature</span></div></div>
+        <div class="note blue"><span class="num">2</span><h4>Login com e-mail e senha</h4><p>Validação no formulário e mensagem de senha expirada.</p><div class="meta"><span class="tag">feature</span></div></div>
+        <div class="note yellow"><span class="num">3</span><h4>Paginar a consulta de vendas</h4><p>Hoje carrega tudo de uma vez.</p><div class="meta"><span class="tag">bug</span></div></div>
+        <div class="note pink"><span class="num">4</span><h4>Tema claro</h4><p>Seguir o tema do sistema.</p><div class="meta"><span class="tag">ideia</span></div></div>
+        <div class="slot">entra aqui: 5</div>
+      </div>
+
+      <div class="section">Ideias <span class="sub">· 6 soltas</span></div>
+      <div class="ideas">
+        <div class="note yellow" style="left:24px;top:20px"><h4>Atalhos de teclado configuráveis</h4><p>Tela nas configurações.</p><div class="meta"><span class="tag">ideia</span></div></div>
+        <div class="note gray" style="left:248px;top:36px"><h4>Notificação no desktop</h4><p>Quando um agente bloquear.</p><div class="meta"><span class="tag">ideia</span></div></div>
+        <div class="note blue" style="left:472px;top:14px"><h4>Busca global</h4><p>Arquivos, post-its e atividades.</p><div class="meta"><span class="tag">feature</span></div></div>
+        <div class="note green" style="left:700px;top:40px"><h4>Histórico de revisões</h4><p>Ver revisões já enviadas.</p><div class="meta"><span class="tag">feature</span></div></div>
+        <div class="note pink" style="left:60px;top:220px"><h4>Modo apresentação</h4><p>Esconde painéis.</p><div class="meta"><span class="tag">ideia</span></div></div>
+        <div class="note yellow ghost"><h4>Importar do Jira</h4><p>Cards viram post-its.</p><div class="meta"><span class="tag">ideia</span></div></div>
+        <div class="cursor">✋</div>
+        <div class="legend">
+          <b>Como funciona</b><br>
+          Solto na faixa <b>Priorizados</b>, o post-it entra <b>no fim</b> (aqui, 5), não importa onde soltou.<br>
+          Para mudar a ordem, arraste dentro da faixa: os outros abrem espaço e os números se refazem.<br>
+          Para tirar da fila, arraste de volta para <b>Ideias</b>, ou "Tirar da fila" no painel.<br>
+          Muitos priorizados: a faixa rola para o lado. A altura é sempre a de um card.<br>
+          O agente vê a ordem pelo MCP (<i>fila: 1</i>, <i>fila: 2</i>…).
+        </div>
+      </div>
+    </section>
+  </main>
+  <div class="status"><span>servidor Belka · conectado</span><span>10 post-its · 4 priorizados</span></div>
+</body>
+</html>

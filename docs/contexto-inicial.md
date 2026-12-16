@@ -62,6 +62,7 @@ Referência navegável: o protótipo em `docs/prototipo/` (ver *Referências*).
 - **Canal:** linha do tempo das mensagens: hora, origem → destino, tipo (brief, resultado, entrega, bloqueio) e texto.
 - **Barra de status:** "herdr 0.9.5 · socket conectado", contagem de agentes por estado, worktree atual.
 - **Atividade (no lugar do Canal):** decidido em 16/12/2026. Um cartão por agente do space com a lista do que ele está fazendo; o agente escreve pelo MCP, a pessoa pela tela; concluir remove. Plano em `docs/plano-atividade.md`, protótipo em `docs/prototipo/atividade.html`.
+- **Fila do Quadro:** decidido em 16/12/2026. Faixa **Priorizados** no topo do Quadro (ordem de implantação, só a pessoa ordena; o agente lê pelo MCP) e o mural solto embaixo, **Ideias**. Plano em `docs/plano-fila.md`, protótipo em `docs/prototipo/fila.html`.
 - **Configurações:** desde 16/12/2026 é uma tela da janela (engrenagem no pé da barra de ícones), como Console, Git e Quadro, e não um pop-up; Esc volta à tela anterior.
 
 ## Identidade visual
