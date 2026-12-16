@@ -440,6 +440,8 @@ TerminalSession* ServerState::launch(const protocol::Terminal& terminal, const Q
             });
     connect(session, &TerminalSession::titleChanged, this,
             [this, terminalId, session](const QString& title) { onTitleChanged(terminalId, session, title); });
+    connect(session, &TerminalSession::foregroundCwdChanged, this,
+            [this, terminalId, session](const QString& cwd) { onForegroundCwdChanged(terminalId, session, cwd); });
 
     const QStringList environment {QStringLiteral("BELKA_TERMINAL_ID=") + terminalId,
                                    QStringLiteral("BELKA_SOCKET_PATH=") + m_socketPath,
@@ -494,6 +496,16 @@ void ServerState::onTitleChanged(const QString& terminalId, TerminalSession* ses
         return;
     }
     it->terminal.title = title;
+    emit terminalUpdated(protocol::toJson(it->terminal));
+}
+
+void ServerState::onForegroundCwdChanged(const QString& terminalId, TerminalSession* session, const QString& cwd)
+{
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end() || it->session != session) {
+        return;
+    }
+    it->terminal.foregroundCwd = cwd;
     emit terminalUpdated(protocol::toJson(it->terminal));
 }
 

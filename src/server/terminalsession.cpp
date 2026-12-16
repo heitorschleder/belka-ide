@@ -119,6 +119,11 @@ protocol::Status TerminalSession::status() const
     return m_status;
 }
 
+QString TerminalSession::foregroundCwd() const
+{
+    return m_foregroundCwd;
+}
+
 void TerminalSession::handleOutput(const QByteArray& chunk)
 {
     m_screen.feed(chunk);
@@ -170,6 +175,12 @@ void TerminalSession::observe(const QDateTime& now)
     if (title != m_title) {
         m_title = title;
         emit titleChanged(title);
+    }
+
+    const QString cwd = isRunning() ? server::foregroundCwd(m_pty->masterFd()) : QString();
+    if (cwd != m_foregroundCwd) {
+        m_foregroundCwd = cwd;
+        emit foregroundCwdChanged(cwd);
     }
 }
 

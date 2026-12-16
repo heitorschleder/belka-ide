@@ -91,6 +91,7 @@ private:
     void onStatusChanged(const QString& terminalId, TerminalSession* session, const QString& agent,
                          protocol::Status status);
     void onTitleChanged(const QString& terminalId, TerminalSession* session, const QString& title);
+    void onForegroundCwdChanged(const QString& terminalId, TerminalSession* session, const QString& cwd);
     void onExited(const QString& terminalId, TerminalSession* session, int exitCode);
     void log(const QString& message) const;
 

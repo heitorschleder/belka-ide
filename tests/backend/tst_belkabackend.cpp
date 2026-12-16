@@ -4,6 +4,7 @@
 #include "terminal/pty.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -80,6 +81,7 @@ private slots:
     void attachCommandConnectsTerminalToServer();
     void closeTerminalRemovesFromSnapshot();
     void restartTerminalRevivesDeadTerminal();
+    void agentCwdFollowsForegroundDirectory();
 };
 
 void TstBelkaBackend::connectsWithEmptySnapshot()
@@ -231,6 +233,27 @@ void TstBelkaBackend::restartTerminalRevivesDeadTerminal()
                                           [&restarted](bool ok, const QString&, const QString&) { restarted = ok; });
     QTRY_VERIFY(restarted);
     QTRY_VERIFY(fixture.agentBackend->snapshot().agents.first().alive);
+}
+
+void TstBelkaBackend::agentCwdFollowsForegroundDirectory()
+{
+#if !defined(Q_OS_LINUX) && !defined(Q_OS_MACOS)
+    QSKIP("foreground directory lookup is implemented for Linux and macOS only");
+#else
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+
+    const QStringList command {QStringLiteral("/bin/sh"), QStringLiteral("-c"),
+                               QStringLiteral("cd /tmp && exec sleep 5")};
+    const auto created = fixture.state->createTerminal(spaceId, QStringLiteral("cd"), QString(), command, 80, 24);
+    QVERIFY(created.ok());
+    const QString tmp = QFileInfo(QStringLiteral("/tmp")).canonicalFilePath();
+    QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(fixture.agentBackend->snapshot().agents.value(0).cwd).canonicalFilePath(), tmp,
+                              5000);
+#endif
 }
 
 QTEST_MAIN(TstBelkaBackend)

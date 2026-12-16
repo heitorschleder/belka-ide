@@ -87,7 +87,7 @@ herdr::Snapshot toHerdr(const protocol::Snapshot& state)
         agent.workspaceId = terminal.spaceId;
         agent.agent = terminal.agent;
         agent.title = terminal.name;
-        agent.cwd = terminal.cwd;
+        agent.cwd = terminal.foregroundCwd.isEmpty() ? terminal.cwd : terminal.foregroundCwd;
         agent.status = herdr::agentStatusFromString(protocol::statusToString(terminal.status));
         agent.alive = terminal.alive;
         agent.agentSession = terminal.agentSession;
