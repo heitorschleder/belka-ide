@@ -44,6 +44,17 @@ QList<QUrl> clickAt(TerminalWidget& widget, int col)
     return urls;
 }
 
+QString captureScript(int bytes)
+{
+    return QStringLiteral("stty raw -echo; printf READY; head -c %1 | tr '\\033' '^'; printf END").arg(bytes);
+}
+
+void sendWheel(TerminalWidget& widget, QPointF pos, int delta, Qt::KeyboardModifiers mods = Qt::NoModifier)
+{
+    QWheelEvent wheel(pos, pos, QPoint(0, 0), QPoint(0, delta), Qt::NoButton, mods, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(&widget, &wheel);
+}
+
 class RecordingTerminal : public TerminalWidget {
 public:
     QList<QRect> paints;
@@ -70,6 +81,12 @@ private slots:
     void startRunsProgramIntoScreen();
     void scrollbackKeepsHistory();
     void wheelScrollsHistory();
+    void wheelGoesToMouseProgram();
+    void wheelBecomesArrowsOnAltScreen();
+    void wheelWithoutModesScrollsLocally();
+    void shiftWheelScrollsLocallyWithMouse();
+    void shiftHorizontalWheelScrollsLocally();
+    void shiftPageUpScrollsOneScreen();
     void doubleClickSelectsWord();
     void hiddenCursorKeepsScreen();
     void partialUpdateRepaintsOnlyChangedCells();
@@ -150,6 +167,72 @@ void TstTerminalWidget::wheelScrollsHistory()
     QCOMPARE(widget.scrollOffset(), 3);
     widget.feed("x");
     QCOMPARE(widget.scrollOffset(), 3);
+    QTest::keyClick(&widget, Qt::Key_A);
+    QCOMPARE(widget.scrollOffset(), 0);
+}
+
+void TstTerminalWidget::wheelGoesToMouseProgram()
+{
+    TerminalWidget widget;
+    widget.feed("\x1b[?1000h\x1b[?1006h");
+    QVERIFY(widget.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), captureScript(30)}));
+    QTRY_VERIFY(widget.screenText().contains(QStringLiteral("READY")));
+    sendWheel(widget, QPointF(0, 0), 120);
+    QTRY_VERIFY(widget.screenText().contains(QStringLiteral("^[<64;1;1M^[<64;1;1M^[<64;1;1MEND")));
+    QCOMPARE(widget.scrollOffset(), 0);
+}
+
+void TstTerminalWidget::wheelBecomesArrowsOnAltScreen()
+{
+    TerminalWidget widget;
+    widget.feed("\x1b[?1049h");
+    QVERIFY(widget.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), captureScript(9)}));
+    QTRY_VERIFY(widget.screenText().contains(QStringLiteral("READY")));
+    sendWheel(widget, QPointF(0, 0), 120);
+    QTRY_VERIFY(widget.screenText().contains(QStringLiteral("^[A^[A^[AEND")));
+}
+
+void TstTerminalWidget::wheelWithoutModesScrollsLocally()
+{
+    TerminalWidget widget;
+    feedNumberedLines(widget, 40);
+    QVERIFY(widget.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), captureScript(1)}));
+    QTRY_VERIFY(widget.screenText().contains(QStringLiteral("READY")));
+    sendWheel(widget, QPointF(0, 0), 120);
+    QCOMPARE(widget.scrollOffset(), 3);
+    QTest::keyClick(&widget, Qt::Key_X);
+    QTRY_VERIFY(widget.screenText().contains(QStringLiteral("xEND")));
+}
+
+void TstTerminalWidget::shiftWheelScrollsLocallyWithMouse()
+{
+    TerminalWidget widget;
+    widget.feed("\x1b[?1000h\x1b[?1006h");
+    feedNumberedLines(widget, 40);
+    sendWheel(widget, QPointF(0, 0), 120, Qt::ShiftModifier);
+    QCOMPARE(widget.scrollOffset(), 3);
+}
+
+void TstTerminalWidget::shiftHorizontalWheelScrollsLocally()
+{
+    TerminalWidget widget;
+    widget.feed("\x1b[?1000h\x1b[?1006h");
+    feedNumberedLines(widget, 40);
+    QWheelEvent wheel(QPointF(0, 0), QPointF(0, 0), QPoint(0, 0), QPoint(120, 0), Qt::NoButton,
+                      Qt::ShiftModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(&widget, &wheel);
+    QCOMPARE(widget.scrollOffset(), 3);
+}
+
+void TstTerminalWidget::shiftPageUpScrollsOneScreen()
+{
+    TerminalWidget widget;
+    feedNumberedLines(widget, 60);
+    QTest::keyClick(&widget, Qt::Key_PageUp, Qt::ShiftModifier);
+    QCOMPARE(widget.scrollOffset(), widget.gridSize().height());
+    QTest::keyClick(&widget, Qt::Key_PageDown, Qt::ShiftModifier);
+    QCOMPARE(widget.scrollOffset(), 0);
+    QTest::keyClick(&widget, Qt::Key_PageUp, Qt::ShiftModifier);
     QTest::keyClick(&widget, Qt::Key_A);
     QCOMPARE(widget.scrollOffset(), 0);
 }
