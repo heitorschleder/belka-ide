@@ -591,6 +591,7 @@ struct ConsoleView::Private {
 
     ConsoleView* q;
     bool attachEnabled = true;
+    std::function<QStringList(const QString&)> attachCommand;
     bool sidebarCollapsed = false;
     bool columnsPending = true;
     int sidebarWidth = kSidebarWidth;
@@ -1080,9 +1081,9 @@ struct ConsoleView::Private {
         if (!agent(pane))
             return nullptr;
 
-        QWidget* view = attachEnabled
-            ? makeTerminal(QStringLiteral("herdr"),
-                           {QStringLiteral("agent"), QStringLiteral("attach"), pane}, QString())
+        const QStringList command = attachCommand ? attachCommand(pane) : QStringList();
+        QWidget* view = attachEnabled && !command.isEmpty()
+            ? makeTerminal(command.first(), command.mid(1), QString())
             : makePlaceholder(QStringLiteral("attach desligado: ") + pane);
         agentViews.insert(pane, view);
         views->addWidget(view);
@@ -1378,6 +1379,11 @@ ConsoleView::~ConsoleView() = default;
 void ConsoleView::setAttachEnabled(bool enabled)
 {
     d->attachEnabled = enabled;
+}
+
+void ConsoleView::setAttachCommand(std::function<QStringList(const QString& paneId)> command)
+{
+    d->attachCommand = std::move(command);
 }
 
 void ConsoleView::setSnapshot(const herdr::Snapshot& snapshot)

@@ -75,6 +75,7 @@ CommandLine pullRequestCommentCommand(const QString& repoSlug, int pullRequest, 
 
 struct ReviewSender::Private {
     QString programOverride;
+    backend::AgentBackend* backend = nullptr;
 };
 
 ReviewSender::ReviewSender(QObject* parent) : QObject(parent), d(std::make_unique<Private>()) {}
@@ -85,18 +86,19 @@ void ReviewSender::setProgramOverride(const QString& program)
     d->programOverride = program;
 }
 
-void ReviewSender::sendToAgent(const QString& paneId, const QString& prompt, const QString& workingDirectory)
+void ReviewSender::setBackend(backend::AgentBackend* backend)
 {
-    const CommandLine command = withOverride(agentPromptCommand(paneId, prompt), d->programOverride);
-    runProcess(this, command, workingDirectory, [this](const ProcessResult& result) {
-        if ((result.out + result.err).contains(QStringLiteral("agent_blocked"))) {
-            emit finished(false, QStringLiteral("O agente está aguardando permissão. Responda no terminal e envie de novo."));
-            return;
-        }
-        if (result.ok)
-            emit finished(true, QStringLiteral("Revisão enviada ao agente"));
-        else
-            emit finished(false, result.failureText());
+    d->backend = backend;
+}
+
+void ReviewSender::sendToAgent(const QString& paneId, const QString& prompt, const QString&)
+{
+    if (!d->backend) {
+        emit finished(false, QStringLiteral("Nenhum backend de agentes"));
+        return;
+    }
+    d->backend->prompt(paneId, prompt, [this](bool ok, const QString&, const QString& error) {
+        emit finished(ok, ok ? QStringLiteral("Revisão enviada ao agente") : error);
     });
 }
 

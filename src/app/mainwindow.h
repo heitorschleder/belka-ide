@@ -7,14 +7,12 @@
 #include <QMainWindow>
 #include <QStringList>
 
-#include <functional>
-
 class QLabel;
 class QStackedWidget;
 class QTimer;
 
-namespace belka::herdr {
-class HerdrClient;
+namespace belka::backend {
+class AgentBackend;
 }
 
 namespace belka::review {
@@ -29,9 +27,6 @@ class ConsoleView;
 class GitToolView;
 class ToolRail;
 class TopBar;
-
-QStringList renameSpaceArgs(const QString& workspaceId, const QString& name);
-QStringList renameAgentArgs(const QString& paneId, const QString& name);
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -58,10 +53,7 @@ private:
     void createSpace();
     void renameSpace(const QString& workspaceId);
     void renameAgent(const QString& paneId);
-    void runHerdrRename(const QStringList& args, const QString& doneMessage);
     void createAgent(const QString& workspaceId);
-    void runHerdr(const QStringList& args,
-                  const std::function<void(bool ok, const QByteArray& out, const QString& error)>& done);
 
     void onSnapshotChanged();
     void onScanFinished(const QList<git::WorktreeInfo>& results);
@@ -73,7 +65,7 @@ private:
     void sendReview(const QString& paneId);
     QString agentName(const QString& paneId) const;
 
-    herdr::HerdrClient* m_herdr = nullptr;
+    backend::AgentBackend* m_backend = nullptr;
     git::WorktreeScanner* m_scanner = nullptr;
     QTimer* m_scanTimer = nullptr;
     QHash<QString, git::WorktreeInfo> m_worktrees;

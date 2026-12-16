@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backend/agentbackend.h"
 #include "review/reviewsession.h"
 
 #include <QObject>
@@ -26,6 +27,7 @@ public:
     ~ReviewSender() override;
 
     void setProgramOverride(const QString& program);
+    void setBackend(backend::AgentBackend* backend);
 
     void sendToAgent(const QString& paneId, const QString& prompt, const QString& workingDirectory);
     void sendToPullRequest(int pullRequest, const QList<PullRequestComment>& comments, const QString& workingDirectory);

@@ -20,6 +20,31 @@ QString writeScript(const QTemporaryDir& dir, const QString& name, const QString
     return path;
 }
 
+class StubBackend : public backend::AgentBackend {
+public:
+    bool ok = true;
+    QString error;
+    QString lastPrompt;
+
+    QString name() const override { return QStringLiteral("stub"); }
+    void start() override {}
+    bool isConnected() const override { return true; }
+    const herdr::Snapshot& snapshot() const override { return m_snapshot; }
+    QStringList attachCommand(const QString&) const override { return {}; }
+    void createSpace(const QString&, const QString&, backend::Done) override {}
+    void renameSpace(const QString&, const QString&, backend::Done) override {}
+    void createTerminal(const QString&, const QString&, const QString&, const QString&, backend::Done) override {}
+    void renameTerminal(const QString&, const QString&, backend::Done) override {}
+    void prompt(const QString&, const QString& text, backend::Done done) override
+    {
+        lastPrompt = text;
+        done(ok, {}, error);
+    }
+
+private:
+    herdr::Snapshot m_snapshot;
+};
+
 }
 
 class TstReviewSender : public QObject {
@@ -29,7 +54,7 @@ private slots:
     void agentCommandHasExactArguments();
     void pullRequestCommandHasExactArguments();
     void sendToAgentSucceeds();
-    void sendToAgentReportsBlockedAgent();
+    void sendToAgentReportsBackendFailure();
     void sendToPullRequestPublishesEachComment();
 };
 
@@ -59,36 +84,33 @@ void TstReviewSender::pullRequestCommandHasExactArguments()
 
 void TstReviewSender::sendToAgentSucceeds()
 {
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-
+    StubBackend agent;
     ReviewSender sender;
-    sender.setProgramOverride(writeScript(dir, QStringLiteral("herdr-ok"), QStringLiteral("exit 0")));
+    sender.setBackend(&agent);
 
     QSignalSpy spy(&sender, &ReviewSender::finished);
-    sender.sendToAgent(QStringLiteral("w1:p1"), QStringLiteral("prompt"), dir.path());
+    sender.sendToAgent(QStringLiteral("w1:p1"), QStringLiteral("prompt"), QString());
 
-    QTRY_COMPARE(spy.count(), 1);
+    QCOMPARE(agent.lastPrompt, QStringLiteral("prompt"));
+    QCOMPARE(spy.count(), 1);
     QVERIFY(spy.first().at(0).toBool());
     QCOMPARE(spy.first().at(1).toString(), QStringLiteral("Revisão enviada ao agente"));
 }
 
-void TstReviewSender::sendToAgentReportsBlockedAgent()
+void TstReviewSender::sendToAgentReportsBackendFailure()
 {
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-
+    StubBackend agent;
+    agent.ok = false;
+    agent.error = QStringLiteral("O agente está aguardando permissão. Responda no terminal e envie de novo.");
     ReviewSender sender;
-    sender.setProgramOverride(writeScript(dir, QStringLiteral("herdr-blocked"),
-                                          QStringLiteral("echo agent_blocked >&2\nexit 1")));
+    sender.setBackend(&agent);
 
     QSignalSpy spy(&sender, &ReviewSender::finished);
-    sender.sendToAgent(QStringLiteral("w1:p1"), QStringLiteral("prompt"), dir.path());
+    sender.sendToAgent(QStringLiteral("w1:p1"), QStringLiteral("prompt"), QString());
 
-    QTRY_COMPARE(spy.count(), 1);
+    QCOMPARE(spy.count(), 1);
     QVERIFY(!spy.first().at(0).toBool());
-    QCOMPARE(spy.first().at(1).toString(),
-             QStringLiteral("O agente está aguardando permissão. Responda no terminal e envie de novo."));
+    QCOMPARE(spy.first().at(1).toString(), agent.error);
 }
 
 void TstReviewSender::sendToPullRequestPublishesEachComment()
