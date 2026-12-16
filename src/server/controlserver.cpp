@@ -143,6 +143,23 @@ QString noteDenial(const ServerState& state, const ClientScope& scope, const QSt
     return board.isEmpty() || boardAllowed(state, scope, board) ? QString() : denied;
 }
 
+QString activityDenial(const ServerState& state, const ClientScope& scope, const QString& method,
+                       const QJsonObject& params)
+{
+    const QString denied = QStringLiteral("fora das atividades deste terminal");
+    if (method == QLatin1String("activity.list")) {
+        return text(params, QStringLiteral("spaceId")) == scope.spaceId ? QString()
+                                                                         : QStringLiteral("fora do space deste terminal");
+    }
+    if (method == QLatin1String("activity.create")) {
+        return text(params, QStringLiteral("terminalId")) == scope.terminalId ? QString() : denied;
+    }
+    const QString owner = method == QLatin1String("activity.undo")
+                              ? state.activityUndoTerminal(text(params, QStringLiteral("undoToken")))
+                              : state.activityTerminal(text(params, QStringLiteral("activityId")));
+    return owner.isEmpty() || owner == scope.terminalId ? QString() : denied;
+}
+
 QString forbiddenReason(const ServerState& state, const ClientScope& scope, const QString& method,
                         const QJsonObject& params)
 {
@@ -171,6 +188,9 @@ QString forbiddenReason(const ServerState& state, const ClientScope& scope, cons
     }
     if (method.startsWith(QLatin1String("note."))) {
         return noteDenial(state, scope, method, params);
+    }
+    if (method.startsWith(QLatin1String("activity."))) {
+        return activityDenial(state, scope, method, params);
     }
     return {};
 }
@@ -215,6 +235,9 @@ bool visibleTo(const ServerState& state, const ClientScope& scope, const QString
     if (event.startsWith(QLatin1String("note."))) {
         return boardAllowed(state, scope, text(data, QStringLiteral("boardId")));
     }
+    if (event.startsWith(QLatin1String("activity."))) {
+        return text(data, QStringLiteral("terminalId")) == scope.terminalId;
+    }
     return eventSpaceId(state, event, data) == scope.spaceId;
 }
 
@@ -230,6 +253,22 @@ QJsonObject notesObject(const QList<protocol::Note>& notes)
         array.append(protocol::toJson(note));
     }
     return {{QStringLiteral("notes"), array}};
+}
+
+QJsonObject activityObject(const protocol::Activity& activity)
+{
+    return protocol::toJson(activity);
+}
+
+QJsonObject activitiesObject(const QList<protocol::Activity>& activities, const ClientScope& scope)
+{
+    QJsonArray array;
+    for (const protocol::Activity& activity : activities) {
+        if (!scope.identified || activity.terminalId == scope.terminalId) {
+            array.append(protocol::toJson(activity));
+        }
+    }
+    return {{QStringLiteral("activities"), array}};
 }
 
 protocol::Note draftFromParams(const QJsonObject& params, const QString& author)
@@ -376,6 +415,31 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
     if (method == QLatin1String("note.undo")) {
         return mapped(state.undoNote(text(params, QStringLiteral("undoToken"))), noteObject);
     }
+    if (method == QLatin1String("activity.list")) {
+        return mapped(state.listActivities(text(params, QStringLiteral("spaceId"))),
+                      [&scope](const QList<protocol::Activity>& activities) { return activitiesObject(activities, scope); });
+    }
+    if (method == QLatin1String("activity.create")) {
+        return mapped(state.createActivity(text(params, QStringLiteral("terminalId")), text(params, QStringLiteral("text")),
+                                           params.value(QStringLiteral("current")).toBool(false), author),
+                      activityObject);
+    }
+    if (method == QLatin1String("activity.start")) {
+        return mapped(state.startActivity(text(params, QStringLiteral("activityId"))), activityObject);
+    }
+    if (method == QLatin1String("activity.done")) {
+        const QString actor = scope.identified ? scope.terminalId : QString();
+        return mapped(state.doneActivity(text(params, QStringLiteral("activityId")), actor), [](const QString& token) {
+            return QJsonObject {{QStringLiteral("undoToken"), token}};
+        });
+    }
+    if (method == QLatin1String("activity.undo")) {
+        return mapped(state.undoActivity(text(params, QStringLiteral("undoToken"))), activityObject);
+    }
+    if (method == QLatin1String("activity.delete")) {
+        const QString actor = scope.identified ? scope.terminalId : QString();
+        return mapped(state.deleteActivity(text(params, QStringLiteral("activityId")), actor), emptyObject);
+    }
     if (method == QLatin1String("agent.prompt")) {
         return mapped(state.prompt(text(params, QStringLiteral("terminalId")), text(params, QStringLiteral("text"))),
                       emptyObject);
@@ -413,6 +477,10 @@ ControlServer::ControlServer(ServerState* state, QObject* parent) : QObject(pare
             [this](const QJsonObject& data) { broadcast(QStringLiteral("note.updated"), data); });
     connect(m_state, &ServerState::noteDone, this,
             [this](const QJsonObject& data) { broadcast(QStringLiteral("note.done"), data); });
+    connect(m_state, &ServerState::activityChanged, this,
+            [this](const QJsonObject& data) { broadcast(QStringLiteral("activity.changed"), data); });
+    connect(m_state, &ServerState::activityRemoved, this,
+            [this](const QJsonObject& data) { broadcast(QStringLiteral("activity.removed"), data); });
 }
 
 ControlServer::~ControlServer()

@@ -42,6 +42,13 @@ public:
     bool deleteNote(const QString& noteId);
     bool deleteNotesOfBoard(const QString& boardId);
 
+    QList<protocol::Activity> loadActivities(const QString& spaceId) const;
+    std::optional<protocol::Activity> loadActivity(const QString& activityId) const;
+    bool saveActivity(const protocol::Activity& activity);
+    bool deleteActivity(const QString& activityId);
+    bool deleteActivitiesOfTerminal(const QString& terminalId);
+    bool deleteActivitiesOfSpace(const QString& spaceId);
+
 private:
     bool open(const QString& path);
     bool createSchema();

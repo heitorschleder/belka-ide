@@ -139,6 +139,31 @@ Note { "id": "n1", "boardId": "s1" | "general", "title": "texto", "body": "",
 
 Escopo, para conexão identificada: `note.list`, `note.create`, `note.update`, `note.move`, `note.done` e `note.undo` só valem para o próprio space. O `general` só vale com `canWriteGeneral` do terminal. Outro quadro → `forbidden`. Eventos `note.*` seguem a mesma regra pelo `boardId`. `terminal.setPermissions` é só da janela (identificada → `forbidden`).
 
+## Atividades
+
+Lista de atividades de cada agente (ferramenta Atividade). Persistem no servidor e sobrevivem à janela.
+
+| Método | Parâmetros | Resposta |
+|---|---|---|
+| `activity.list` | `{ "spaceId" }` | `{ "activities": [Activity] }`, por data de criação; conexão identificada recebe só as do próprio terminal |
+| `activity.create` | `{ "terminalId", "text", "current"? }` | `Activity`; `current: true` desmarca as outras do terminal |
+| `activity.start` | `{ "activityId" }` | `Activity`; marca como atual e desmarca as outras do mesmo terminal |
+| `activity.done` | `{ "activityId" }` | `{ "undoToken" }`; remove |
+| `activity.undo` | `{ "undoToken" }` | `Activity`; volta a que foi concluída, com o mesmo id |
+| `activity.delete` | `{ "activityId" }` | `{}`; remove sem desfazer (o ✕ da tela) |
+
+Eventos: `activity.changed` com `Activity` (criação, início, desfazer e desmarcação); `activity.removed` com `{ "activityId", "terminalId", "text", "byTerminalId" }`, em que `byTerminalId` vem vazio quando foi a janela.
+
+```
+Activity { "id": "a1", "terminalId": "t1", "spaceId": "s1", "text": "texto", "author": "t1" | "user",
+           "current": false, "createdAt": "ISO", "updatedAt": "ISO" }
+```
+
+- Ids no formato `a1`, `a2`…
+- `activity.done` guarda uma cópia em memória por 10 s sob `undoToken`, como o `note.done`. Depois disso, `activity.undo` responde `not_found`.
+- Escopo, para conexão identificada: só o próprio terminal. Outro `terminalId` em `activity.create`, ou atividade de outro terminal em `start`, `done`, `delete` ou `undo` → `forbidden`; `activity.list` de outro space → `forbidden`. Eventos `activity.*` chegam só ao terminal dono. A janela tem acesso total; `author` é o terminal identificado ou `user`.
+- `terminal.close` apaga as atividades do terminal (sem evento próprio; o `terminal.closed` já avisa). `space.close` apaga as do space.
+
 ## Hooks
 
 - Todo terminal recebe no ambiente `BELKA_TERMINAL_ID=t3`, `BELKA_TERMINAL_TOKEN` e `BELKA_SOCKET_PATH`.
@@ -147,4 +172,4 @@ Escopo, para conexão identificada: `note.list`, `note.create`, `note.update`, `
 
 ## Persistência
 
-SQLite em `~/.local/share/belka/belka.db` (macOS: `~/Library/Application Support/belka/belka.db`), modo WAL. `BELKA_DATA_DIR` sobrepõe (testes). Tabelas: `meta(key, value)` com `schema_version` e contadores de id; `spaces(id, name, cwd, worktree_patterns_json, ord)`; `terminals(id, space_id, name, cwd, command_json, agent, agent_session, ord, can_write_general)`; `notes(id, board_id, title, body, color, tags_json, author, assignee, links_json, x, y, created_at, updated_at)`. A coluna `can_write_general` entra por migração ao subir (padrão 0). Ao subir, o servidor recria os spaces e lista os terminais do banco como `alive: false`; a janela oferece reabrir e, para agente com `agentSession`, retomar com `claude --resume <sessão>`.
+SQLite em `~/.local/share/belka/belka.db` (macOS: `~/Library/Application Support/belka/belka.db`), modo WAL. `BELKA_DATA_DIR` sobrepõe (testes). Tabelas: `meta(key, value)` com `schema_version` e contadores de id; `spaces(id, name, cwd, worktree_patterns_json, ord)`; `terminals(id, space_id, name, cwd, command_json, agent, agent_session, ord, can_write_general)`; `notes(id, board_id, title, body, color, tags_json, author, assignee, links_json, x, y, created_at, updated_at)`; `activities(id, terminal_id, space_id, text, author, current, created_at, updated_at)`. A coluna `can_write_general` entra por migração ao subir (padrão 0). Ao subir, o servidor recria os spaces e lista os terminais do banco como `alive: false`; a janela oferece reabrir e, para agente com `agentSession`, retomar com `claude --resume <sessão>`.
