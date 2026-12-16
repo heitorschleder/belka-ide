@@ -9,6 +9,7 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMetaMethod>
 #include <QMouseEvent>
@@ -564,6 +565,7 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
 {
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
+    setAttribute(Qt::WA_InputMethodEnabled);
     setMouseTracking(true);
 
     QFont font(QStringLiteral("JetBrains Mono"), 10);
@@ -807,6 +809,32 @@ void TerminalWidget::paintEvent(QPaintEvent* event)
             painter.setBrush(Qt::NoBrush);
             painter.drawRect(cursorRect.adjusted(0, 0, -1, -1));
         }
+    }
+}
+
+void TerminalWidget::inputMethodEvent(QInputMethodEvent* event)
+{
+    const QString commit = event->commitString();
+    if (!commit.isEmpty()) {
+        d->scrollOffset = 0;
+        d->echoPending = true;
+        for (const auto codepoint : commit.toUcs4()) {
+            vterm_keyboard_unichar(d->vt, static_cast<uint32_t>(codepoint), VTERM_MOD_NONE);
+        }
+        update();
+    }
+    event->accept();
+}
+
+QVariant TerminalWidget::inputMethodQuery(Qt::InputMethodQuery query) const
+{
+    switch (query) {
+    case Qt::ImEnabled:
+        return true;
+    case Qt::ImCursorRectangle:
+        return QRectF(d->cursor.col * d->cellW, d->cursor.row * d->cellH, d->cellW, d->cellH);
+    default:
+        return QWidget::inputMethodQuery(query);
     }
 }
 

@@ -8,6 +8,7 @@
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QRegion>
@@ -118,6 +119,8 @@ void sendWheel(TerminalWidget& widget, QPointF pos, int delta, Qt::KeyboardModif
 
 class RecordingTerminal : public TerminalWidget {
 public:
+    using TerminalWidget::inputMethodQuery;
+
     QList<QRect> paints;
 
 protected:
@@ -167,6 +170,8 @@ private slots:
     void hoverOverUrlShowsHand();
     void glyphsStayInTheirColumns();
     void wideGlyphOverhangStaysInCell();
+    void inputMethodCommitReachesProgram();
+    void inputMethodReportsCursorCell();
 };
 
 void TstTerminalWidget::defaultGridSize()
@@ -603,6 +608,33 @@ void TstTerminalWidget::wideGlyphOverhangStaysInCell()
     }
     QVERIFY(damaged.contains(QRect(0, 0, cell.width(), cell.height())));
     QVERIFY(QRect(-1, -1, 2 * cell.width() + 2, cell.height() + 2).contains(damaged));
+}
+
+void TstTerminalWidget::inputMethodCommitReachesProgram()
+{
+    TerminalWidget widget;
+    QVERIFY(widget.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), captureScript(10)}));
+    QTRY_VERIFY(widget.screenText().contains(QStringLiteral("READY")));
+
+    QInputMethodEvent event;
+    event.setCommitString(QString::fromUtf8("não está"));
+    QApplication::sendEvent(&widget, &event);
+    QTRY_VERIFY(widget.screenText().contains(QString::fromUtf8("não estáEND")));
+}
+
+void TstTerminalWidget::inputMethodReportsCursorCell()
+{
+    RecordingTerminal widget;
+    widget.setFont(fractionalMonoFont());
+    widget.resize(800, 480);
+    widget.show();
+    widget.feed("abc");
+    QVERIFY(widget.inputMethodQuery(Qt::ImEnabled).toBool());
+    const QRect cursor = widget.inputMethodQuery(Qt::ImCursorRectangle).toRect();
+    QVERIFY(cursor.width() > 0);
+    QCOMPARE(cursor.left(), 3 * cursor.width());
+    QCOMPARE(cursor.top(), 0);
+    QCOMPARE(cursor.height(), expectedCellSize().height());
 }
 
 QTEST_MAIN(TstTerminalWidget)
