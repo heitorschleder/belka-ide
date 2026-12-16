@@ -3,14 +3,18 @@
 #include "terminal/pty.h"
 
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QEvent>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMetaMethod>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QResizeEvent>
+#include <QUrl>
 #include <QWheelEvent>
 
 #include <vterm.h>
@@ -18,6 +22,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <deque>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -34,6 +39,7 @@ constexpr int kWheelUnitsPerLine = 40;
 const QColor kBackground {QStringLiteral("#1E2127")};
 const QColor kDefaultForeground {QStringLiteral("#C8CCD4")};
 const QColor kSelection {0x35, 0x74, 0xF0, 110};
+const QColor kLink {QStringLiteral("#56A8F5")};
 
 const QColor kAnsiPalette[16] {
     QColor(QStringLiteral("#1E2127")), QColor(QStringLiteral("#E06C75")),
@@ -185,6 +191,87 @@ void setSelectionClipboard(const QString& text)
     }
 }
 
+void copyToClipboard(const QString& text)
+{
+    QGuiApplication::clipboard()->setText(text);
+    setSelectionClipboard(text);
+}
+
+struct TextUrl {
+    int start = 0;
+    int end = 0;
+    QUrl url;
+};
+
+struct LinkSpan {
+    int row = -1;
+    int startCol = 0;
+    int endCol = 0;
+    QUrl url;
+};
+
+QString trimUrlTail(QString url)
+{
+    while (!url.isEmpty()) {
+        const QChar last = url.back();
+        if (last == QLatin1Char('.') || last == QLatin1Char(',') || last == QLatin1Char(';')
+            || last == QLatin1Char(':')) {
+            url.chop(1);
+        } else if (last == QLatin1Char(')') && url.count(QLatin1Char('(')) < url.count(last)) {
+            url.chop(1);
+        } else if (last == QLatin1Char(']') && url.count(QLatin1Char('[')) < url.count(last)) {
+            url.chop(1);
+        } else {
+            break;
+        }
+    }
+    return url;
+}
+
+QList<TextUrl> findUrls(const QString& text)
+{
+    static const QRegularExpression pattern(QStringLiteral(R"re((?:https?|file)://[^\s"'<>]+)re"));
+    QList<TextUrl> found;
+    QRegularExpressionMatchIterator it = pattern.globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        const QString trimmed = trimUrlTail(match.captured(0));
+        const QUrl url(trimmed);
+        if (!url.isValid() || (url.host().isEmpty() && url.path().isEmpty())) {
+            continue;
+        }
+        const int start = static_cast<int>(match.capturedStart(0));
+        found.append({start, start + static_cast<int>(trimmed.size()), url});
+    }
+    return found;
+}
+
+std::optional<LinkSpan> linkAt(const Scrollback& scrollback, int offset, VTermScreen* screen, int cols, int row,
+                               int col)
+{
+    QString text;
+    QList<int> columns;
+    for (int c = 0; c < cols; ++c) {
+        const VTermScreenCell cell = displayedCell(scrollback, offset, screen, row, c);
+        if (cell.width == 0) {
+            continue;
+        }
+        const QString chars = cellText(cell);
+        text += chars;
+        for (qsizetype i = 0; i < chars.size(); ++i) {
+            columns.append(c);
+        }
+    }
+    for (const TextUrl& found : findUrls(text)) {
+        const int first = columns.at(found.start);
+        const int last = columns.at(found.end - 1);
+        if (col >= first && col <= last) {
+            return LinkSpan {row, first, last + 1, found.url};
+        }
+    }
+    return std::nullopt;
+}
+
 void sendPaste(VTerm* vt, const QString& text)
 {
     vterm_keyboard_start_paste(vt);
@@ -245,6 +332,7 @@ struct PaintContext {
     Range selection;
     bool hasSelection;
     const QFont* currentFont = nullptr;
+    LinkSpan hover;
 };
 
 CellStyle styleOf(const PaintContext& ctx, const VTermScreenCell& cell, int row, int col)
@@ -266,6 +354,10 @@ CellStyle styleOf(const PaintContext& ctx, const VTermScreenCell& cell, int row,
     style.bold = cell.attrs.bold != 0;
     style.italic = cell.attrs.italic != 0;
     style.underline = cell.attrs.underline != 0;
+    if (row == ctx.hover.row && col >= ctx.hover.startCol && col < ctx.hover.endCol) {
+        style.fg = kLink;
+        style.underline = true;
+    }
     return style;
 }
 
@@ -353,6 +445,7 @@ struct TerminalWidget::Private {
     QPoint focus;
     bool selecting = false;
     bool hasSelection = false;
+    LinkSpan hover;
 
     void setCellFont(const QFont& newFont)
     {
@@ -391,6 +484,7 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
 {
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
+    setMouseTracking(true);
 
     QFont font(QStringLiteral("JetBrains Mono"), 10);
     if (!QFontDatabase::families().contains(font.family())) {
@@ -600,7 +694,9 @@ void TerminalWidget::paintEvent(QPaintEvent* event)
                       d->cellH,
                       QFontMetrics(d->font).ascent(),
                       orderedRange(d->anchor, d->focus),
-                      d->hasSelection};
+                      d->hasSelection,
+                      nullptr,
+                      d->hover};
     for (int row = firstRow; row <= lastRow; ++row) {
         paintRow(ctx, row, firstCol, lastCol);
     }
@@ -760,6 +856,18 @@ void TerminalWidget::mousePressEvent(QMouseEvent* event)
 void TerminalWidget::mouseMoveEvent(QMouseEvent* event)
 {
     if (!d->selecting) {
+        const QPoint cell = cellUnder(event->position(), d->cellW, d->cellH, d->cols, d->rows);
+        const auto link = linkAt(d->scrollback, d->scrollOffset, d->screen, d->cols, cell.y(), cell.x());
+        const LinkSpan next = link.value_or(LinkSpan {});
+        if (next.row != d->hover.row || next.startCol != d->hover.startCol) {
+            d->hover = next;
+            if (link) {
+                setCursor(Qt::PointingHandCursor);
+            } else {
+                unsetCursor();
+            }
+            update();
+        }
         QWidget::mouseMoveEvent(event);
         return;
     }
@@ -777,10 +885,26 @@ void TerminalWidget::mouseReleaseEvent(QMouseEvent* event)
     }
     d->selecting = false;
     if (d->hasSelection) {
-        setSelectionClipboard(selectedText());
+        copyToClipboard(selectedText());
+    } else if (const auto link = linkAt(d->scrollback, d->scrollOffset, d->screen, d->cols, d->anchor.y(),
+                                        d->anchor.x())) {
+        emit linkActivated(link->url);
+        if (!isSignalConnected(QMetaMethod::fromSignal(&TerminalWidget::linkActivated))) {
+            QDesktopServices::openUrl(link->url);
+        }
     }
     update();
     event->accept();
+}
+
+void TerminalWidget::leaveEvent(QEvent* event)
+{
+    if (d->hover.row >= 0) {
+        d->hover = LinkSpan {};
+        unsetCursor();
+        update();
+    }
+    QWidget::leaveEvent(event);
 }
 
 void TerminalWidget::mouseDoubleClickEvent(QMouseEvent* event)
@@ -812,7 +936,7 @@ void TerminalWidget::mouseDoubleClickEvent(QMouseEvent* event)
     d->focus = QPoint(right, row);
     d->selecting = false;
     d->hasSelection = true;
-    setSelectionClipboard(selectedText());
+    copyToClipboard(selectedText());
     update();
     event->accept();
 }

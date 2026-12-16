@@ -1,6 +1,9 @@
 #include "terminal/terminalwidget.h"
 
 #include <QApplication>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMouseEvent>
 #include <QSignalSpy>
 #include <QTest>
 #include <QWheelEvent>
@@ -14,6 +17,31 @@ void feedNumberedLines(TerminalWidget& widget, int count)
     for (int n = 1; n <= count; ++n) {
         widget.feed(QByteArray("linha ") + QByteArray::number(n) + "\r\n");
     }
+}
+
+QPoint cellCenter(const TerminalWidget& widget, int col, int row)
+{
+    const QSize grid = widget.gridSize();
+    const int cellW = widget.width() / grid.width();
+    const int cellH = widget.height() / grid.height();
+    return QPoint(col * cellW + cellW / 2, row * cellH + cellH / 2);
+}
+
+void sendMouse(TerminalWidget& widget, QEvent::Type type, const QPoint& pos, Qt::MouseButtons buttons)
+{
+    QMouseEvent event(type, QPointF(pos), QPointF(widget.mapToGlobal(pos)), Qt::LeftButton, buttons, Qt::NoModifier);
+    QApplication::sendEvent(&widget, &event);
+}
+
+QList<QUrl> clickAt(TerminalWidget& widget, int col)
+{
+    QSignalSpy links(&widget, &TerminalWidget::linkActivated);
+    QTest::mouseClick(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, col, 0));
+    QList<QUrl> urls;
+    for (const auto& args : links) {
+        urls << args.at(0).toUrl();
+    }
+    return urls;
 }
 
 class RecordingTerminal : public TerminalWidget {
@@ -47,6 +75,17 @@ private slots:
     void partialUpdateRepaintsOnlyChangedCells();
     void biggerFontShrinksGrid();
     void ctrlCSendsEtxToProgram();
+    void dragCopiesSelectionToClipboard();
+    void clickKeepsClipboard();
+    void doubleClickCopiesWord();
+    void urlWithTrailingPunctuation();
+    void urlInParentheses();
+    void urlKeepsBalancedParentheses();
+    void fileUrlIsDetected();
+    void twoUrlsOnSameLine();
+    void clickWithoutUrlEmitsNothing();
+    void dragFromUrlSelectsText();
+    void hoverOverUrlShowsHand();
 };
 
 void TstTerminalWidget::defaultGridSize()
@@ -184,6 +223,122 @@ void TstTerminalWidget::ctrlCSendsEtxToProgram()
     QTRY_VERIFY(widget.screenText().contains(QStringLiteral("READY")));
     QTest::keyClick(&widget, Qt::Key_C, Qt::ControlModifier);
     QTRY_VERIFY(widget.screenText().contains(QStringLiteral(" 03")));
+}
+
+void TstTerminalWidget::dragCopiesSelectionToClipboard()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("hello world");
+    QGuiApplication::clipboard()->setText(QStringLiteral("antes"));
+    QTest::mousePress(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 0, 0));
+    sendMouse(widget, QEvent::MouseMove, cellCenter(widget, 4, 0), Qt::LeftButton);
+    QTest::mouseRelease(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 4, 0));
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("hello"));
+}
+
+void TstTerminalWidget::clickKeepsClipboard()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("hello world");
+    QGuiApplication::clipboard()->setText(QStringLiteral("antes"));
+    QTest::mouseClick(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 3, 0));
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("antes"));
+}
+
+void TstTerminalWidget::doubleClickCopiesWord()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("hello world");
+    QGuiApplication::clipboard()->setText(QStringLiteral("antes"));
+    QTest::mouseDClick(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 1, 0));
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("hello"));
+}
+
+void TstTerminalWidget::urlWithTrailingPunctuation()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("veja https://example.com/a. fim");
+    QCOMPARE(clickAt(widget, 15), QList<QUrl> {QUrl(QStringLiteral("https://example.com/a"))});
+}
+
+void TstTerminalWidget::urlInParentheses()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("(https://example.com/b)");
+    QCOMPARE(clickAt(widget, 5), QList<QUrl> {QUrl(QStringLiteral("https://example.com/b"))});
+}
+
+void TstTerminalWidget::urlKeepsBalancedParentheses()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("https://pt.wikipedia.org/wiki/Foo_(bar) ok");
+    QCOMPARE(clickAt(widget, 3), QList<QUrl> {QUrl(QStringLiteral("https://pt.wikipedia.org/wiki/Foo_(bar)"))});
+}
+
+void TstTerminalWidget::fileUrlIsDetected()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("abre file:///tmp/arq.txt agora");
+    QCOMPARE(clickAt(widget, 9), QList<QUrl> {QUrl(QStringLiteral("file:///tmp/arq.txt"))});
+}
+
+void TstTerminalWidget::twoUrlsOnSameLine()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("https://a.com/x e https://b.com/y");
+    QCOMPARE(clickAt(widget, 2), QList<QUrl> {QUrl(QStringLiteral("https://a.com/x"))});
+    QCOMPARE(clickAt(widget, 20), QList<QUrl> {QUrl(QStringLiteral("https://b.com/y"))});
+}
+
+void TstTerminalWidget::clickWithoutUrlEmitsNothing()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("texto comum sem link");
+    QVERIFY(clickAt(widget, 3).isEmpty());
+}
+
+void TstTerminalWidget::dragFromUrlSelectsText()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("https://a.com/x");
+    QSignalSpy links(&widget, &TerminalWidget::linkActivated);
+    QTest::mousePress(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 0, 0));
+    sendMouse(widget, QEvent::MouseMove, cellCenter(widget, 4, 0), Qt::LeftButton);
+    QTest::mouseRelease(&widget, Qt::LeftButton, Qt::NoModifier, cellCenter(widget, 4, 0));
+    QCOMPARE(links.count(), 0);
+    QCOMPARE(widget.selectedText(), QStringLiteral("https"));
+}
+
+void TstTerminalWidget::hoverOverUrlShowsHand()
+{
+    TerminalWidget widget;
+    widget.resize(1200, 480);
+    widget.show();
+    widget.feed("veja https://example.com/a fim");
+    sendMouse(widget, QEvent::MouseMove, cellCenter(widget, 10, 0), Qt::NoButton);
+    QCOMPARE(widget.cursor().shape(), Qt::PointingHandCursor);
+    sendMouse(widget, QEvent::MouseMove, cellCenter(widget, 1, 0), Qt::NoButton);
+    QCOMPARE(widget.cursor().shape(), Qt::ArrowCursor);
 }
 
 QTEST_MAIN(TstTerminalWidget)

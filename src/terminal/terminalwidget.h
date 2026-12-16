@@ -2,6 +2,7 @@
 
 #include <QSize>
 #include <QStringList>
+#include <QUrl>
 #include <QWidget>
 
 #include <memory>
@@ -31,6 +32,7 @@ public:
 signals:
     void finished(int exitCode);
     void titleChanged(const QString& title);
+    void linkActivated(const QUrl& url);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -42,6 +44,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void leaveEvent(QEvent* event) override;
     bool focusNextPrevChild(bool next) override;
 
 private:
