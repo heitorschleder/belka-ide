@@ -20,6 +20,8 @@ Pedido em 15/12/2026: antes do Docker e do banco, a Belka deixa de depender do h
 - Protocolo próprio sobre socket Unix (JSON por linha, como o do herdr, para reaproveitar o cliente atual com poucas mudanças).
 - Migração: o `HerdrClient` vira uma interface com duas implementações (herdr e servidor próprio) durante a transição, e o herdr sai quando o servidor cobrir tudo.
 
+**Terminal sem agente (decidido em 16/12/2026):** o herdr só deixa anexar a terminal com agente detectado, então a V1 não abre terminal "vazio" do herdr: a aba "Shell local" é um shell da própria Belka (com aviso) e o "+" sempre cria o terminal já com um agente. Na V2, como os terminais moram no servidor, qualquer terminal abre na Belka, o "+" ganha a opção "Terminal" como padrão (a pessoa roda o agente à mão) e o agente é detectado em qualquer aba.
+
 **Dúvidas:** detectar estado de outros agentes além do Claude Code (Codex, etc.); importar sessões que já existem no herdr; Windows (sem `forkpty`, ConPTY).
 
 ## V3: quadro de tarefas do manager
