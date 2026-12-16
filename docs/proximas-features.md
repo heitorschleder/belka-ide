@@ -79,6 +79,19 @@ Pedido em 15/12/2026, para desenhar quando chegar a vez: um kanban ou agenda ond
 
 **Dúvidas:** túnel SSH entra na primeira versão? Exportar resultado para arquivo?
 
+## Futuro: controle remoto pelo celular e pela web
+
+Ideia anotada em 16/12/2026, ainda sem versão. Acompanhar e responder os agentes de longe, pelo celular ou por outro navegador.
+
+- **Pareamento por QR Code**, como o WhatsApp Web: a janela da Belka mostra um QR; o celular lê e fica pareado com aquele `belka-server`.
+- **Sem servidor dedicado da Belka**, no formato do Magic Wormhole: os dois lados combinam uma chave pelo código (PAKE, como o wormhole faz) e o tráfego é cifrado de ponta a ponta. Caminhos a avaliar:
+  1. **Rede local direta:** o QR traz endereço, porta e chave; o celular conecta direto no `belka-server`. Sem nada de terceiros, mas só funciona na mesma rede (ou numa VPN como Tailscale).
+  2. **Ponto de encontro público:** como o wormhole, que usa um servidor de encontro e um relay públicos só para os dois lados se acharem; o conteúdo passa cifrado. Ou WebRTC, com um ponto de encontro só para a sinalização. Funciona fora de casa, mas depende de um serviço de terceiros estar no ar.
+- **O que o remoto faz:** ver a árvore de spaces e o estado dos agentes, ler a tela de um terminal, mandar prompt, receber aviso quando um agente bloqueia ou conclui. Revisar diff fica para depois.
+- **Segurança é o ponto central:** quem pareia controla terminais com acesso à máquina. Pareamento expira, cada aparelho pode ser revogado na janela, e vale a mesma regra da decisão 4: o remoto não aprova diálogo de permissão sozinho; só a pessoa, digitando a resposta.
+- **Cliente:** uma página web servida pelo próprio `belka-server` (abre no navegador do celular, sem loja de aplicativo) antes de um app nativo.
+- Refinar quando chegar a vez.
+
 ## Próximo passo
 
 Desenhar as duas telas no protótipo (`Main.dc.html`), seguindo a referência do design-draft, e só depois escrever os contratos e os briefs.
