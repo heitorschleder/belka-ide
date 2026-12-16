@@ -20,6 +20,8 @@
 
 #include <functional>
 
+#include "perf/perflog.h"
+
 namespace belka::diff {
 
 namespace {
@@ -490,6 +492,7 @@ UnifiedDiffView::~UnifiedDiffView() = default;
 
 void UnifiedDiffView::setDocument(const DiffDocument& document)
 {
+    perf::Span span(QStringLiteral("diff.setDocument.unified"), QStringLiteral("chunks=%1").arg(document.chunks.size()));
     d->document = document;
     d->buildRows();
     d->currentChunk = document.chunks.isEmpty() ? -1 : 0;

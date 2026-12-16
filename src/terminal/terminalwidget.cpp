@@ -38,6 +38,8 @@
 #include <utility>
 #include <vector>
 
+#include "perf/perflog.h"
+
 namespace belka::terminal {
 
 namespace {
@@ -1090,6 +1092,8 @@ void TerminalWidget::feed(const QByteArray& bytes)
 
 void TerminalWidget::paintEvent(QPaintEvent* event)
 {
+    static perf::Rate paintRate(QStringLiteral("terminal.paint"));
+    const perf::RateSpan paintSpan(paintRate);
     QPainter painter(this);
     painter.setRenderHint(QPainter::TextAntialiasing);
     const QRect dirty = event->rect();

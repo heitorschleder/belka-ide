@@ -48,6 +48,8 @@
 #include <algorithm>
 #include <vector>
 
+#include "perf/perflog.h"
+
 namespace belka::app {
 
 namespace {
@@ -266,6 +268,7 @@ struct FileResult {
 
 TargetResult loadTarget(const QString& worktree, const QString& baseRef)
 {
+    perf::Span span(QStringLiteral("loadTarget"), worktree);
     TargetResult result;
     QString error;
     auto repo = git::Repository::open(worktree, &error);
@@ -285,6 +288,7 @@ TargetResult loadTarget(const QString& worktree, const QString& baseRef)
 
 FileResult loadFileDiff(const QString& worktree, const QString& baseRef, const QString& path)
 {
+    perf::Span span(QStringLiteral("loadFileDiff"), path);
     FileResult result;
     QString error;
     auto repo = git::Repository::open(worktree, &error);
