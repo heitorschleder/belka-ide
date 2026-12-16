@@ -4,6 +4,7 @@
 
 #include <QClipboard>
 #include <QDesktopServices>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFontDatabase>
 #include <QFontMetrics>
@@ -12,8 +13,10 @@
 #include <QMetaMethod>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QRegion>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QTimer>
 #include <QUrl>
 #include <QWheelEvent>
 
@@ -35,6 +38,7 @@ using Range = std::pair<QPoint, QPoint>;
 
 constexpr std::size_t kMaxScrollback = 5000;
 constexpr int kWheelUnitsPerLine = 40;
+constexpr int kFrameMs = 16;
 
 const QColor kBackground {QStringLiteral("#1E2127")};
 const QColor kDefaultForeground {QStringLiteral("#C8CCD4")};
@@ -127,6 +131,13 @@ VTermScreenCell blankCell()
     VTermScreenCell cell {};
     cell.width = 1;
     return cell;
+}
+
+bool isBlankCell(const VTermScreenCell& cell)
+{
+    const bool empty = cell.chars[0] == 0 || cell.chars[0] == U' ';
+    return empty && VTERM_COLOR_IS_DEFAULT_BG(&cell.bg) && cell.attrs.underline == 0 && cell.attrs.reverse == 0
+        && cell.attrs.strike == 0;
 }
 
 VTermScreenCell displayedCell(const Scrollback& scrollback, int offset, VTermScreen* screen, int row, int col)
@@ -292,15 +303,6 @@ QRect posRect(const VTermPos& pos, int cellW, int cellH)
     return QRect(pos.col * cellW, pos.row * cellH, cellW, cellH);
 }
 
-void invalidate(QWidget* widget, int scrollOffset, const QRect& rect)
-{
-    if (scrollOffset > 0) {
-        widget->update();
-    } else {
-        widget->update(rect);
-    }
-}
-
 struct CellStyle {
     QColor fg;
     QColor bg;
@@ -448,6 +450,73 @@ struct TerminalWidget::Private {
     LinkSpan hover;
     int mouseMode = VTERM_PROP_MOUSE_NONE;
     bool altScreen = false;
+    QWidget* widget = nullptr;
+    QByteArray pending;
+    QRegion dirty;
+    QElapsedTimer sinceFrame;
+    bool fullDirty = false;
+    bool processScheduled = false;
+    bool framePending = false;
+    bool echoPending = false;
+
+    void queue(const QByteArray& bytes)
+    {
+        pending.append(bytes);
+        if (!processScheduled) {
+            processScheduled = true;
+            QTimer::singleShot(0, widget, [this] {
+                processScheduled = false;
+                processPending();
+                requestPaint();
+            });
+        }
+    }
+
+    void processPending()
+    {
+        if (pending.isEmpty()) {
+            return;
+        }
+        vterm_input_write(vt, pending.constData(), static_cast<size_t>(pending.size()));
+        pending.clear();
+        vterm_screen_flush_damage(screen);
+    }
+
+    void invalidate(const QRect& rect)
+    {
+        if (scrollOffset > 0) {
+            fullDirty = true;
+        } else {
+            dirty += rect;
+        }
+    }
+
+    void requestPaint()
+    {
+        if (echoPending || sinceFrame.hasExpired(kFrameMs)) {
+            echoPending = false;
+            flushDirty();
+        } else if (!framePending) {
+            framePending = true;
+            const auto wait = std::max<qint64>(0, kFrameMs - sinceFrame.elapsed());
+            QTimer::singleShot(static_cast<int>(wait), widget, [this] {
+                framePending = false;
+                flushDirty();
+            });
+        }
+    }
+
+    void flushDirty()
+    {
+        if (fullDirty) {
+            widget->update();
+        } else if (!dirty.isEmpty()) {
+            widget->update(dirty);
+        }
+        fullDirty = false;
+        dirty = QRegion();
+        sinceFrame.restart();
+    }
 
     void scrollBy(int lines)
     {
@@ -523,15 +592,14 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
     static const VTermScreenCallbacks callbacks {
         .damage = [](VTermRect rect, void* user) -> int {
             auto* widget = static_cast<TerminalWidget*>(user);
-            invalidate(widget, widget->d->scrollOffset, cellsRect(rect, widget->d->cellW, widget->d->cellH));
+            widget->d->invalidate(cellsRect(rect, widget->d->cellW, widget->d->cellH));
             return 1;
         },
         .moverect = [](VTermRect dest, VTermRect src, void* user) -> int {
             auto* widget = static_cast<TerminalWidget*>(user);
             const int cellW = widget->d->cellW;
             const int cellH = widget->d->cellH;
-            invalidate(widget, widget->d->scrollOffset,
-                       cellsRect(dest, cellW, cellH) | cellsRect(src, cellW, cellH));
+            widget->d->invalidate(cellsRect(dest, cellW, cellH) | cellsRect(src, cellW, cellH));
             return 1;
         },
         .movecursor = [](VTermPos pos, VTermPos oldPos, int, void* user) -> int {
@@ -539,7 +607,7 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
             const int cellW = widget->d->cellW;
             const int cellH = widget->d->cellH;
             widget->d->cursor = pos;
-            invalidate(widget, widget->d->scrollOffset, posRect(oldPos, cellW, cellH) | posRect(pos, cellW, cellH));
+            widget->d->invalidate(posRect(oldPos, cellW, cellH) | posRect(pos, cellW, cellH));
             return 1;
         },
         .settermprop = [](VTermProp prop, VTermValue* val, void* user) -> int {
@@ -556,8 +624,7 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
             } else if (prop == VTERM_PROP_CURSORVISIBLE) {
                 auto* widget = static_cast<TerminalWidget*>(user);
                 widget->d->cursorVisible = val->boolean;
-                invalidate(widget, widget->d->scrollOffset,
-                           posRect(widget->d->cursor, widget->d->cellW, widget->d->cellH));
+                widget->d->invalidate(posRect(widget->d->cursor, widget->d->cellW, widget->d->cellH));
             } else if (prop == VTERM_PROP_MOUSE) {
                 static_cast<TerminalWidget*>(user)->d->mouseMode = val->number;
             } else if (prop == VTERM_PROP_ALTSCREEN) {
@@ -570,10 +637,17 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
         .sb_pushline = [](int cols, const VTermScreenCell* cells, void* user) -> int {
             auto* widget = static_cast<TerminalWidget*>(user);
             auto& scrollback = widget->d->scrollback;
-            scrollback.emplace_back(cells, cells + cols);
-            if (scrollback.size() > kMaxScrollback) {
+            std::vector<VTermScreenCell> line;
+            if (scrollback.size() >= kMaxScrollback) {
+                line = std::move(scrollback.front());
                 scrollback.pop_front();
             }
+            int kept = cols;
+            while (kept > 0 && isBlankCell(cells[kept - 1])) {
+                --kept;
+            }
+            line.assign(cells, cells + kept);
+            scrollback.push_back(std::move(line));
             if (widget->d->scrollOffset > 0) {
                 widget->d->scrollOffset = std::min(widget->d->scrollOffset + 1, static_cast<int>(scrollback.size()));
             }
@@ -599,6 +673,8 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
         },
     };
 
+    d->widget = this;
+    d->sinceFrame.start();
     d->vt = vterm_new(d->rows, d->cols);
     vterm_set_utf8(d->vt, 1);
     d->screen = vterm_obtain_screen(d->vt);
@@ -634,7 +710,7 @@ bool TerminalWidget::start(const QString& program, const QStringList& arguments,
 {
     delete d->pty;
     d->pty = new Pty(this);
-    connect(d->pty, &Pty::dataReceived, this, &TerminalWidget::feed);
+    connect(d->pty, &Pty::dataReceived, this, [this](const QByteArray& bytes) { d->queue(bytes); });
     connect(d->pty, &Pty::finished, this, &TerminalWidget::finished);
     return d->pty->start(program, arguments, workingDirectory, QSize(d->cols, d->rows));
 }
@@ -701,8 +777,9 @@ int TerminalWidget::scrollOffset() const { return d->scrollOffset; }
 
 void TerminalWidget::feed(const QByteArray& bytes)
 {
-    vterm_input_write(d->vt, bytes.constData(), static_cast<size_t>(bytes.size()));
-    vterm_screen_flush_damage(d->screen);
+    d->pending.append(bytes);
+    d->processPending();
+    d->flushDirty();
 }
 
 void TerminalWidget::paintEvent(QPaintEvent* event)
@@ -770,6 +847,7 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event)
 {
     const int key = event->key();
     const Qt::KeyboardModifiers modifiers = event->modifiers();
+    d->echoPending = true;
     if (clipboardChord(key, modifiers, Qt::Key_C)) {
         if (d->hasSelection) {
             QGuiApplication::clipboard()->setText(selectedText());
