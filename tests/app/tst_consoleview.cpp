@@ -5,6 +5,7 @@
 #include "theme.h"
 
 #include <QCoreApplication>
+#include <QImage>
 #include <QDir>
 #include <QLabel>
 #include <QPushButton>
@@ -130,6 +131,7 @@ private slots:
     void collapsedSidebarHidesSpaceList();
     void treeNestsAgentsUnderSpaces();
     void spacesWithoutAgentsGoUnderGroup();
+    void idleSpaceNameIsDimmed();
     void sharedCwdChangesShowOnSpace();
     void differentCwdChangesShowOnAgent();
     void agentRightTextFollowsStatus();
@@ -427,6 +429,39 @@ void TestConsoleView::spacesWithoutAgentsGoUnderGroup()
     QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(idle).center());
     QCOMPARE(view.currentWorkspaceId(), QStringLiteral("w3"));
     QVERIFY(view.currentPaneId().isEmpty());
+}
+
+int brightestRed(QTreeWidget* tree, QTreeWidgetItem* item)
+{
+    const QImage image = tree->viewport()->grab(tree->visualItemRect(item)).toImage();
+    int brightest = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x)
+            brightest = qMax(brightest, qRed(image.pixel(x, y)));
+    }
+    return brightest;
+}
+
+void TestConsoleView::idleSpaceNameIsDimmed()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshotWithIdleSpace());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    QTreeWidgetItem* group = tree->topLevelItem(2);
+    group->setExpanded(true);
+    QTreeWidgetItem* idle = group->child(0);
+    QCOMPARE(idle->data(0, kStatusRole).toInt(), -1);
+    QTreeWidgetItem* busy = itemWithId(tree, QStringLiteral("w1"));
+    QVERIFY(busy->data(0, kStatusRole).toInt() >= 0);
+
+    const int dim = belka::theme::textDim.red();
+    QVERIFY(qAbs(brightestRed(tree, idle) - dim) <= 8);
+    QVERIFY(brightestRed(tree, busy) >= 0xD0);
 }
 
 void TestConsoleView::sharedCwdChangesShowOnSpace()

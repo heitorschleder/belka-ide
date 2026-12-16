@@ -5,10 +5,13 @@
 #include <QHash>
 #include <QRegularExpression>
 
+#include <cstring>
 #include <unistd.h>
 
 #if defined(Q_OS_MACOS)
 #include <libproc.h>
+#include <sys/sysctl.h>
+#include <sys/types.h>
 #endif
 
 namespace belka::server {
@@ -40,21 +43,19 @@ QString executableNameOf(pid_t pid)
 QStringList commandLineOf(pid_t pid)
 {
 #if defined(Q_OS_MACOS)
-    Q_UNUSED(pid)
-    return {};
+    int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
+    size_t size = 0;
+    if (sysctl(mib, 3, nullptr, &size, nullptr, 0) != 0 || size == 0)
+        return {};
+    QByteArray buffer(static_cast<qsizetype>(size), Qt::Uninitialized);
+    if (sysctl(mib, 3, buffer.data(), &size, nullptr, 0) != 0)
+        return {};
+    buffer.resize(static_cast<qsizetype>(size));
+    return commandLineFromKernArgs(buffer);
 #else
     const QString raw = readProcFile(QStringLiteral("/proc/%1/cmdline").arg(pid));
     return raw.split(QLatin1Char('\0'), Qt::SkipEmptyParts);
 #endif
-}
-
-bool isClaudeCommandLine(const QStringList& arguments)
-{
-    for (const QString& argument : arguments) {
-        if (argument.endsWith(QLatin1String("/claude")) || argument.contains(QLatin1String("@anthropic-ai/claude-code")))
-            return true;
-    }
-    return false;
 }
 
 int optionNumber(const QString& line)
@@ -93,6 +94,31 @@ bool hasTrustDialog(const QStringList& lines)
 
 }
 
+QStringList commandLineFromKernArgs(const QByteArray& buffer)
+{
+    const qsizetype end = buffer.size();
+    if (end < static_cast<qsizetype>(sizeof(int)))
+        return {};
+    int argc = 0;
+    std::memcpy(&argc, buffer.constData(), sizeof argc);
+
+    qsizetype pos = sizeof argc;
+    while (pos < end && buffer.at(pos) != '\0')
+        ++pos;
+    while (pos < end && buffer.at(pos) == '\0')
+        ++pos;
+
+    QStringList arguments;
+    for (int i = 0; i < argc && pos < end; ++i) {
+        const qsizetype start = pos;
+        while (pos < end && buffer.at(pos) != '\0')
+            ++pos;
+        arguments.append(QString::fromLocal8Bit(buffer.mid(start, pos - start)));
+        ++pos;
+    }
+    return arguments;
+}
+
 QString foregroundProcessName(int ptyMasterFd)
 {
     const pid_t group = tcgetpgrp(ptyMasterFd);
@@ -100,9 +126,18 @@ QString foregroundProcessName(int ptyMasterFd)
         return {};
 
     const QString name = executableNameOf(group);
-    if (name != QLatin1String("claude") && isClaudeCommandLine(commandLineOf(group)))
+    if (name != QLatin1String("claude") && commandLineIsClaude(commandLineOf(group)))
         return QStringLiteral("claude");
     return name;
+}
+
+bool commandLineIsClaude(const QStringList& arguments)
+{
+    for (const QString& argument : arguments) {
+        if (argument.endsWith(QLatin1String("/claude")) || argument.contains(QLatin1String("@anthropic-ai/claude-code")))
+            return true;
+    }
+    return false;
 }
 
 QString agentForProcess(const QString& processName)
