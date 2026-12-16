@@ -3,6 +3,7 @@
 #include "theme.h"
 
 #include <QFontMetrics>
+#include <QTextLayout>
 #include <QHash>
 #include <QMouseEvent>
 #include <QPaintEvent>
@@ -21,6 +22,9 @@ constexpr int kPadding = 10;
 constexpr int kBodyLines = 4;
 constexpr int kDragThreshold = 4;
 constexpr int kOwnerWidth = 96;
+constexpr int kTitleLines = 2;
+constexpr int kBodyGap = 6;
+constexpr int kFooterGap = 4;
 
 struct NamedColor {
     const char* name;
@@ -41,6 +45,30 @@ const std::array<NamedColor, 5>& palette()
 
 const QColor kInk{0x1E, 0x1F, 0x22};
 const QColor kInkDim{0x4A, 0x4D, 0x55};
+
+QStringList wrapText(const QString& text, const QFont& font, qreal width, int maxLines)
+{
+    if (maxLines <= 0 || width <= 0)
+        return {};
+    QStringList wrapped;
+    for (const QString& paragraph : text.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        QTextLayout layout(paragraph, font);
+        layout.beginLayout();
+        for (;;) {
+            QTextLine line = layout.createLine();
+            if (!line.isValid())
+                break;
+            line.setLineWidth(width);
+            wrapped.append(paragraph.mid(line.textStart(), line.textLength()));
+        }
+        layout.endLayout();
+    }
+    if (wrapped.size() <= maxLines)
+        return wrapped;
+    QStringList visible = wrapped.mid(0, maxLines - 1);
+    visible.append(QFontMetricsF(font).elidedText(wrapped.mid(maxLines - 1).join(QString()).trimmed(), Qt::ElideRight, width));
+    return visible;
+}
 
 }
 
@@ -135,29 +163,33 @@ void NoteItem::paintEvent(QPaintEvent*)
     titleFont.setBold(true);
     painter.setFont(titleFont);
     painter.setPen(kInk);
-    const QFontMetrics titleMetrics(titleFont);
-    const QString title = titleMetrics.elidedText(m_note.title, Qt::ElideRight, qRound(textWidth));
-    painter.drawText(QRectF(textLeft, kPadding, textWidth, titleMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter, title);
+    const QFontMetricsF titleMetrics(titleFont);
+    qreal y = kPadding;
+    for (const QString& line : wrapText(m_note.title, titleFont, textWidth, kTitleLines)) {
+        painter.drawText(QRectF(textLeft, y, textWidth, titleMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter, line);
+        y += titleMetrics.lineSpacing();
+    }
+
+    QFont tagFont = theme::uiFont(8);
+    const QFontMetrics tagMetrics(tagFont);
+    const qreal footerY = bodyHeight - kPadding - tagMetrics.height();
 
     QFont bodyFont = theme::uiFont(9);
     painter.setFont(bodyFont);
     painter.setPen(kInkDim);
-    const QFontMetrics bodyMetrics(bodyFont);
-    const QStringList lines = m_note.body.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    qreal y = kPadding + titleMetrics.height() + 6;
-    for (int i = 0; i < lines.size() && i < kBodyLines; ++i) {
-        const QString line = bodyMetrics.elidedText(lines.at(i), Qt::ElideRight, qRound(bodyWidth - 2 * kPadding));
-        painter.drawText(QRectF(kPadding, y, bodyWidth - 2 * kPadding, bodyMetrics.height()),
-                         Qt::AlignLeft | Qt::AlignVCenter, line);
-        y += bodyMetrics.height();
+    const QFontMetricsF bodyMetrics(bodyFont);
+    const qreal bodyTop = y + kBodyGap;
+    const int bodyCapacity = static_cast<int>((footerY - kFooterGap - bodyTop) / bodyMetrics.lineSpacing());
+    const qreal bodyTextWidth = bodyWidth - 2 * kPadding;
+    qreal lineY = bodyTop;
+    for (const QString& line : wrapText(m_note.body, bodyFont, bodyTextWidth, bodyCapacity)) {
+        painter.drawText(QRectF(kPadding, lineY, bodyTextWidth, bodyMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter, line);
+        lineY += bodyMetrics.lineSpacing();
     }
 
-    QFont tagFont = theme::uiFont(8);
     painter.setFont(tagFont);
-    const QFontMetrics tagMetrics(tagFont);
     const QString tags = m_note.tags.isEmpty() ? QString()
                                                : QStringLiteral("#") + m_note.tags.join(QStringLiteral("  #"));
-    const qreal footerY = bodyHeight - kPadding - tagMetrics.height();
     const qreal halfWidth = bodyWidth / 2.0 - kPadding;
     painter.drawText(QRectF(kPadding, footerY, halfWidth, tagMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
                      tagMetrics.elidedText(tags, Qt::ElideRight, qRound(halfWidth)));
