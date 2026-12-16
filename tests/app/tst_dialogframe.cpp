@@ -29,6 +29,7 @@ private:
 void TstDialogFrame::initTestCase()
 {
     QVERIFY(m_dir.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
 }
 

@@ -95,6 +95,7 @@ private:
 void TstMcpSetup::initTestCase()
 {
     QVERIFY(m_dir.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
     m_originalPath = qEnvironmentVariable("PATH");
     m_originalAppImage = qEnvironmentVariable("APPIMAGE");

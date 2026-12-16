@@ -161,6 +161,7 @@ void TstWorktreeView::initTestCase()
     QVERIFY(m_dir.isValid());
     qputenv("XDG_RUNTIME_DIR", m_dir.path().toUtf8());
     qputenv("BELKA_DATA_DIR", m_dir.path().toUtf8());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
 }
 
