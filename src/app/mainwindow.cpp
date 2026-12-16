@@ -525,13 +525,17 @@ void MainWindow::sendReview(const QString& paneId)
 {
     if (m_review->count(paneId) == 0)
         return;
-    const herdr::Agent* agent = m_backend->snapshot().findAgent(paneId);
-    const bool blocked = agent && agent->status == herdr::AgentStatus::Blocked;
-    review::SendReviewDialog dialog(*m_review, paneId, agentName(paneId), blocked, this);
+    const QString worktree = m_worktrees.value(paneId).worktree;
+    QList<review::AgentChoice> choices;
+    const QString workspaceId = m_console->currentWorkspaceId();
+    for (const herdr::Agent& agent : m_backend->snapshot().agents) {
+        if (agent.workspaceId == workspaceId)
+            choices.append({agent.paneId, agent.title, agent.cwd, agent.status == herdr::AgentStatus::Blocked});
+    }
+    review::SendReviewDialog dialog(*m_review, paneId, choices, worktree, this);
     if (dialog.exec() != QDialog::Accepted || !dialog.canSend())
         return;
 
-    const QString worktree = m_worktrees.value(paneId).worktree;
     auto connection = std::make_shared<QMetaObject::Connection>();
     *connection = connect(m_sender, &review::ReviewSender::finished, this, [this, paneId, connection](bool ok, const QString&) {
         disconnect(*connection);
@@ -540,9 +544,10 @@ void MainWindow::sendReview(const QString& paneId)
     });
 
     if (dialog.destination() == review::SendReviewDialog::Destination::Agent) {
-        m_sender->sendToAgent(paneId, m_review->agentPrompt(paneId), worktree);
+        const QString agentPane = dialog.selectedAgentPaneId();
+        m_sender->sendToAgent(agentPane, dialog.agentPromptText(), worktree);
         showTool(Tool::Console);
-        m_console->selectAgent(paneId);
+        m_console->selectAgent(agentPane);
     } else {
         m_sender->sendToPullRequest(dialog.pullRequestNumber(), m_review->pullRequestComments(paneId), worktree);
     }
