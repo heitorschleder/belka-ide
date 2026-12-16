@@ -8,6 +8,7 @@
 #include "topbar.h"
 #include "gittoolview.h"
 #include "newagentdialog.h"
+#include "spaceconfigdialog.h"
 #include "theme.h"
 
 #include "backend/belkabackend.h"
@@ -28,7 +29,11 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QEvent>
+#include <QFileInfo>
+#include <QFutureWatcher>
 #include <QMenu>
+#include <QSet>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
@@ -256,6 +261,7 @@ void MainWindow::connectHerdr()
 
     connect(m_console, &ConsoleView::currentWorkspaceChanged, this, [this] {
         updateTopBar();
+        requestScan();
         updateGitTargets();
     });
     connect(m_console, &ConsoleView::currentAgentChanged, this, [this] { updateTopBar(); });
@@ -299,11 +305,82 @@ void MainWindow::onSnapshotChanged()
 
 void MainWindow::requestScan()
 {
+    requestDiscovery();
+    scanWorktrees();
+}
+
+void MainWindow::requestDiscovery()
+{
+    constexpr int kDiscoveryIntervalMs = 5000;
+    const QString workspaceId = m_console->currentWorkspaceId();
+    const herdr::Snapshot& snapshot = m_backend->snapshot();
+    const herdr::Workspace* workspace = nullptr;
+    for (const herdr::Workspace& candidate : snapshot.workspaces) {
+        if (candidate.id == workspaceId)
+            workspace = &candidate;
+    }
+    if (!workspace || workspace->cwd.isEmpty()) {
+        m_discovered.clear();
+        m_discoveredWorkspace = workspaceId;
+        return;
+    }
+    if (m_discovering)
+        return;
+    const bool fresh = workspaceId == m_discoveredWorkspace && !m_discoveryStale && m_discoveredAt.isValid()
+                       && m_discoveredAt.elapsed() < kDiscoveryIntervalMs;
+    if (fresh)
+        return;
+    m_discovering = true;
+    m_discoveryStale = false;
+
+    QStringList agentCwds;
+    for (const herdr::Agent& agent : snapshot.agents) {
+        if (agent.workspaceId == workspaceId)
+            agentCwds.append(agent.cwd);
+    }
+    auto* watcher = new QFutureWatcher<QList<git::DiscoveredWorktree>>(this);
+    connect(watcher, &QFutureWatcher<QList<git::DiscoveredWorktree>>::finished, this,
+            [this, watcher, workspaceId] {
+                m_discovering = false;
+                m_discovered = watcher->result();
+                m_discoveredWorkspace = workspaceId;
+                m_discoveredAt.restart();
+                watcher->deleteLater();
+                scanWorktrees();
+                if (workspaceId != m_console->currentWorkspaceId())
+                    requestDiscovery();
+            });
+    const QString spaceCwd = workspace->cwd;
+    const QStringList patterns = workspace->worktreePatterns;
+    watcher->setFuture(QtConcurrent::run([spaceCwd, patterns, agentCwds] {
+        return git::discoverWorktrees(spaceCwd, patterns, agentCwds);
+    }));
+}
+
+void MainWindow::scanWorktrees()
+{
+    const herdr::Snapshot& snapshot = m_backend->snapshot();
     QList<git::ScanRequest> requests;
-    for (const herdr::Agent& agent : m_backend->snapshot().agents)
+    for (const herdr::Agent& agent : snapshot.agents)
         requests.append({agent.paneId, agent.cwd});
-    if (!requests.isEmpty())
+    for (const git::DiscoveredWorktree& worktree : std::as_const(m_discovered)) {
+        const QString key = worktreeKey(worktree.path);
+        if (key == worktree.path)
+            requests.append({key, worktree.path});
+    }
+    if (requests.isEmpty())
+        updateGitTargets();
+    else
         m_scanner->scan(requests);
+}
+
+QString MainWindow::worktreeKey(const QString& path) const
+{
+    for (const herdr::Agent& agent : m_backend->snapshot().agents) {
+        if (agent.cwd == path || QFileInfo(agent.cwd).canonicalFilePath() == path)
+            return agent.paneId;
+    }
+    return path;
 }
 
 void MainWindow::onScanFinished(const QList<git::WorktreeInfo>& results)
@@ -327,17 +404,35 @@ void MainWindow::onScanFinished(const QList<git::WorktreeInfo>& results)
 void MainWindow::updateGitTargets()
 {
     const QString workspaceId = m_console->currentWorkspaceId();
+    const bool discoveredHere = m_discoveredWorkspace == workspaceId;
     QList<ReviewTarget> targets;
+    QSet<QString> listed;
     QHash<QString, int> filesByWorktree;
+    const auto add = [&](const QString& key, const QString& name) {
+        const auto it = m_worktrees.constFind(key);
+        if (it == m_worktrees.constEnd() || !it->error.isEmpty() || listed.contains(key))
+            return;
+        listed.insert(key);
+        targets.append({key, name, it->worktree, it->baseRef, it->branch, it->changedFiles});
+        filesByWorktree.insert(it->worktree, it->changedFiles);
+    };
+    if (discoveredHere) {
+        for (const git::DiscoveredWorktree& worktree : std::as_const(m_discovered)) {
+            const QString parent = QFileInfo(worktree.path).dir().dirName();
+            add(worktreeKey(worktree.path), parent.isEmpty() ? worktree.repoName
+                                                              : parent + QStringLiteral(" / ") + worktree.repoName);
+        }
+    }
     for (const herdr::Agent& agent : m_backend->snapshot().agents) {
         if (agent.workspaceId != workspaceId)
             continue;
         const auto it = m_worktrees.constFind(agent.paneId);
-        if (it == m_worktrees.constEnd() || !it->error.isEmpty() || it->changedFiles == 0)
-            continue;
-        targets.append({agent.paneId, agent.title, it->worktree, it->baseRef});
-        filesByWorktree.insert(it->worktree, it->changedFiles);
+        if (it != m_worktrees.constEnd() && it->changedFiles > 0)
+            add(agent.paneId, agent.title);
     }
+    std::stable_sort(targets.begin(), targets.end(), [](const ReviewTarget& a, const ReviewTarget& b) {
+        return (a.changedFiles > 0) > (b.changedFiles > 0);
+    });
     m_git->setTargets(targets);
     int changedFiles = 0;
     for (const int count : std::as_const(filesByWorktree))
@@ -483,6 +578,7 @@ void MainWindow::connectChrome()
     connect(m_console, &ConsoleView::newAgentRequested, this, &MainWindow::createAgent);
     connect(m_console, &ConsoleView::renameSpaceRequested, this, &MainWindow::renameSpace);
     connect(m_console, &ConsoleView::renameAgentRequested, this, &MainWindow::renameAgent);
+    connect(m_console, &ConsoleView::configureSpaceRequested, this, &MainWindow::configureSpace);
 }
 
 void MainWindow::renameSpace(const QString& workspaceId)
@@ -579,6 +675,32 @@ void MainWindow::createAgent(const QString& workspaceId)
                                       statusBar()->showMessage(error, kStatusMessageMs);
                                   }
                               });
+}
+
+void MainWindow::configureSpace(const QString& workspaceId)
+{
+    const herdr::Snapshot& snapshot = m_backend->snapshot();
+    const herdr::Workspace* workspace = nullptr;
+    for (const herdr::Workspace& candidate : snapshot.workspaces) {
+        if (candidate.id == workspaceId)
+            workspace = &candidate;
+    }
+    if (!workspace)
+        return;
+    QStringList agentCwds;
+    for (const herdr::Agent& agent : snapshot.agents) {
+        if (agent.workspaceId == workspaceId)
+            agentCwds.append(agent.cwd);
+    }
+    SpaceConfigDialog dialog(workspace->cwd, workspace->worktreePatterns, agentCwds, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    m_discoveryStale = true;
+    m_backend->configureSpace(workspaceId, dialog.patterns(), [this](bool ok, const QString&, const QString& error) {
+        statusBar()->showMessage(ok ? QStringLiteral("Padrões do space salvos")
+                                    : QStringLiteral("Falha ao salvar os padrões: %1").arg(error),
+                                 kStatusMessageMs);
+    });
 }
 
 void MainWindow::changeEvent(QEvent* event)

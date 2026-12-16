@@ -5,6 +5,7 @@
 #include <QWidget>
 
 #include <memory>
+#include <utility>
 
 class QHideEvent;
 class QShowEvent;
@@ -12,10 +13,24 @@ class QShowEvent;
 namespace belka::app {
 
 struct ReviewTarget {
+    ReviewTarget() = default;
+    ReviewTarget(QString paneId, QString name, QString worktree, QString baseRef, QString branch = {},
+                 int changedFiles = 0)
+        : paneId(std::move(paneId)),
+          name(std::move(name)),
+          worktree(std::move(worktree)),
+          baseRef(std::move(baseRef)),
+          branch(std::move(branch)),
+          changedFiles(changedFiles)
+    {
+    }
+
     QString paneId;
     QString name;
     QString worktree;
     QString baseRef;
+    QString branch;
+    int changedFiles = 0;
 };
 
 class GitToolView : public QWidget {

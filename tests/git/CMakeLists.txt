@@ -2,3 +2,4 @@
 belka_add_test(tst_repository SOURCES tst_repository.cpp LIBS belka_git)
 belka_add_test(tst_documentbuilder SOURCES tst_documentbuilder.cpp LIBS belka_git)
 belka_add_test(tst_worktreescanner SOURCES tst_worktreescanner.cpp LIBS belka_git)
+belka_add_test(tst_worktreediscovery SOURCES tst_worktreediscovery.cpp LIBS belka_git)

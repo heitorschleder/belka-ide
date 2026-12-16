@@ -151,6 +151,28 @@ Result<protocol::Space> ServerState::renameSpace(const QString& spaceId, const Q
     return R::success(space);
 }
 
+Result<protocol::Space> ServerState::configureSpace(const QString& spaceId, const QStringList& worktreePatterns)
+{
+    using R = Result<protocol::Space>;
+    if (!m_spaces.contains(spaceId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("space não encontrado"));
+    }
+    protocol::Space space = m_spaces.value(spaceId);
+    space.worktreePatterns.clear();
+    for (const QString& pattern : worktreePatterns) {
+        const QString trimmed = pattern.trimmed();
+        if (!trimmed.isEmpty()) {
+            space.worktreePatterns.append(trimmed);
+        }
+    }
+    if (!m_store->saveSpace(space)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    m_spaces.insert(spaceId, space);
+    emit spaceUpdated(protocol::toJson(space));
+    return R::success(space);
+}
+
 Result<Empty> ServerState::closeSpace(const QString& spaceId)
 {
     using R = Result<Empty>;

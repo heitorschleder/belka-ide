@@ -79,6 +79,8 @@ herdr::Snapshot toHerdr(const protocol::Snapshot& state)
         workspace.id = space.id;
         workspace.label = space.name;
         workspace.number = space.order + 1;
+        workspace.cwd = space.cwd;
+        workspace.worktreePatterns = space.worktreePatterns;
         snapshot.workspaces.append(workspace);
     }
     for (const protocol::Terminal& terminal : state.terminals) {
@@ -146,6 +148,19 @@ void BelkaBackend::renameSpace(const QString& workspaceId, const QString& name, 
 {
     request(QStringLiteral("space.rename"),
             {{QStringLiteral("spaceId"), workspaceId}, {QStringLiteral("name"), name}},
+            [done, workspaceId](const QJsonObject& response) { finish(response, done, workspaceId); });
+}
+
+bool BelkaBackend::supportsSpaceConfig() const
+{
+    return true;
+}
+
+void BelkaBackend::configureSpace(const QString& workspaceId, const QStringList& worktreePatterns, Done done)
+{
+    request(QStringLiteral("space.configure"),
+            {{QStringLiteral("spaceId"), workspaceId},
+             {QStringLiteral("worktreePatterns"), QJsonArray::fromStringList(worktreePatterns)}},
             [done, workspaceId](const QJsonObject& response) { finish(response, done, workspaceId); });
 }
 

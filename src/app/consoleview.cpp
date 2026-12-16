@@ -1076,6 +1076,10 @@ struct ConsoleView::Private {
         menu->setAttribute(Qt::WA_DeleteOnClose);
         QAction* rename = menu->addAction(space ? QStringLiteral("Renomear space") : QStringLiteral("Renomear agente"));
         QObject::connect(rename, &QAction::triggered, tree, [this, space, id] { requestRename(space, id); });
+        if (space && agentBackend && agentBackend->supportsSpaceConfig()) {
+            QAction* configure = menu->addAction(QStringLiteral("Configurar space…"));
+            QObject::connect(configure, &QAction::triggered, tree, [this, id] { emit q->configureSpaceRequested(id); });
+        }
         if (!space && plain()) {
             QAction* close = menu->addAction(QStringLiteral("Fechar terminal"));
             QObject::connect(close, &QAction::triggered, tree, [this, id] { closeTerminal(id); });

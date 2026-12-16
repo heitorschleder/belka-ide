@@ -82,6 +82,7 @@ private slots:
     void closeTerminalRemovesFromSnapshot();
     void restartTerminalRevivesDeadTerminal();
     void agentCwdFollowsForegroundDirectory();
+    void configureSpaceUpdatesWorkspacePatterns();
 };
 
 void TstBelkaBackend::connectsWithEmptySnapshot()
@@ -254,6 +255,25 @@ void TstBelkaBackend::agentCwdFollowsForegroundDirectory()
     QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(fixture.agentBackend->snapshot().agents.value(0).cwd).canonicalFilePath(), tmp,
                               5000);
 #endif
+}
+
+void TstBelkaBackend::configureSpaceUpdatesWorkspacePatterns()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QVERIFY(fixture.agentBackend->supportsSpaceConfig());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+
+    bool configured = false;
+    fixture.agentBackend->configureSpace(spaceId, {QStringLiteral(".worktrees/*/*")},
+                                         [&configured](bool ok, const QString&, const QString&) { configured = ok; });
+    QTRY_VERIFY(configured);
+    QTRY_COMPARE(fixture.agentBackend->snapshot().workspaces.first().worktreePatterns.size(), 1);
+    const herdr::Workspace& workspace = fixture.agentBackend->snapshot().workspaces.first();
+    QCOMPARE(workspace.worktreePatterns.first(), QStringLiteral(".worktrees/*/*"));
+    QCOMPARE(workspace.cwd, fixture.workDir);
 }
 
 QTEST_MAIN(TstBelkaBackend)

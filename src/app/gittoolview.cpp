@@ -834,11 +834,22 @@ struct GitToolView::Private {
         return findTarget(currentPane);
     }
 
+    static QString targetLabel(const ReviewTarget& target)
+    {
+        QStringList parts {target.name};
+        if (!target.branch.isEmpty())
+            parts.append(target.branch);
+        parts.append(target.changedFiles == 0 ? QStringLiteral("sem alterações")
+                     : target.changedFiles == 1 ? QStringLiteral("1 alteração")
+                                                : QStringLiteral("%1 alterações").arg(target.changedFiles));
+        return parts.join(QStringLiteral("  ·  "));
+    }
+
     void rebuildAgentMenu()
     {
         agentMenu->clear();
         for (const auto& target : targets) {
-            QAction* action = agentMenu->addAction(target.name);
+            QAction* action = agentMenu->addAction(targetLabel(target));
             action->setCheckable(true);
             action->setData(target.paneId);
             agentGroup->addAction(action);
@@ -1630,7 +1641,8 @@ void GitToolView::setTargets(const QList<ReviewTarget>& targets)
             return false;
         for (qsizetype i = 0; i < a.size(); ++i) {
             if (a.at(i).paneId != b.at(i).paneId || a.at(i).name != b.at(i).name
-                || a.at(i).worktree != b.at(i).worktree || a.at(i).baseRef != b.at(i).baseRef)
+                || a.at(i).worktree != b.at(i).worktree || a.at(i).baseRef != b.at(i).baseRef
+                || a.at(i).branch != b.at(i).branch || a.at(i).changedFiles != b.at(i).changedFiles)
                 return false;
         }
         return true;

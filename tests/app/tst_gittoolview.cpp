@@ -108,6 +108,7 @@ private slots:
     void unknownBaseShowsEmptyList();
     void lastTargetWinsWhenSwitchingQuickly();
     void agentSelectorListsEveryTarget();
+    void agentSelectorShowsBranchAndChangeCount();
     void agentSelectorSwitchesTarget();
     void panelWidthComesFromSettings();
     void groupsChangesByFolderInTreeMode();
@@ -273,6 +274,19 @@ void TstGitToolView::agentSelectorListsEveryTarget()
     for (const QLabel* label : view.findChildren<QLabel*>())
         countShown = countShown || label->text() == QStringLiteral("2 agentes");
     QVERIFY(countShown);
+}
+
+void TstGitToolView::agentSelectorShowsBranchAndChangeCount()
+{
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "t1 / RepoA", m_path, "main", "feat/x", 2},
+                     ReviewTarget{"w1:p2", "t2 / RepoB", m_plainPath, "main", "main", 0}});
+    auto* selector = view.findChild<QToolButton*>(QStringLiteral("agentSelector"));
+    QVERIFY(selector != nullptr);
+    const auto actions = selector->menu()->actions();
+    QCOMPARE(actions.size(), 2);
+    QCOMPARE(actions.at(0)->text(), QStringLiteral("t1 / RepoA  ·  feat/x  ·  2 alterações"));
+    QCOMPARE(actions.at(1)->text(), QStringLiteral("t2 / RepoB  ·  main  ·  sem alterações"));
 }
 
 void TstGitToolView::agentSelectorSwitchesTarget()

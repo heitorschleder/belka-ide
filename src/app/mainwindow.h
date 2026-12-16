@@ -1,8 +1,10 @@
 #pragma once
 
+#include "git/worktreediscovery.h"
 #include "git/worktreescanner.h"
 #include "herdr/herdrtypes.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QMainWindow>
 #include <QStringList>
@@ -57,10 +59,14 @@ private:
     void renameSpace(const QString& workspaceId);
     void renameAgent(const QString& paneId);
     void createAgent(const QString& workspaceId);
+    void configureSpace(const QString& workspaceId);
 
     void onSnapshotChanged();
     void onScanFinished(const QList<git::WorktreeInfo>& results);
     void requestScan();
+    void requestDiscovery();
+    void scanWorktrees();
+    QString worktreeKey(const QString& path) const;
     void updateTopBar();
     void updateGitTargets();
     void updatePendingCount();
@@ -74,6 +80,11 @@ private:
     git::WorktreeScanner* m_scanner = nullptr;
     QTimer* m_scanTimer = nullptr;
     QHash<QString, git::WorktreeInfo> m_worktrees;
+    QList<git::DiscoveredWorktree> m_discovered;
+    QString m_discoveredWorkspace;
+    QElapsedTimer m_discoveredAt;
+    bool m_discovering = false;
+    bool m_discoveryStale = true;
     QString m_pendingAgentPane;
 
     review::ReviewSession* m_review = nullptr;

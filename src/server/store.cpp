@@ -32,6 +32,16 @@ QStringList commandFromJson(const QString& json)
     return command;
 }
 
+QString patternsToJson(const QStringList& patterns)
+{
+    return commandToJson(patterns);
+}
+
+QStringList patternsFromJson(const QString& json)
+{
+    return commandFromJson(json);
+}
+
 }
 
 Store::Store(const QString& dataDir)
@@ -92,13 +102,14 @@ QList<protocol::Space> Store::loadSpaces() const
 {
     QList<protocol::Space> spaces;
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
-    query.exec(QStringLiteral("SELECT id, name, cwd, ord FROM spaces ORDER BY ord, id"));
+    query.exec(QStringLiteral("SELECT id, name, cwd, ord, worktree_patterns_json FROM spaces ORDER BY ord, id"));
     while (query.next()) {
         protocol::Space space;
         space.id = query.value(0).toString();
         space.name = query.value(1).toString();
         space.cwd = query.value(2).toString();
         space.order = query.value(3).toInt();
+        space.worktreePatterns = patternsFromJson(query.value(4).toString());
         spaces.append(space);
     }
     return spaces;
@@ -129,11 +140,13 @@ QList<StoredTerminal> Store::loadTerminals() const
 bool Store::saveSpace(const protocol::Space& space)
 {
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
-    query.prepare(QStringLiteral("INSERT OR REPLACE INTO spaces (id, name, cwd, ord) VALUES (?, ?, ?, ?)"));
+    query.prepare(QStringLiteral("INSERT OR REPLACE INTO spaces (id, name, cwd, ord, worktree_patterns_json) "
+                                 "VALUES (?, ?, ?, ?, ?)"));
     query.addBindValue(space.id);
     query.addBindValue(space.name);
     query.addBindValue(space.cwd);
     query.addBindValue(space.order);
+    query.addBindValue(patternsToJson(space.worktreePatterns));
     return query.exec();
 }
 
@@ -210,6 +223,9 @@ bool Store::createSchema()
             return false;
         }
     }
+    if (!addColumnIfMissing("spaces", "worktree_patterns_json", "TEXT NOT NULL DEFAULT '[]'")) {
+        return false;
+    }
     query.prepare(QStringLiteral("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)"));
     query.addBindValue(QLatin1String(kSchemaVersion));
     if (!query.exec()) {
@@ -223,6 +239,27 @@ bool Store::createSchema()
     }
     if (query.value(0).toString() != QLatin1String(kSchemaVersion)) {
         m_error = QStringLiteral("versão do esquema não suportada: %1").arg(query.value(0).toString());
+        return false;
+    }
+    return true;
+}
+
+bool Store::addColumnIfMissing(const QString& table, const QString& column, const QString& definition)
+{
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    QSqlQuery info(db);
+    if (!info.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table))) {
+        m_error = info.lastError().text();
+        return false;
+    }
+    while (info.next()) {
+        if (info.value(1).toString() == column) {
+            return true;
+        }
+    }
+    QSqlQuery alter(db);
+    if (!alter.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3").arg(table, column, definition))) {
+        m_error = alter.lastError().text();
         return false;
     }
     return true;
