@@ -50,6 +50,11 @@ public:
         Q_UNUSED(paneId);
         done(false, {}, QStringLiteral("não suportado por este backend"));
     }
+    virtual void closeSpace(const QString& workspaceId, Done done)
+    {
+        Q_UNUSED(workspaceId);
+        done(false, {}, QStringLiteral("não suportado por este backend"));
+    }
     virtual void shutdownServer(Done done) { done(false, {}, QStringLiteral("não suportado por este backend")); }
 
 signals:
