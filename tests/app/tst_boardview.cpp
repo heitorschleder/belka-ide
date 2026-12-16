@@ -181,6 +181,8 @@ private slots:
     void draggedNoteCallsMoveNote();
     void doneRemovesNoteAndUndoRestoresIt();
     void agentDoneShowsToastAndAttention();
+    void agentDoneWhileHiddenWaitsForBoard();
+    void severalAgentDonesWhileHiddenCountExtras();
     void tagFilterHidesOtherNotes();
     void authorChipCyclesFilter();
     void unsupportedBackendShowsMessage();
@@ -293,15 +295,64 @@ void tst_BoardView::agentDoneShowsToastAndAttention()
                           QStringLiteral("w1:p1"));
 
     auto* toast = view.findChild<QLabel*>(QStringLiteral("agentToast"));
-    QVERIFY(toast->isVisibleTo(&view));
-    QCOMPARE(toast->text(), QStringLiteral("worker1 concluiu: Tarefa"));
+    QVERIFY(!toast->isVisibleTo(&view));
     QCOMPARE(attention.count(), 1);
     QCOMPARE(attention.last().first().toBool(), true);
     QVERIFY(view.hasAttention());
 
     view.setActive(true);
+    QVERIFY(toast->isVisibleTo(&view));
+    QCOMPARE(toast->text(), QStringLiteral("worker1 concluiu: Tarefa"));
     QVERIFY(!view.hasAttention());
     QCOMPARE(attention.last().first().toBool(), false);
+}
+
+void tst_BoardView::agentDoneWhileHiddenWaitsForBoard()
+{
+    FakeNotesBackend backend;
+    backend.setSnapshot(makeSnapshot());
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Tarefa"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    view.setSnapshot(backend.snapshot());
+    QSignalSpy notice(&view, &BoardView::agentNoteDone);
+
+    emit backend.noteDone(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Tarefa"),
+                          QStringLiteral("w1:p1"));
+
+    QCOMPARE(notice.count(), 1);
+    QCOMPARE(notice.first().first().toString(), QStringLiteral("worker1 concluiu: Tarefa"));
+    auto* toast = view.findChild<QLabel*>(QStringLiteral("agentToast"));
+    QVERIFY(!toast->isVisibleTo(&view));
+
+    view.setActive(true);
+    QVERIFY(toast->isVisibleTo(&view));
+    QCOMPARE(toast->text(), QStringLiteral("worker1 concluiu: Tarefa"));
+    QTRY_VERIFY_WITH_TIMEOUT(!toast->isVisibleTo(&view), 7000);
+}
+
+void tst_BoardView::severalAgentDonesWhileHiddenCountExtras()
+{
+    FakeNotesBackend backend;
+    backend.setSnapshot(makeSnapshot());
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    view.setSnapshot(backend.snapshot());
+
+    emit backend.noteDone(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Primeira"),
+                          QStringLiteral("w1:p1"));
+    emit backend.noteDone(QStringLiteral("g2"), QStringLiteral("general"), QStringLiteral("Segunda"),
+                          QStringLiteral("w1:p1"));
+    emit backend.noteDone(QStringLiteral("g3"), QStringLiteral("general"), QStringLiteral("Terceira"),
+                          QStringLiteral("w1:p1"));
+
+    view.setActive(true);
+    auto* toast = view.findChild<QLabel*>(QStringLiteral("agentToast"));
+    QCOMPARE(toast->text(), QStringLiteral("worker1 concluiu: Terceira (+2)"));
 }
 
 void tst_BoardView::tagFilterHidesOtherNotes()

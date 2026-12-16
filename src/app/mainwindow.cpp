@@ -285,6 +285,9 @@ void MainWindow::connectHerdr()
     connect(m_board, &BoardView::statusMessage, this, [this](const QString& message) {
         showStatus(message);
     });
+    connect(m_board, &BoardView::agentNoteDone, this, [this](const QString& message) {
+        showStatus(message, kStatusMessageMs);
+    });
     connect(m_board, &BoardView::worktreeRequested, this, [this](const QString&) { showTool(Tool::Git); });
     connect(m_board, &BoardView::terminalRequested, this, [this](const QString& paneId) {
         m_console->selectAgent(paneId);

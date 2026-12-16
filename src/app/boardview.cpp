@@ -244,6 +244,8 @@ struct BoardView::Private {
     QLabel* toast = nullptr;
     QTimer* undoTimer = nullptr;
     QTimer* toastTimer = nullptr;
+    QString pendingToast;
+    int pendingToastCount = 0;
 
     QFrame* panel = nullptr;
     QWidget* panelHandle = nullptr;
@@ -639,6 +641,12 @@ void BoardView::setActive(bool active)
     d->active = active;
     if (!active)
         return;
+    if (d->pendingToastCount > 0) {
+        const int others = d->pendingToastCount - 1;
+        showToast(others > 0 ? QStringLiteral("%1 (+%2)").arg(d->pendingToast).arg(others) : d->pendingToast);
+        d->pendingToast.clear();
+        d->pendingToastCount = 0;
+    }
     if (d->attention) {
         d->attention = false;
         emit attentionChanged(false);
@@ -1263,7 +1271,14 @@ void BoardView::onNoteDone(const QString& noteId, const QString& boardId, const 
                            const QString& byTerminalId)
 {
     if (!byTerminalId.isEmpty()) {
-        showToast(QStringLiteral("%1 concluiu: %2").arg(terminalName(byTerminalId), title));
+        const QString text = QStringLiteral("%1 concluiu: %2").arg(terminalName(byTerminalId), title);
+        emit agentNoteDone(text);
+        if (d->active) {
+            showToast(text);
+        } else {
+            d->pendingToast = text;
+            ++d->pendingToastCount;
+        }
         markAttention();
     }
     if (boardId == d->boardId)
