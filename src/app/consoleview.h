@@ -46,6 +46,7 @@ signals:
     void newAgentRequested(const QString& workspaceId);
     void renameSpaceRequested(const QString& workspaceId);
     void renameAgentRequested(const QString& paneId);
+    void configureSpaceRequested(const QString& workspaceId);
     void currentWorkspaceChanged(const QString& workspaceId);
     void currentAgentChanged(const QString& paneId);
     void reviewRequested(const QString& paneId);
