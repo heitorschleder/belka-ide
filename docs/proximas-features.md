@@ -26,6 +26,8 @@ Pedido em 15/12/2026: antes do Docker e do banco, a Belka deixa de depender do h
 
 ## V3: quadro de tarefas do manager
 
+**Atualização de 16/12/2026:** virou um quadro de post-its (mural, não só kanban), com plano em `plano-v3.md` e protótipo em `prototipo/quadro.html`.
+
 Pedido em 15/12/2026, para desenhar quando chegar a vez: um kanban ou agenda onde o agente manager registra as tarefas pendentes. A pessoa não precisa pedir a lista: as tarefas ficam no quadro e o manager vai tirando conforme trabalha.
 
 **Integração e armazenamento (proposto em 16/12/2026, a confirmar no desenho):**

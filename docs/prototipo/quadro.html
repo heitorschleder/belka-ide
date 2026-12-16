@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Belka IDE: Quadro (protótipo da V3)</title>
+<style>
+  :root {
+    --bg: #1E2127; --panel: #2B2D30; --editor: #1E1F22; --sel: #343B47;
+    --text: #C8CCD4; --dim: #7F8691; --accent: #3574F0; --line: #393B40;
+    --working: #3574F0; --blocked: #E5A23B; --done: #73BD79; --idle: #8A919C;
+    --n-yellow: #E8D27A; --n-blue: #8DB7F0; --n-green: #9FD3A3; --n-pink: #E9A6C0; --n-gray: #B9BEC7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1400px; height: 900px; background: var(--editor); color: var(--text);
+         font: 13px Inter, "Noto Sans", sans-serif; display: grid;
+         grid-template-rows: 40px 1fr 24px; grid-template-columns: 44px 1fr; overflow: hidden; }
+  .top { grid-column: 1 / 3; display: flex; align-items: center; gap: 14px; padding: 0 14px;
+         background: var(--panel); border-bottom: 1px solid var(--line); }
+  .logo { width: 22px; height: 22px; border-radius: 6px; background: #2A2F3A; display: grid; place-items: center;
+          font-size: 11px; color: #F4EDE1; }
+  .brand b { color: #fff; } .brand span { color: var(--dim); }
+  .pills { margin-left: auto; display: flex; gap: 6px; }
+  .pill { border: 1px solid var(--line); border-radius: 12px; padding: 2px 10px; color: var(--dim); font-size: 12px; }
+  .pill i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; }
+  .rail { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column;
+          align-items: center; gap: 8px; padding-top: 8px; }
+  .rail div { width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; color: var(--dim);
+              position: relative; font-size: 15px; }
+  .rail .on { background: var(--accent); color: #fff; }
+  .rail .dot::after { content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px;
+                      border-radius: 50%; background: var(--done); }
+  main { display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+  main.nopanel { grid-template-columns: 1fr; }
+  .board { display: grid; grid-template-rows: 44px 1fr; min-width: 0; min-height: 0; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--line);
+         background: var(--panel); }
+  .select { border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; background: var(--editor); }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+  .seg span { padding: 4px 10px; color: var(--dim); } .seg .on { background: var(--sel); color: var(--text); }
+  .chip { border: 1px solid var(--line); border-radius: 10px; padding: 2px 9px; color: var(--dim); font-size: 12px; }
+  .chip.on { border-color: var(--accent); color: var(--text); }
+  .search { margin-left: auto; width: 200px; border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px;
+            color: var(--dim); background: var(--editor); }
+  .btn { background: var(--accent); color: #fff; border-radius: 4px; padding: 5px 12px; font-weight: 600; }
+  .mural { position: relative; overflow: hidden;
+           background-image: radial-gradient(#2C2F35 1px, transparent 1px); background-size: 22px 22px; }
+  .note { position: absolute; width: 220px; min-height: 150px; border-radius: 3px; padding: 10px 12px 30px;
+          color: #23252A; box-shadow: 0 6px 14px rgba(0,0,0,.35); }
+  .note h4 { margin: 0 0 6px; font-size: 13.5px; line-height: 1.3; }
+  .note p { margin: 0; font-size: 12px; line-height: 1.4; color: #3A3D44; }
+  .note .meta { position: absolute; left: 12px; right: 12px; bottom: 8px; display: flex; gap: 5px;
+                align-items: center; font-size: 11px; }
+  .note .tag { background: rgba(0,0,0,.12); border-radius: 8px; padding: 0 6px; }
+  .note .who { margin-left: auto; display: flex; align-items: center; gap: 4px; color: #3A3D44; }
+  .note .who i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .note .st { font-size: 10.5px; padding: 0 6px; border-radius: 8px; border: 1px solid rgba(0,0,0,.25); }
+  .note.sel { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .note.isdone { opacity: .55; }
+  .yellow { background: var(--n-yellow); } .blue { background: var(--n-blue); } .green { background: var(--n-green); }
+  .pink { background: var(--n-pink); } .gray { background: var(--n-gray); }
+  .donebar { position: absolute; left: 0; right: 0; bottom: 0; height: 34px; background: var(--panel);
+             border-top: 1px solid var(--line); display: flex; align-items: center; padding: 0 14px; color: var(--dim); gap: 8px; }
+  .lanes { display: none; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 14px; overflow: hidden; }
+  .lane { background: var(--panel); border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  .lane h3 { margin: 0 0 2px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em;
+             display: flex; gap: 6px; align-items: center; }
+  .lane h3 i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .lane .note { position: relative; width: auto; min-height: 96px; }
+  body.estado .mural { display: none; } body.estado .lanes { display: grid; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); padding: 16px; display: flex;
+          flex-direction: column; gap: 12px; }
+  aside label { color: var(--dim); font-size: 11.5px; display: block; margin-bottom: 4px; }
+  .field { background: var(--editor); border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px; }
+  .field.big { min-height: 110px; line-height: 1.5; }
+  .swatches { display: flex; gap: 6px; } .swatches span { width: 20px; height: 20px; border-radius: 4px; }
+  .swatches .on { outline: 2px solid #fff; outline-offset: 1px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .link { color: #8DB7F0; }
+  .hist { color: var(--dim); font-size: 11.5px; line-height: 1.6; border-top: 1px solid var(--line); padding-top: 10px; margin-top: auto; }
+  .status { grid-column: 1 / 3; background: var(--panel); border-top: 1px solid var(--line); color: var(--dim);
+            font-size: 12px; display: flex; align-items: center; gap: 18px; padding: 0 12px; }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="logo">B</div>
+  <div class="brand"><b>Belka</b> <span>IDE</span></div>
+  <div class="select">demo-app ▾</div>
+  <div class="pills">
+    <div class="pill"><i style="background:var(--working)"></i>2 trabalhando</div>
+    <div class="pill"><i style="background:var(--blocked)"></i>0 bloqueados</div>
+    <div class="pill"><i style="background:var(--done)"></i>1 concluído</div>
+  </div>
+</div>
+<nav class="rail">
+  <div title="Console">&gt;_</div>
+  <div title="Git">⑂</div>
+  <div title="Canal">▭</div>
+  <div class="on dot" title="Quadro">▦</div>
+</nav>
+<main id="main">
+  <section class="board">
+    <div class="bar">
+      <div class="select">Quadro: demo-app ▾</div>
+      <div class="seg"><span id="segMural" class="on">Mural</span><span id="segEstado">Por estado</span></div>
+      <span class="chip on">todas</span><span class="chip">feature</span><span class="chip">bug</span><span class="chip">decisão</span>
+      <span class="chip">autor: agentes</span>
+      <div class="search">Buscar post-its</div>
+      <div class="btn">+ Post-it</div>
+    </div>
+
+    <div class="mural">
+      <div class="note yellow" style="left:30px;top:26px;transform:rotate(-1.5deg)">
+                <h4>Exportar relatório em CSV</h4>
+        <p>Botão na tela de relatórios. Respeitar os filtros aplicados.</p>
+        <div class="meta"><span class="st">aberto</span><span class="tag">feature</span><span class="who">pessoa</span></div>
+      </div>
+      <div class="note blue sel" style="left:280px;top:40px;transform:rotate(1deg)">
+                <h4>Paginação da API de pedidos</h4>
+        <p>Cursor em vez de offset. Brief em coordenacao/briefs/12.</p>
+        <div class="meta"><span class="st">fazendo</span><span class="tag">feature</span><span class="who"><i style="background:var(--working)"></i>worker1</span></div>
+      </div>
+      <div class="note pink" style="left:530px;top:22px;transform:rotate(-.5deg)">
+                <h4>Login falha com e-mail em maiúsculas</h4>
+        <p>Normalizar antes de comparar. Achado pelo worker2 durante o teste.</p>
+        <div class="meta"><span class="st">aberto</span><span class="tag">bug</span><span class="who"><i style="background:var(--idle)"></i>worker2</span></div>
+      </div>
+      <div class="note green" style="left:60px;top:230px;transform:rotate(.8deg)">
+                <h4>Cache de sessão: Redis ou memória?</h4>
+        <p>Decidir antes de subir o segundo nó. Prós e contras no doc.</p>
+        <div class="meta"><span class="st">aberto</span><span class="tag">decisão</span><span class="who">pessoa</span></div>
+      </div>
+      <div class="note yellow" style="left:310px;top:262px;transform:rotate(-1deg)">
+                <h4>Testes do módulo de faturas</h4>
+        <p>Cobrir arredondamento e moeda estrangeira.</p>
+        <div class="meta"><span class="st">fazendo</span><span class="tag">teste</span><span class="who"><i style="background:var(--working)"></i>worker3</span></div>
+      </div>
+      <div class="note gray" style="left:570px;top:250px;transform:rotate(1.4deg)">
+                <h4>Atualizar dependências</h4>
+        <p>Fazer depois do release.</p>
+        <div class="meta"><span class="st">aberto</span><span class="tag">manutenção</span><span class="who"><i style="background:var(--done)"></i>manager</span></div>
+      </div>
+      <div class="note blue" style="left:780px;top:560px;transform:rotate(-1.2deg)">
+                <h4>Modo escuro no painel</h4>
+        <p>Usar as variáveis de cor que já existem.</p>
+        <div class="meta"><span class="st">aberto</span><span class="tag">feature</span><span class="who">pessoa</span></div>
+      </div>
+      <div class="donebar">▸ Feitos (4) · recolhidos <span style="margin-left:auto">arraste para cá para concluir</span></div>
+    </div>
+
+    <div class="lanes">
+      <div class="lane">
+        <h3><i style="background:var(--idle)"></i>Aberto · 5</h3>
+        <div class="note yellow"><h4>Exportar relatório em CSV</h4><p>Botão na tela de relatórios.</p><div class="meta"><span class="tag">feature</span><span class="who">pessoa</span></div></div>
+        <div class="note pink"><h4>Login falha com e-mail em maiúsculas</h4><p>Normalizar antes de comparar.</p><div class="meta"><span class="tag">bug</span><span class="who"><i style="background:var(--idle)"></i>worker2</span></div></div>
+        <div class="note green"><h4>Cache de sessão: Redis ou memória?</h4><p>Decidir antes do segundo nó.</p><div class="meta"><span class="tag">decisão</span><span class="who">pessoa</span></div></div>
+        <div class="note gray"><h4>Atualizar dependências</h4><p>Depois do release.</p><div class="meta"><span class="tag">manutenção</span><span class="who"><i style="background:var(--done)"></i>manager</span></div></div>
+      </div>
+      <div class="lane">
+        <h3><i style="background:var(--working)"></i>Fazendo · 2</h3>
+        <div class="note blue sel"><h4>Paginação da API de pedidos</h4><p>Cursor em vez de offset.</p><div class="meta"><span class="tag">feature</span><span class="who"><i style="background:var(--working)"></i>worker1</span></div></div>
+        <div class="note yellow"><h4>Testes do módulo de faturas</h4><p>Arredondamento e moeda estrangeira.</p><div class="meta"><span class="tag">teste</span><span class="who"><i style="background:var(--working)"></i>worker3</span></div></div>
+      </div>
+      <div class="lane">
+        <h3><i style="background:var(--done)"></i>Feito · 4</h3>
+        <div class="note green isdone"><h4>Endpoint de saúde</h4><p>Entregue pelo worker4.</p><div class="meta"><span class="tag">feature</span><span class="who"><i style="background:var(--done)"></i>worker4</span></div></div>
+        <div class="note yellow isdone"><h4>Logs em JSON</h4><p>Formato combinado com a infra.</p><div class="meta"><span class="tag">manutenção</span><span class="who">pessoa</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <aside>
+    <div><label>Título</label><div class="field">Paginação da API de pedidos</div></div>
+    <div><label>Texto</label><div class="field big">Cursor em vez de offset, para listas grandes.<br>• limite padrão 50<br>• cursor opaco em base64</div></div>
+    <div><label>Cor</label><div class="swatches"><span class="yellow"></span><span class="blue on"></span><span class="green"></span><span class="pink"></span><span class="gray"></span></div></div>
+    <div><label>Estado</label><div class="seg"><span>Aberto</span><span class="on">Fazendo</span><span>Feito</span></div></div>
+    <div><label>Tags</label><div class="row"><span class="chip on">feature</span><span class="chip">+ tag</span></div></div>
+    <div><label>Responsável</label><div class="field">● worker1 · trabalhando ▾</div></div>
+    <div><label>Links</label>
+      <div class="link">⑂ worktree: ../demo-app-wt/paginacao</div>
+      <div class="link">&gt;_ terminal: worker1</div>
+      <div class="link">▭ coordenacao/briefs/12-paginacao.md</div>
+    </div>
+    <div class="hist">criado pelo manager há 2 h · worker1 marcou como fazendo há 40 min</div>
+  </aside>
+</main>
+<div class="status"><span>servidor Belka · conectado</span><span>5 abertos · 2 fazendo · 4 feitos</span><span style="margin-left:auto">quadro: demo-app</span></div>
+<script>
+  if (location.hash === "#estado") {
+    document.body.classList.add("estado");
+    document.getElementById("segMural").classList.remove("on");
+    document.getElementById("segEstado").classList.add("on");
+  }
+  if (location.hash === "#sempainel") document.getElementById("main").classList.add("nopanel");
+</script>
+</body>
+</html>
