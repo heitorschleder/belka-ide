@@ -46,7 +46,7 @@ Métodos novos, no mesmo socket de controle:
 
 | Método | Parâmetros | Resposta |
 |---|---|---|
-| `board.list` | `{ "boardId" }` | `{ "notes": [Note] }` |
+| `note.list` | `{ "boardId" }` | `{ "notes": [Note] }` |
 | `note.create` | `{ "boardId", "title", "body"?, "color"?, "tags"?, "assignee"?, "links"? }` | `Note` |
 | `note.update` | `{ "noteId", ...campos }` | `Note` |
 | `note.move` | `{ "noteId", "x", "y" }` | `Note` |

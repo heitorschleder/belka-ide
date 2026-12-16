@@ -61,6 +61,11 @@ public:
     }
     virtual void shutdownServer(Done done) { done(false, {}, QStringLiteral("não suportado por este backend")); }
 
+    virtual void setTerminalPermissions(const QString& paneId, bool canWriteGeneral, Done done)
+    {
+        Q_UNUSED(paneId); Q_UNUSED(canWriteGeneral);
+        done(false, {}, unsupported());
+    }
     virtual bool supportsNotes() const { return false; }
     virtual void listNotes(const QString& boardId, NotesDone done) { Q_UNUSED(boardId); done(false, {}, unsupported()); }
     virtual void createNote(const protocol::Note& note, NoteDone done) { Q_UNUSED(note); done(false, {}, unsupported()); }
