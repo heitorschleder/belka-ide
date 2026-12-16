@@ -146,6 +146,21 @@ QStringList commandLineFromKernArgs(const QByteArray& buffer)
     return arguments;
 }
 
+QString foregroundCwd(int ptyMasterFd)
+{
+    const pid_t group = tcgetpgrp(ptyMasterFd);
+    if (group <= 0)
+        return {};
+#if defined(Q_OS_MACOS)
+    proc_vnodepathinfo info {};
+    if (proc_pidinfo(group, PROC_PIDVNODEPATHINFO, 0, &info, sizeof info) <= 0)
+        return {};
+    return QString::fromLocal8Bit(info.pvi_cdir.vip_path);
+#else
+    return QFile::symLinkTarget(QStringLiteral("/proc/%1/cwd").arg(group));
+#endif
+}
+
 QString foregroundProcessName(int ptyMasterFd)
 {
     const pid_t group = tcgetpgrp(ptyMasterFd);

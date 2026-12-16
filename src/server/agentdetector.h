@@ -12,6 +12,7 @@
 namespace belka::server {
 
 QString foregroundProcessName(int ptyMasterFd);
+QString foregroundCwd(int ptyMasterFd);
 QString agentForProcess(const QString& processName);
 bool commandLineIsClaude(const QStringList& arguments);
 QString agentFromCommandLine(const QStringList& arguments);

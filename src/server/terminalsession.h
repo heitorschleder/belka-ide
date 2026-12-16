@@ -37,11 +37,13 @@ public:
     QString readText(int lines) const;
     QString agent() const;
     protocol::Status status() const;
+    QString foregroundCwd() const;
 
 signals:
     void exited(int exitCode);
     void statusChanged(const QString& agent, belka::protocol::Status status);
     void titleChanged(const QString& title);
+    void foregroundCwdChanged(const QString& cwd);
 
 private:
     void handleOutput(const QByteArray& chunk);
@@ -57,6 +59,7 @@ private:
     QString m_agent;
     protocol::Status m_status = protocol::Status::Unknown;
     QString m_title;
+    QString m_foregroundCwd;
     protocol::Status m_reportedStatus = protocol::Status::Unknown;
     QDateTime m_reportedAt;
 };

@@ -2,6 +2,7 @@
 #include "terminal/pty.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
@@ -221,6 +222,20 @@ private slots:
         Pty pty;
         QVERIFY(pty.start(QStringLiteral("sleep"), {QStringLiteral("5")}, QString(), QSize(80, 24)));
         QTRY_COMPARE_WITH_TIMEOUT(foregroundProcessName(pty.masterFd()), QStringLiteral("sleep"), 3000);
+        pty.terminate();
+#endif
+    }
+
+    void foregroundCwdFollowsCd()
+    {
+#if !defined(Q_OS_LINUX) && !defined(Q_OS_MACOS)
+        QSKIP("foreground directory lookup is implemented for Linux and macOS only");
+#else
+        Pty pty;
+        QVERIFY(pty.start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("cd /tmp && exec sleep 5")},
+                          QString(), QSize(80, 24)));
+        const QString tmp = QFileInfo(QStringLiteral("/tmp")).canonicalFilePath();
+        QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(foregroundCwd(pty.masterFd())).canonicalFilePath(), tmp, 3000);
         pty.terminate();
 #endif
     }
