@@ -42,7 +42,7 @@ icons::Icon iconFor(ToolRail::Tool tool)
 QString labelFor(ToolRail::Tool tool)
 {
     switch (tool) {
-    case ToolRail::Tool::Console: return QStringLiteral("Console");
+    case ToolRail::Tool::Console: return QStringLiteral("Spaces e terminais");
     case ToolRail::Tool::Git: return QStringLiteral("Git");
     case ToolRail::Tool::Channel: return QStringLiteral("Canal");
     }
