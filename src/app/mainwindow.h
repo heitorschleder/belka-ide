@@ -28,6 +28,7 @@ namespace belka::app {
 class BoardView;
 class ConsoleView;
 class GitToolView;
+class SettingsView;
 class ToolRail;
 class TopBar;
 
@@ -37,7 +38,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    enum class Tool { Console, Git, Channel, Board };
+    enum class Tool { Console, Git, Channel, Board, Settings };
 
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
@@ -96,6 +97,9 @@ private:
     ConsoleView* m_console = nullptr;
     BoardView* m_board = nullptr;
     GitToolView* m_git = nullptr;
+    SettingsView* m_settings = nullptr;
+    Tool m_tool = Tool::Console;
+    Tool m_toolBeforeSettings = Tool::Console;
     QStackedWidget* m_tools = nullptr;
     TopBar* m_topBar = nullptr;
     ToolRail* m_rail = nullptr;

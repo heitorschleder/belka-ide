@@ -1,9 +1,10 @@
 #pragma once
 
-#include <QDialog>
+#include <QWidget>
 #include <QString>
 
 class QLabel;
+class QShowEvent;
 class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
@@ -23,12 +24,21 @@ QString backendKind();
 
 }
 
-class SettingsDialog : public QDialog {
+class SettingsView : public QWidget {
     Q_OBJECT
 
 public:
-    explicit SettingsDialog(QWidget* parent = nullptr);
-    SettingsDialog(backend::AgentBackend* backend, QWidget* parent);
+    explicit SettingsView(QWidget* parent = nullptr);
+    SettingsView(backend::AgentBackend* backend, QWidget* parent);
+
+    void showSection(int row);
+    void refresh();
+
+signals:
+    void backRequested();
+
+protected:
+    void showEvent(QShowEvent* event) override;
 
 private:
     void build();
@@ -37,11 +47,17 @@ private:
     QWidget* buildAgentsPage();
     QWidget* buildClaudeTab(QWidget* parent);
     void refreshClaudeStatus();
+    void refreshServerStatus();
+    void refreshMcpStatus();
     void addClaudeServer();
     void confirmShutdown();
 
     backend::AgentBackend* m_backend = nullptr;
     QPushButton* m_shutdown = nullptr;
+    QPushButton* m_importButton = nullptr;
+    QLabel* m_serverStatus = nullptr;
+    QLabel* m_mcpLine = nullptr;
+    QLabel* m_mcpMissing = nullptr;
     QLabel* m_claudeStatus = nullptr;
     QPushButton* m_configureClaude = nullptr;
     QPlainTextEdit* m_claudeOutput = nullptr;
