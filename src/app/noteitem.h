@@ -18,8 +18,8 @@ class NoteItem : public QWidget {
     Q_OBJECT
 
 public:
-    static constexpr int kWidth = 220;
-    static constexpr int kHeight = 160;
+    static constexpr int kWidth = protocol::kNoteWidth;
+    static constexpr int kHeight = protocol::kNoteHeight;
 
     explicit NoteItem(const protocol::Note& note, QWidget* parent = nullptr);
 

@@ -4,11 +4,15 @@
 #include "herdr/herdrtypes.h"
 
 #include <QCoreApplication>
+#include <QFrame>
 #include <QHash>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
 
@@ -171,6 +175,7 @@ class tst_BoardView : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase();
     void opensGeneralBoardAndListsItsNotes();
     void addNoteCreatesAndOpensPanel();
     void draggedNoteCallsMoveNote();
@@ -180,6 +185,14 @@ private slots:
     void authorChipCyclesFilter();
     void unsupportedBackendShowsMessage();
     void saveScreenshotsWhenRequested();
+    void wrapsLongTitleAndBodyOnTheCard();
+    void panelWidthIsClampedAndRemembered();
+    void authorLineShowsRealAuthor();
+    void organizeLaysOutOverlappedNotesByCreation();
+    void saveBrief95Shots();
+
+private:
+    QTemporaryDir m_settingsDir;
 };
 
 void tst_BoardView::opensGeneralBoardAndListsItsNotes()
@@ -390,6 +403,179 @@ void tst_BoardView::saveScreenshotsWhenRequested()
     view.findChild<NoteItem*>(QStringLiteral("note-g1"))->doneRequested(QStringLiteral("g1"));
     QTest::qWait(50);
     QVERIFY(view.grab().save(dir + QStringLiteral("/77-board-aviso.png")));
+}
+
+void tst_BoardView::initTestCase()
+{
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+}
+
+void tst_BoardView::wrapsLongTitleAndBodyOnTheCard()
+{
+    Note note = makeNote(QStringLiteral("long"), QStringLiteral("general"),
+                         QStringLiteral("Revisar o contrato de integração entre o servidor de terminais e a IDE, com todos os casos de borda"));
+    note.body = QStringLiteral("Primeira linha curta\nSegunda linha bem mais longa, que precisa quebrar em mais de uma linha dentro do cartão\nTerceira\nQuarta");
+    NoteItem item(note);
+    item.resize(NoteItem::kWidth, NoteItem::kHeight);
+    const QImage image = item.grab().toImage();
+
+    int bands = 0;
+    bool inBand = false;
+    for (int y = 0; y < image.height(); ++y) {
+        bool ink = false;
+        for (int x = 34; x < 190 && !ink; ++x)
+            ink = qGray(image.pixel(x, y)) < 120;
+        if (ink && !inBand)
+            ++bands;
+        inBand = ink;
+    }
+    QVERIFY2(bands >= 4, qPrintable(QStringLiteral("faixas de tinta: %1").arg(bands)));
+}
+
+void tst_BoardView::panelWidthIsClampedAndRemembered()
+{
+    QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide")).remove(QStringLiteral("board/panelWidth"));
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Painel"))};
+
+    const auto dragHandle = [](QWidget* handle, int dx) {
+        const QPoint grip(handle->width() / 2, handle->height() / 2);
+        QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, grip);
+        QTest::mouseMove(handle, grip + QPoint(dx, 0));
+        QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, grip + QPoint(dx, 0));
+    };
+
+    {
+        BoardView view;
+        view.resize(1000, 700);
+        view.show();
+        view.setBackend(&backend);
+        emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
+        QWidget* handle = view.findChild<QWidget*>(QStringLiteral("notePanelHandle"));
+        QFrame* panel = view.findChild<QFrame*>(QStringLiteral("notePanel"));
+        QVERIFY(handle->isVisible());
+        QCOMPARE(panel->width(), 340);
+
+        dragHandle(handle, -200);
+        QCOMPARE(panel->width(), 540);
+        dragHandle(handle, 1000);
+        QCOMPARE(panel->width(), 300);
+        dragHandle(handle, -1000);
+        QCOMPARE(panel->width(), 600);
+    }
+    QCOMPARE(QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide")).value(QStringLiteral("board/panelWidth")).toInt(), 600);
+
+    BoardView reopened;
+    reopened.resize(1000, 700);
+    reopened.show();
+    reopened.setBackend(&backend);
+    emit reopened.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
+    QCOMPARE(reopened.findChild<QFrame*>(QStringLiteral("notePanel"))->width(), 600);
+}
+
+void tst_BoardView::authorLineShowsRealAuthor()
+{
+    FakeNotesBackend backend;
+    backend.setSnapshot(makeSnapshot());
+    Note mine = makeNote(QStringLiteral("mine"), QStringLiteral("general"), QStringLiteral("Pedido"), {},
+                         QStringLiteral("user"));
+    mine.assignee = QStringLiteral("w1:p1");
+    Note fromAgent = makeNote(QStringLiteral("agent"), QStringLiteral("general"), QStringLiteral("Do agente"), {},
+                              QStringLiteral("w1:p1"));
+    backend.notes = {mine, fromAgent};
+
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    view.setSnapshot(backend.snapshot());
+    auto* author = view.findChild<QLabel*>(QStringLiteral("noteAuthor"));
+    QVERIFY(author);
+
+    emit view.findChild<NoteItem*>(QStringLiteral("note-mine"))->selected(QStringLiteral("mine"));
+    QCOMPARE(author->text(), QStringLiteral("autor: você"));
+
+    emit view.findChild<NoteItem*>(QStringLiteral("note-agent"))->selected(QStringLiteral("agent"));
+    QCOMPARE(author->text(), QStringLiteral("autor: worker1"));
+}
+
+void tst_BoardView::organizeLaysOutOverlappedNotesByCreation()
+{
+    FakeNotesBackend backend;
+    Note a = makeNote(QStringLiteral("a"), QStringLiteral("general"), QStringLiteral("A"));
+    Note b = makeNote(QStringLiteral("b"), QStringLiteral("general"), QStringLiteral("B"));
+    Note c = makeNote(QStringLiteral("c"), QStringLiteral("general"), QStringLiteral("C"));
+    a.createdAt = QStringLiteral("2026-12-16T12:00:00Z");
+    b.createdAt = QStringLiteral("2026-12-16T10:00:00Z");
+    c.createdAt = QStringLiteral("2026-12-16T11:00:00Z");
+    for (Note* note : {&a, &b, &c}) {
+        note->x = 0;
+        note->y = 0;
+    }
+    backend.notes = {a, b, c};
+
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    view.findChild<QPushButton*>(QStringLiteral("organizeNotes"))->click();
+
+    QCOMPARE(backend.moves.size(), 3);
+    QCOMPARE(backend.moves.at(0).first, QStringLiteral("b"));
+    QCOMPARE(backend.moves.at(1).first, QStringLiteral("c"));
+    QCOMPARE(backend.moves.at(2).first, QStringLiteral("a"));
+
+    const QStringList ids{QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")};
+    for (int i = 0; i < ids.size(); ++i) {
+        for (int j = i + 1; j < ids.size(); ++j) {
+            const QRect first = view.findChild<NoteItem*>(QStringLiteral("note-%1").arg(ids.at(i)))->geometry();
+            const QRect second = view.findChild<NoteItem*>(QStringLiteral("note-%1").arg(ids.at(j)))->geometry();
+            QVERIFY(!first.intersects(second));
+        }
+    }
+    QCOMPARE(view.findChild<NoteItem*>(QStringLiteral("note-b"))->pos(), QPoint(24, 24));
+}
+
+void tst_BoardView::saveBrief95Shots()
+{
+    const QString dir = qEnvironmentVariable("BELKA_BOARD_SHOTS");
+    if (dir.isEmpty())
+        QSKIP("BELKA_BOARD_SHOTS nao definido");
+
+    FakeNotesBackend backend;
+    backend.setSnapshot(makeSnapshot());
+    Note longNote = makeNote(QStringLiteral("long"), QStringLiteral("general"),
+                             QStringLiteral("Revisar o contrato de integração entre o servidor de terminais e a IDE, com todos os casos de borda"));
+    longNote.body = QStringLiteral("Primeira linha curta\nSegunda linha bem mais longa, que precisa quebrar em mais de uma linha dentro do cartão\nTerceira linha com detalhes do que falta decidir\nQuarta linha\nQuinta linha que não cabe");
+    longNote.x = 40;
+    longNote.y = 40;
+    Note shortNote = makeNote(QStringLiteral("short"), QStringLiteral("general"), QStringLiteral("Curto"));
+    shortNote.x = 300;
+    shortNote.y = 40;
+    backend.notes = {longNote, shortNote};
+
+    BoardView view;
+    view.resize(1600, 900);
+    view.show();
+    view.setBackend(&backend);
+    view.setSnapshot(backend.snapshot());
+    view.setActive(true);
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(dir + QStringLiteral("/95-board.png")));
+
+    emit view.findChild<NoteItem*>(QStringLiteral("note-long"))->selected(QStringLiteral("long"));
+    QTest::qWait(50);
+    QVERIFY(view.grab().save(dir + QStringLiteral("/95-board-painel.png")));
+
+    if (QWidget* handle = view.findChild<QWidget*>(QStringLiteral("notePanelHandle"))) {
+        const QPoint grip(handle->width() / 2, handle->height() / 2);
+        QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, grip);
+        QTest::mouseMove(handle, grip + QPoint(-260, 0));
+        QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, grip + QPoint(-260, 0));
+        QTest::qWait(50);
+        QVERIFY(view.grab().save(dir + QStringLiteral("/95-board-painel-largo.png")));
+    }
 }
 
 QTEST_MAIN(tst_BoardView)

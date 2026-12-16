@@ -51,6 +51,7 @@ private:
     void applyFilters();
     void refreshChips();
     void resizeMural();
+    void organizeNotes();
     void updateSelection();
     void updateStatus();
     void updateFooter();
@@ -59,6 +60,9 @@ private:
     void showToast(const QString& text);
     void showUndo(const QString& title);
     void hideUndo();
+    int clampedPanelWidth(int width) const;
+    void applyPanelWidth();
+    QString authorText(const protocol::Note& note) const;
     void openPanel(const QString& noteId, bool focusTitle);
     void closePanel();
     void refreshPanel();
