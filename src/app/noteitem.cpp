@@ -99,6 +99,7 @@ NoteItem::NoteItem(const protocol::Note& note, QWidget* parent) : QWidget(parent
     setFixedSize(kWidth, kHeight);
     setObjectName(QStringLiteral("note-%1").arg(note.id));
     setCursor(Qt::OpenHandCursor);
+    setMouseTracking(true);
 }
 
 void NoteItem::setNote(const protocol::Note& note)
@@ -128,6 +129,11 @@ int NoteItem::leftShift() const
 QRect NoteItem::checkRect() const
 {
     return QRect(kInset + kPadding + leftShift(), kInset + kPadding, kBoxSize, kBoxSize);
+}
+
+QRect NoteItem::checkHitRect() const
+{
+    return checkRect().adjusted(-6, -6, 6, 6);
 }
 
 void NoteItem::paintEvent(QPaintEvent*)
@@ -163,6 +169,7 @@ void NoteItem::paintEvent(QPaintEvent*)
     }
 
     if (m_note.queuePosition > 0) {
+        painter.save();
         painter.resetTransform();
         const QRectF badge(0, 0, kBadgeSize, kBadgeSize);
         painter.setPen(Qt::NoPen);
@@ -173,6 +180,7 @@ void NoteItem::paintEvent(QPaintEvent*)
         painter.setFont(badgeFont);
         painter.setPen(Qt::white);
         painter.drawText(badge, Qt::AlignCenter, QString::number(m_note.queuePosition));
+        painter.restore();
     }
 
     const QRectF box(kPadding + leftShift(), kPadding, kBoxSize, kBoxSize);
@@ -248,7 +256,7 @@ void NoteItem::mousePressEvent(QMouseEvent* event)
         QWidget::mousePressEvent(event);
         return;
     }
-    m_pressedOnBox = checkRect().contains(event->pos());
+    m_pressedOnBox = checkHitRect().contains(event->pos());
     m_pressGlobal = event->globalPosition().toPoint();
     m_startPos = pos();
     m_dragging = false;
@@ -257,7 +265,11 @@ void NoteItem::mousePressEvent(QMouseEvent* event)
 
 void NoteItem::mouseMoveEvent(QMouseEvent* event)
 {
-    if (!(event->buttons() & Qt::LeftButton) || m_pressedOnBox)
+    if (!(event->buttons() & Qt::LeftButton)) {
+        setCursor(checkHitRect().contains(event->pos()) ? Qt::PointingHandCursor : Qt::OpenHandCursor);
+        return;
+    }
+    if (m_pressedOnBox)
         return;
     if (!m_dragging) {
         if ((event->globalPosition().toPoint() - m_pressGlobal).manhattanLength() < kDragThreshold)
@@ -278,13 +290,13 @@ void NoteItem::mouseReleaseEvent(QMouseEvent* event)
         QWidget::mouseReleaseEvent(event);
         return;
     }
-    setCursor(Qt::OpenHandCursor);
+    setCursor(checkHitRect().contains(event->pos()) ? Qt::PointingHandCursor : Qt::OpenHandCursor);
     const bool wasDragging = m_dragging;
     const bool pressedOnBox = m_pressedOnBox;
     m_pressedOnBox = false;
     m_dragging = false;
     if (pressedOnBox) {
-        if (checkRect().contains(event->pos()))
+        if (checkHitRect().contains(event->pos()))
             emit doneRequested(m_note.id);
     } else if (wasDragging) {
         emit dragFinished(m_note.id, pos());
@@ -296,7 +308,7 @@ void NoteItem::mouseReleaseEvent(QMouseEvent* event)
 
 void NoteItem::mouseDoubleClickEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton && !checkRect().contains(event->pos()))
+    if (event->button() == Qt::LeftButton && !checkHitRect().contains(event->pos()))
         emit opened(m_note.id);
     event->accept();
 }

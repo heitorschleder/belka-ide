@@ -46,6 +46,7 @@ protected:
 private:
     int leftShift() const;
     QRect checkRect() const;
+    QRect checkHitRect() const;
     QPoint clampedTarget(const QPoint& target) const;
 
     protocol::Note m_note;

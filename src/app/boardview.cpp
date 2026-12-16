@@ -208,10 +208,9 @@ QString boardStyleSheet()
         #notePanel { background: #2B2D30; border-left: 1px solid #393B40; }
         QLabel#fieldLabel, QLabel#noteAuthor, QLabel#noteDates { color: #7F8691; font-size: 11.5px; }
         #noteTitle { font-weight: bold; font-size: 14px; }
-        #noteDone { color: #C8CCD4; spacing: 8px; }
-        #noteDone::indicator { width: 14px; height: 14px; border: 1px solid #7F8691; border-radius: 3px;
-                               background: #1E1F22; }
-        #noteDone::indicator:hover { border-color: #C8CCD4; }
+        #noteDoneButton { background: #2E5B3A; color: #FFFFFF; border: none; border-radius: 4px; padding: 6px 14px;
+                          font-weight: bold; }
+        #noteDoneButton:hover { background: #3A7049; }
         QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
         QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }
         QScrollBar::handle:vertical { background: #4A4D52; border-radius: 4px; min-height: 24px; }
@@ -267,7 +266,7 @@ struct BoardView::Private {
     QLineEdit* titleEdit = nullptr;
     QPlainTextEdit* bodyEdit = nullptr;
     QButtonGroup* colorGroup = nullptr;
-    QCheckBox* doneBox = nullptr;
+    QPushButton* doneButton = nullptr;
     QWidget* tagChips = nullptr;
     QLineEdit* tagInput = nullptr;
     QWidget* linkRows = nullptr;
@@ -604,13 +603,13 @@ void BoardView::buildPanel()
             dropFromQueue(d->selectedId, freePosition());
     });
 
-    addLabel(QStringLiteral("Concluir"));
-    d->doneBox = new QCheckBox(QStringLiteral("marcar como feito (remove o post-it)"));
-    d->doneBox->setObjectName(QStringLiteral("noteDone"));
-    layout->addWidget(d->doneBox);
-    connect(d->doneBox, &QCheckBox::clicked, this, [this](bool) {
+    d->doneButton = new QPushButton(QStringLiteral("Concluir"));
+    d->doneButton->setObjectName(QStringLiteral("noteDoneButton"));
+    d->doneButton->setToolTip(QStringLiteral("Marca como feito e tira o post-it do quadro"));
+    d->doneButton->setCursor(Qt::PointingHandCursor);
+    layout->addWidget(d->doneButton);
+    connect(d->doneButton, &QPushButton::clicked, this, [this] {
         const QString id = d->selectedId;
-        d->doneBox->setChecked(false);
         if (!id.isEmpty())
             doneNote(id);
     });

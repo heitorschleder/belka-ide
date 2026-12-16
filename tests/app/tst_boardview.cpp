@@ -330,6 +330,19 @@ void dragNote(NoteItem* item, const QPoint& grab, const QPoint& target)
     sendMouse(item, QEvent::MouseButtonRelease, item->mapFromGlobal(target), target, Qt::LeftButton, Qt::NoButton);
 }
 
+QPoint findCheckboxHitPoint(NoteItem* item)
+{
+    for (int y = 0; y < 60; ++y) {
+        for (int x = 0; x < 60; ++x) {
+            const QPoint local(x, y);
+            sendMouse(item, QEvent::MouseMove, local, item->mapToGlobal(local), Qt::NoButton, Qt::NoButton);
+            if (item->cursor().shape() == Qt::PointingHandCursor)
+                return local;
+        }
+    }
+    return {};
+}
+
 }
 
 class tst_BoardView : public QObject {
@@ -344,6 +357,11 @@ private slots:
     void firstDragKeepsCardUnderMouse();
     void dragLeavesNoVacancyBehind();
     void doneRemovesNoteAndUndoRestoresIt();
+    void panelConcluirButtonConcludesSelectedNote();
+    void cardCheckboxHitAreaConcludesNote();
+    void cardClickOutsideCheckboxOpensPanel();
+    void cardCheckboxShowsHandCursor();
+    void queuedCardCheckboxConcludesNote();
     void agentDoneShowsToastAndAttention();
     void agentDoneWhileHiddenWaitsForBoard();
     void severalAgentDonesWhileHiddenCountExtras();
@@ -372,6 +390,7 @@ private slots:
     void saveBrief95Shots();
     void saveBrief117Shots();
     void saveBrief123Shots();
+    void saveBrief145Shot();
 
 private:
     QTemporaryDir m_settingsDir;
@@ -540,6 +559,114 @@ void tst_BoardView::doneRemovesNoteAndUndoRestoresIt()
     QCOMPARE(backend.undoneIds, QStringList{QStringLiteral("g1")});
     QVERIFY(view.findChild<NoteItem*>(QStringLiteral("note-g1")));
     QVERIFY(!undoLabel->isVisibleTo(&view));
+}
+
+void tst_BoardView::panelConcluirButtonConcludesSelectedNote()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Painel"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->opened(QStringLiteral("g1"));
+    auto* concluir = view.findChild<QPushButton*>(QStringLiteral("noteDoneButton"));
+    QVERIFY(concluir);
+    QCOMPARE(concluir->text(), QStringLiteral("Concluir"));
+
+    concluir->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    QCOMPARE(backend.doneIds, QStringList{QStringLiteral("g1")});
+    QVERIFY(!view.findChild<NoteItem*>(QStringLiteral("note-g1")));
+}
+
+void tst_BoardView::cardCheckboxHitAreaConcludesNote()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Caixa"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+
+    auto* item = view.findChild<NoteItem*>(QStringLiteral("note-g1"));
+    QVERIFY(item);
+    QSignalSpy done(item, &NoteItem::doneRequested);
+    QSignalSpy opened(item, &NoteItem::opened);
+
+    const QPoint hit = findCheckboxHitPoint(item);
+    QVERIFY(!hit.isNull());
+    sendMouse(item, QEvent::MouseButtonPress, hit, item->mapToGlobal(hit), Qt::LeftButton, Qt::LeftButton);
+    sendMouse(item, QEvent::MouseButtonRelease, hit, item->mapToGlobal(hit), Qt::LeftButton, Qt::NoButton);
+
+    QCOMPARE(done.count(), 1);
+    QCOMPARE(opened.count(), 0);
+}
+
+void tst_BoardView::cardClickOutsideCheckboxOpensPanel()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Fora"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+
+    auto* item = view.findChild<NoteItem*>(QStringLiteral("note-g1"));
+    QVERIFY(item);
+    QSignalSpy done(item, &NoteItem::doneRequested);
+    QSignalSpy selected(item, &NoteItem::selected);
+
+    const QPoint outside(item->width() - 10, item->height() - 10);
+    sendMouse(item, QEvent::MouseButtonPress, outside, item->mapToGlobal(outside), Qt::LeftButton, Qt::LeftButton);
+    sendMouse(item, QEvent::MouseButtonRelease, outside, item->mapToGlobal(outside), Qt::LeftButton, Qt::NoButton);
+
+    QCOMPARE(done.count(), 0);
+    QCOMPARE(selected.count(), 1);
+}
+
+void tst_BoardView::cardCheckboxShowsHandCursor()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Mao"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+
+    auto* item = view.findChild<NoteItem*>(QStringLiteral("note-g1"));
+    QVERIFY(item);
+
+    const QPoint hit = findCheckboxHitPoint(item);
+    QVERIFY(!hit.isNull());
+    QCOMPARE(item->cursor().shape(), Qt::PointingHandCursor);
+
+    const QPoint outside(item->width() - 10, item->height() - 10);
+    sendMouse(item, QEvent::MouseMove, outside, item->mapToGlobal(outside), Qt::NoButton, Qt::NoButton);
+    QCOMPARE(item->cursor().shape(), Qt::OpenHandCursor);
+}
+
+void tst_BoardView::queuedCardCheckboxConcludesNote()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeQueued(QStringLiteral("q1"), 1)};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+
+    auto* item = view.findChild<NoteItem*>(QStringLiteral("note-q1"));
+    QVERIFY(item);
+    QSignalSpy done(item, &NoteItem::doneRequested);
+
+    const QPoint hit = findCheckboxHitPoint(item);
+    QVERIFY(!hit.isNull());
+    sendMouse(item, QEvent::MouseButtonPress, hit, item->mapToGlobal(hit), Qt::LeftButton, Qt::LeftButton);
+    sendMouse(item, QEvent::MouseButtonRelease, hit, item->mapToGlobal(hit), Qt::LeftButton, Qt::NoButton);
+
+    QCOMPARE(done.count(), 1);
 }
 
 void tst_BoardView::agentDoneShowsToastAndAttention()
@@ -1198,6 +1325,24 @@ void tst_BoardView::draggedCardIsNotMovedByBoardReload()
 
     sendMouse(idea, QEvent::MouseButtonRelease, idea->mapFromGlobal(target), target, Qt::LeftButton, Qt::NoButton);
     QCOMPARE(backend.enqueued, QStringList{QStringLiteral("i1")});
+}
+
+void tst_BoardView::saveBrief145Shot()
+{
+    const QString dir = qEnvironmentVariable("BELKA_BOARD_SHOTS");
+    if (dir.isEmpty())
+        QSKIP("BELKA_BOARD_SHOTS nao definido");
+
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Post-it aberto"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->opened(QStringLiteral("g1"));
+    QCoreApplication::processEvents();
+
+    QVERIFY(view.grab().save(dir + QStringLiteral("/145-painel-concluir.png")));
 }
 
 void tst_BoardView::saveBrief123Shots()
