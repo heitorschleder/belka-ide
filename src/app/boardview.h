@@ -7,11 +7,15 @@
 
 #include <memory>
 
+class QEvent;
+
 namespace belka::backend {
 class AgentBackend;
 }
 
 namespace belka::app {
+
+class NoteItem;
 
 class BoardView : public QWidget {
     Q_OBJECT
@@ -82,6 +86,19 @@ private:
     QString terminalName(const QString& paneId) const;
     QString ownerText(const protocol::Note& note, QColor* dot) const;
     void rebuildBoardBox();
+    void layoutQueue(const QString& draggedId = QString(), int gapIndex = -1);
+    void updateSectionCounts();
+    void updateQueueDrag();
+    void finishItemDrag(const QString& noteId, const QPoint& position);
+    bool handleItemEvent(NoteItem* item, QEvent* event);
+    bool pointerOverQueue(const QPoint& pointer) const;
+    int queueSlotAt(const QPoint& pointer, const QString& draggedId) const;
+    int finalPosition(const protocol::Note& dragged, int slot) const;
+    QList<const protocol::Note*> queuedNotes(const QString& excludeId = QString()) const;
+    void queueNote(const QString& noteId);
+    void reorderQueued(const QString& noteId, int position);
+    void dropFromQueue(const QString& noteId, const QPoint& position);
+    void queueReply(bool ok, const QList<protocol::Note>& notes, const QString& error);
 
     std::unique_ptr<Private> d;
 };

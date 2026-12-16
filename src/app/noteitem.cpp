@@ -25,6 +25,9 @@ constexpr int kOwnerWidth = 96;
 constexpr int kTitleLines = 2;
 constexpr int kBodyGap = 6;
 constexpr int kFooterGap = 4;
+constexpr int kQueueShift = 24;
+constexpr int kBadgeSize = 20;
+constexpr int kBadgeInset = 4;
 
 struct NamedColor {
     const char* name;
@@ -118,9 +121,14 @@ void NoteItem::setSelected(bool selected)
     update();
 }
 
+int NoteItem::leftShift() const
+{
+    return m_note.queuePosition > 0 ? kQueueShift : 0;
+}
+
 QRect NoteItem::checkRect() const
 {
-    return QRect(kInset + kPadding, kInset + kPadding, kBoxSize, kBoxSize);
+    return QRect(kInset + kPadding + leftShift(), kInset + kPadding, kBoxSize, kBoxSize);
 }
 
 void NoteItem::paintEvent(QPaintEvent*)
@@ -154,7 +162,19 @@ void NoteItem::paintEvent(QPaintEvent*)
         painter.setPen(Qt::NoPen);
     }
 
-    const QRectF box(kPadding, kPadding, kBoxSize, kBoxSize);
+    if (m_note.queuePosition > 0) {
+        const QRectF badge(kBadgeInset, kBadgeInset, kBadgeSize, kBadgeSize);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(theme::accent);
+        painter.drawEllipse(badge);
+        QFont badgeFont = theme::uiFont(9);
+        badgeFont.setBold(true);
+        painter.setFont(badgeFont);
+        painter.setPen(Qt::white);
+        painter.drawText(badge, Qt::AlignCenter, QString::number(m_note.queuePosition));
+    }
+
+    const QRectF box(kPadding + leftShift(), kPadding, kBoxSize, kBoxSize);
     painter.setPen(QPen(kInkDim, 1.4));
     painter.setBrush(Qt::NoBrush);
     painter.drawRoundedRect(box, 2, 2);
