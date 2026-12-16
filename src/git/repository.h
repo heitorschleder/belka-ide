@@ -9,6 +9,8 @@
 
 namespace belka::git {
 
+void initializeLibgit2();
+
 class Repository {
 public:
     static std::optional<Repository> open(const QString& path, QString* error = nullptr);
@@ -19,6 +21,7 @@ public:
 
     QString workdir() const;
     QString currentBranch() const;
+    QString gitDirectory() const;
     std::optional<QString> mergeBase(const QString& baseRef) const;
 
     QList<FileChange> changes(const QString& baseRef, QString* error = nullptr) const;

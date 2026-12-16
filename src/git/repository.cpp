@@ -245,20 +245,22 @@ QString workdirText(const QString& file)
 struct Repository::Private {
     git_repository* repo = nullptr;
 
-    Private()
-    {
-        git_libgit2_init();
-    }
-
     ~Private()
     {
         if (repo)
             git_repository_free(repo);
-        git_libgit2_shutdown();
     }
 };
 
-Repository::Repository() : d(std::make_unique<Private>()) {}
+void initializeLibgit2()
+{
+    [[maybe_unused]] static const bool initialized = git_libgit2_init() >= 0;
+}
+
+Repository::Repository() : d(std::make_unique<Private>())
+{
+    initializeLibgit2();
+}
 Repository::Repository(Repository&&) noexcept = default;
 Repository& Repository::operator=(Repository&&) noexcept = default;
 Repository::~Repository() = default;
@@ -276,6 +278,17 @@ std::optional<Repository> Repository::open(const QString& path, QString* error)
 QString Repository::workdir() const
 {
     const char* path = git_repository_workdir(d->repo);
+    if (!path)
+        return {};
+    QString result = QString::fromUtf8(path);
+    if (result.endsWith(u'/'))
+        result.chop(1);
+    return result;
+}
+
+QString Repository::gitDirectory() const
+{
+    const char* path = git_repository_path(d->repo);
     if (!path)
         return {};
     QString result = QString::fromUtf8(path);

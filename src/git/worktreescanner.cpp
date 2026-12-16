@@ -16,14 +16,6 @@ namespace belka::git {
 
 namespace {
 
-class LibgitSession {
-public:
-    LibgitSession() { git_libgit2_init(); }
-    ~LibgitSession() { git_libgit2_shutdown(); }
-    LibgitSession(const LibgitSession&) = delete;
-    LibgitSession& operator=(const LibgitSession&) = delete;
-};
-
 struct RepositoryDeleter {
     void operator()(git_repository* repo) const { git_repository_free(repo); }
 };
@@ -92,7 +84,7 @@ QString defaultBaseRef(const QString& repositoryPath)
     if (repositoryPath.isEmpty())
         return {};
 
-    const LibgitSession session;
+    initializeLibgit2();
     git_repository* raw = nullptr;
     if (git_repository_open_ext(&raw, repositoryPath.toUtf8().constData(), 0, nullptr) != 0)
         return {};

@@ -1,6 +1,7 @@
 #include "git/repository.h"
 
 #include <QFile>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QIODevice>
 #include <QProcess>
@@ -50,6 +51,8 @@ private slots:
     void initTestCase();
     void openDirectory();
     void openMissingPathFails();
+    void gitDirectoryIsDotGit();
+    void repeatedOpensReuseLibgit2();
     void currentBranchIsFeature();
     void mergeBaseIsFullSha();
     void unknownBaseHasNoMergeBase();
@@ -189,6 +192,23 @@ void TstRepository::changesOfUnknownBaseFail()
     QString error;
     QVERIFY(repo->changes(QStringLiteral("nao-existe"), &error).isEmpty());
     QVERIFY(!error.isEmpty());
+}
+
+void TstRepository::gitDirectoryIsDotGit()
+{
+    const auto repo = Repository::open(m_path);
+    QVERIFY(repo.has_value());
+    QCOMPARE(QFileInfo(repo->gitDirectory()).canonicalFilePath(), QFileInfo(m_path + "/.git").canonicalFilePath());
+}
+
+void TstRepository::repeatedOpensReuseLibgit2()
+{
+    QElapsedTimer timer;
+    timer.start();
+    for (int i = 0; i < 20; ++i) {
+        QVERIFY(Repository::open(m_path).has_value());
+    }
+    QVERIFY2(timer.elapsed() < 300, qPrintable(QStringLiteral("20 opens took %1 ms").arg(timer.elapsed())));
 }
 
 QTEST_GUILESS_MAIN(TstRepository)
