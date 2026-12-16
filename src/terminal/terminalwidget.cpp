@@ -858,10 +858,11 @@ void TerminalWidget::mouseDoubleClickEvent(QMouseEvent* event)
 
 void TerminalWidget::wheelEvent(QWheelEvent* event)
 {
-    d->wheelAccumulator += event->angleDelta().y();
+    const bool local = event->modifiers().testFlag(Qt::ShiftModifier);
+    const int angle = event->angleDelta().y() == 0 && local ? event->angleDelta().x() : event->angleDelta().y();
+    d->wheelAccumulator += angle;
     const int lines = d->wheelAccumulator / kWheelUnitsPerLine;
     d->wheelAccumulator -= lines * kWheelUnitsPerLine;
-    const bool local = event->modifiers().testFlag(Qt::ShiftModifier);
     if (lines != 0 && !local && d->mouseMode != VTERM_PROP_MOUSE_NONE) {
         d->wheelToProgram(lines, cellUnder(event->position(), d->cellW, d->cellH, d->cols, d->rows),
                           modifiersOf(event->modifiers()));

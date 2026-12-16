@@ -57,6 +57,7 @@ private slots:
     void wheelBecomesArrowsOnAltScreen();
     void wheelWithoutModesScrollsLocally();
     void shiftWheelScrollsLocallyWithMouse();
+    void shiftHorizontalWheelScrollsLocally();
     void shiftPageUpScrollsOneScreen();
     void doubleClickSelectsWord();
     void hiddenCursorKeepsScreen();
@@ -170,6 +171,17 @@ void TstTerminalWidget::shiftWheelScrollsLocallyWithMouse()
     widget.feed("\x1b[?1000h\x1b[?1006h");
     feedNumberedLines(widget, 40);
     sendWheel(widget, QPointF(0, 0), 120, Qt::ShiftModifier);
+    QCOMPARE(widget.scrollOffset(), 3);
+}
+
+void TstTerminalWidget::shiftHorizontalWheelScrollsLocally()
+{
+    TerminalWidget widget;
+    widget.feed("\x1b[?1000h\x1b[?1006h");
+    feedNumberedLines(widget, 40);
+    QWheelEvent wheel(QPointF(0, 0), QPointF(0, 0), QPoint(0, 0), QPoint(120, 0), Qt::NoButton,
+                      Qt::ShiftModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(&widget, &wheel);
     QCOMPARE(widget.scrollOffset(), 3);
 }
 
