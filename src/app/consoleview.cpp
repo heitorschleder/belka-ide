@@ -28,6 +28,7 @@
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QSizePolicy>
 #include <QStackedWidget>
 #include <QStringList>
 #include <QStyledItemDelegate>
@@ -124,6 +125,10 @@ QString consoleStyleSheet()
         QToolButton#newSpaceButton:hover { background: %6; color: #DFE1E5; }
         QWidget#tabStrip { background: %2; border-bottom: 1px solid %4; }
         QTabBar#consoleTabs { background: transparent; border: none; }
+        QToolButton#tabStripPlus { background: transparent; color: #9DA0A8; border: none; border-radius: 4px;
+                                   padding: 2px 12px; margin: 4px 2px; }
+        QToolButton#tabStripPlus:hover:enabled { background: %6; color: #DFE1E5; }
+        QToolButton#tabStripPlus:disabled { color: #5C616B; }
         QTabBar#consoleTabs::tab { background: transparent; color: #9DA0A8; padding: 0 12px; margin: 4px 2px;
                                    height: 23px; border: none; border-radius: 4px; }
         QTabBar#consoleTabs::tab:hover:!selected { background: %6; }
@@ -625,6 +630,7 @@ struct ConsoleView::Private {
     QToolButton* newSpace = nullptr;
     ConsoleTree* tree = nullptr;
     QTabBar* tabs = nullptr;
+    QToolButton* plusButton = nullptr;
     QLabel* blockedBanner = nullptr;
     QWidget* shellBanner = nullptr;
     QToolButton* shellBannerClose = nullptr;
@@ -794,6 +800,7 @@ struct ConsoleView::Private {
         q->setFont(theme::uiFont());
         q->setStyleSheet(consoleStyleSheet());
         tabs->setFont(theme::monoFont(10));
+        plusButton->setFont(theme::monoFont(10));
         reviewLabel->setFont(theme::monoFont(10));
         reviewButton->setFont(theme::monoFont(10));
         newSpace->setFont(theme::monoFont(14));
@@ -1099,15 +1106,21 @@ struct ConsoleView::Private {
                 current = index;
         }
         int term = -1;
-        if (!plain()) {
+        if (!plain() && !workspaceId.isEmpty()) {
             term = tabs->addTab(QStringLiteral("Shell local"));
             tabs->setTabData(term, QString());
         }
-        const int plus = tabs->addTab(QStringLiteral("+ Terminal"));
-        tabs->setTabData(plus, QStringLiteral("+"));
-        tabs->setTabToolTip(plus, QStringLiteral("Novo terminal neste space"));
-        tabs->setTabEnabled(plus, !workspaceId.isEmpty());
+        const bool plusAsTab = !paneId.isEmpty() || term >= 0;
+        if (plusAsTab) {
+            const int plus = tabs->addTab(QStringLiteral("+ Terminal"));
+            tabs->setTabData(plus, QStringLiteral("+"));
+            tabs->setTabToolTip(plus, QStringLiteral("Novo terminal neste space"));
+            tabs->setTabEnabled(plus, !workspaceId.isEmpty());
+        }
+        plusButton->setVisible(!plusAsTab);
+        plusButton->setEnabled(!workspaceId.isEmpty());
         tabs->setCurrentIndex(paneId.isEmpty() ? term : current);
+        tabs->setVisible(tabs->count() > 0);
     }
 
     void showCurrent()
@@ -1407,6 +1420,15 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     tabStripLayout->setContentsMargins(0, 0, 0, 0);
     tabStripLayout->setSpacing(0);
     tabStripLayout->addWidget(d->tabs);
+    d->plusButton = new QToolButton;
+    d->plusButton->setObjectName(QStringLiteral("tabStripPlus"));
+    d->plusButton->setFont(theme::monoFont(10));
+    d->plusButton->setText(QStringLiteral("+ Terminal"));
+    d->plusButton->setToolTip(QStringLiteral("Novo terminal neste space"));
+    d->plusButton->setCursor(Qt::PointingHandCursor);
+    d->plusButton->setVisible(false);
+    tabStripLayout->addWidget(d->plusButton);
+    tabStripLayout->addStretch();
     mainLayout->addWidget(d->tabStrip);
 
     d->blockedBanner = new QLabel(QStringLiteral("Agente aguardando permissão. Responda no próprio terminal."));
@@ -1553,6 +1575,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
                 }
                 selectAgent(data);
             });
+    connect(d->plusButton, &QToolButton::clicked, this, [this] { emit newAgentRequested(d->workspaceId); });
     connect(d->reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
     connect(d->shellBannerClose, &QToolButton::clicked, this, [this] {
         d->shellNoticeDismissed = true;

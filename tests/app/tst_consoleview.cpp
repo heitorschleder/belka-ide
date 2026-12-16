@@ -218,6 +218,8 @@ void closedTerminalSelectsNextOrEmpty();
     void noSpacesShowsCreateButton();
     void plusTerminalTracksSpace();
     void emptyStatesSnapshot70();
+    void noTabSelectedWithoutTerminal();
+    void noSpacesHidesShellTab();
     void fontSizeChangeKeepsConsoleUsable();
     void herdrNotInstalledShowsEmptyState();
     void herdrNotRunningHasNoLink();
@@ -1035,14 +1037,47 @@ void TestConsoleView::plusTerminalTracksSpace()
     ConsoleView view;
     view.setAttachEnabled(false);
     view.setSnapshot(herdr::Snapshot{});
+    auto* plus = view.findChild<QToolButton*>(QStringLiteral("tabStripPlus"));
+    QVERIFY(plus);
+    QVERIFY(!plus->isEnabled());
+
+    view.setSnapshot(makeSnapshot());
     auto* tabs = view.findChild<QTabBar*>();
     QVERIFY(tabs);
     QCOMPARE(tabs->tabText(tabs->count() - 1), QStringLiteral("+ Terminal"));
-    QVERIFY(!tabs->isTabEnabled(tabs->count() - 1));
-
-    view.setSnapshot(makeSnapshot());
-    QCOMPARE(tabs->tabText(tabs->count() - 1), QStringLiteral("+ Terminal"));
     QVERIFY(tabs->isTabEnabled(tabs->count() - 1));
+}
+
+void TestConsoleView::noTabSelectedWithoutTerminal()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makePlainSnapshot());
+    view.selectWorkspace(QStringLiteral("w3"));
+    auto* tabs = view.findChild<QTabBar*>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->count(), 0);
+    QCOMPARE(tabs->currentIndex(), -1);
+    auto* plus = view.findChild<QToolButton*>(QStringLiteral("tabStripPlus"));
+    QVERIFY(plus);
+    QVERIFY(plus->isVisibleTo(&view));
+    QCOMPARE(plus->text(), QStringLiteral("+ Terminal"));
+    QVERIFY(plus->isEnabled());
+}
+
+void TestConsoleView::noSpacesHidesShellTab()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(herdr::Snapshot{});
+    auto* tabs = view.findChild<QTabBar*>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->count(), 0);
+    auto* plus = view.findChild<QToolButton*>(QStringLiteral("tabStripPlus"));
+    QVERIFY(plus);
+    QVERIFY(!plus->isEnabled());
 }
 
 void TestConsoleView::emptyStatesSnapshot70()
