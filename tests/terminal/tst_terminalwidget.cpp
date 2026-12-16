@@ -809,7 +809,7 @@ void TstTerminalWidget::dragShowsCopiedToast()
     const QLabel* toast = widget.findChild<QLabel*>();
     QVERIFY(toast);
     QVERIFY(toast->isVisible());
-    QCOMPARE(toast->text(), QStringLiteral("Copiado"));
+    QCOMPARE(toast->text(), QStringLiteral("Texto copiado no clipboard"));
     QCOMPARE(copies.count(), 1);
     QCOMPARE(copies.first().at(0).toInt(), 5);
     QCOMPARE(copies.first().at(1).toInt(), 1);
@@ -829,7 +829,7 @@ void TstTerminalWidget::multiLineSelectionCountsLines()
     const QLabel* toast = widget.findChild<QLabel*>();
     QVERIFY(toast);
     QVERIFY(toast->isVisible());
-    QCOMPARE(toast->text(), QStringLiteral("Copiado (3 linhas)"));
+    QCOMPARE(toast->text(), QStringLiteral("Texto copiado no clipboard (3 linhas)"));
     QCOMPARE(copies.count(), 1);
     QCOMPARE(copies.first().at(1).toInt(), 3);
 }

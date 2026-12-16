@@ -233,7 +233,7 @@ public:
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setFocusPolicy(Qt::NoFocus);
         setFont(QGuiApplication::font());
-        setStyleSheet(QStringLiteral("background: #343B47; color: #C8CCD4; border-radius: 6px; padding: 6px 12px;"));
+        setStyleSheet(QStringLiteral("background: #3574F0; color: #FFFFFF; font-weight: bold; border-radius: 6px; padding: 8px 14px;"));
 
         opacity = new QGraphicsOpacityEffect(this);
         setGraphicsEffect(opacity);
@@ -253,7 +253,7 @@ public:
     {
         fade->stop();
         opacity->setOpacity(1.0);
-        setText(lines > 1 ? QStringLiteral("Copiado (%1 linhas)").arg(lines) : QStringLiteral("Copiado"));
+        setText(lines > 1 ? QStringLiteral("Texto copiado no clipboard (%1 linhas)").arg(lines) : QStringLiteral("Texto copiado no clipboard"));
         adjustSize();
         placeInCorner();
         show();
