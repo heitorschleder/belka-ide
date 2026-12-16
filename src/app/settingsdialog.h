@@ -3,7 +3,9 @@
 #include <QDialog>
 #include <QString>
 
+class QListWidget;
 class QPushButton;
+class QStackedWidget;
 
 namespace belka::backend {
 class AgentBackend;
@@ -28,10 +30,14 @@ public:
 
 private:
     void build();
+    QWidget* buildAppearancePage();
+    QWidget* buildServerPage();
     void confirmShutdown();
 
     backend::AgentBackend* m_backend = nullptr;
     QPushButton* m_shutdown = nullptr;
+    QListWidget* m_sections = nullptr;
+    QStackedWidget* m_pages = nullptr;
 };
 
 }

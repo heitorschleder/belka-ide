@@ -3,6 +3,7 @@
 #include "backend/agentbackend.h"
 
 #include <QCheckBox>
+#include <QListWidget>
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -85,6 +86,8 @@ private slots:
     void splashBoxIsOnByDefaultAndStoresChoice();
     void importButtonAppearsOnlyWithBelkaBackend();
     void importButtonFollowsBackendConnection();
+    void sectionsListShowsAppearanceAndServer();
+    void lastSectionIsRemembered();
 
 private:
     QTemporaryDir m_dir;
@@ -197,6 +200,26 @@ void TstSettingsDialog::importButtonFollowsBackendConnection()
 
     belka.setConnected(false);
     QVERIFY(!button->isEnabled());
+}
+
+void TstSettingsDialog::sectionsListShowsAppearanceAndServer()
+{
+    app::SettingsDialog dialog(nullptr);
+    QListWidget* sections = dialog.findChild<QListWidget*>();
+    QVERIFY(sections);
+    QCOMPARE(sections->count(), 2);
+    QCOMPARE(sections->item(0)->text(), QStringLiteral("Aparência"));
+    QCOMPARE(sections->item(1)->text(), QStringLiteral("Servidor de terminais"));
+}
+
+void TstSettingsDialog::lastSectionIsRemembered()
+{
+    {
+        app::SettingsDialog dialog(nullptr);
+        dialog.findChild<QListWidget*>()->setCurrentRow(1);
+    }
+    app::SettingsDialog reopened(nullptr);
+    QCOMPARE(reopened.findChild<QListWidget*>()->currentRow(), 1);
 }
 
 QTEST_MAIN(TstSettingsDialog)

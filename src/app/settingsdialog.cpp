@@ -16,10 +16,14 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QListWidget>
+#include <QScrollArea>
+#include <QStackedWidget>
 #include <QSettings>
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -64,6 +68,38 @@ QString backendKind()
 namespace {
 
 constexpr int kMargin = 20;
+
+constexpr int kSectionsWidth = 180;
+constexpr auto kSectionKey = "settings/section";
+
+QWidget* pageTitle(const QString& text, QWidget* parent)
+{
+    auto* title = new QLabel(text, parent);
+    title->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold; font-size: 14px;"));
+    return title;
+}
+
+QWidget* withScroll(QWidget* page)
+{
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->viewport()->setAutoFillBackground(false);
+    scroll->setWidget(page);
+    return scroll;
+}
+
+int storedSection()
+{
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    return settings.value(QLatin1String(kSectionKey), 0).toInt();
+}
+
+void setStoredSection(int row)
+{
+    QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+    settings.setValue(QLatin1String(kSectionKey), row);
+}
 constexpr int kHerdrWaitMs = 3000;
 
 bool splashEnabled()
@@ -155,20 +191,64 @@ void SettingsDialog::build()
     setWindowTitle(QStringLiteral("Configurações"));
     setFont(theme::uiFont(10));
 
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
-    root->setSpacing(12);
+    m_sections = new QListWidget(this);
+    m_sections->setFixedWidth(kSectionsWidth);
+    m_sections->setFrameShape(QFrame::NoFrame);
+    m_sections->setStyleSheet(QStringLiteral(
+        "QListWidget { background: #25272B; color: #C8CCD4; outline: 0; }"
+        "QListWidget::item { padding: 8px 14px; }"
+        "QListWidget::item:selected { background: #343B47; color: #FFFFFF; }"));
+    m_sections->addItem(QStringLiteral("Aparência"));
+    m_sections->addItem(QStringLiteral("Servidor de terminais"));
 
-    auto* heading = new QLabel(QStringLiteral("Aparência"), this);
-    heading->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold;"));
-    root->addWidget(heading);
+    m_pages = new QStackedWidget(this);
+    m_pages->addWidget(withScroll(buildAppearancePage()));
+    m_pages->addWidget(withScroll(buildServerPage()));
+
+    connect(m_sections, &QListWidget::currentRowChanged, this, [this](int row) {
+        m_pages->setCurrentIndex(row);
+        setStoredSection(row);
+    });
+    m_sections->setCurrentRow(std::clamp(storedSection(), 0, m_sections->count() - 1));
+
+    auto* body = new QHBoxLayout;
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(0);
+    body->addWidget(m_sections);
+    body->addWidget(m_pages, 1);
+
+    auto* footer = new QHBoxLayout;
+    footer->setContentsMargins(kMargin, 12, kMargin, kMargin);
+    footer->addStretch(1);
+    auto* close = new QPushButton(QStringLiteral("Fechar"), this);
+    close->setObjectName(QStringLiteral("primary"));
+    close->setDefault(true);
+    connect(close, &QPushButton::clicked, this, &QDialog::accept);
+    footer->addWidget(close);
+
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+    root->addLayout(body, 1);
+    root->addLayout(footer);
+
+    applyDialogFrame(this, DialogSizing::Resizable, QStringLiteral("settings"));
+}
+
+QWidget* SettingsDialog::buildAppearancePage()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
+    layout->setSpacing(12);
+    layout->addWidget(pageTitle(QStringLiteral("Aparência"), page));
 
     auto* row = new QHBoxLayout;
-    auto* label = new QLabel(QStringLiteral("Tamanho da fonte"), this);
+    auto* label = new QLabel(QStringLiteral("Tamanho da fonte"), page);
     label->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
     row->addWidget(label, 1);
 
-    auto* segmented = new QFrame(this);
+    auto* segmented = new QFrame(page);
     segmented->setObjectName(QStringLiteral("segmentedControl"));
     segmented->setStyleSheet(QStringLiteral(
         "QFrame#segmentedControl { border: 1px solid #43454A; border-radius: 4px; }"));
@@ -176,7 +256,7 @@ void SettingsDialog::build()
     segmentLayout->setContentsMargins(2, 2, 2, 2);
     segmentLayout->setSpacing(2);
 
-    auto* group = new QButtonGroup(this);
+    auto* group = new QButtonGroup(page);
     group->setExclusive(true);
 
     const struct {
@@ -197,22 +277,28 @@ void SettingsDialog::build()
     }
 
     row->addWidget(segmented);
-    root->addLayout(row);
+    layout->addLayout(row);
 
-    auto* splash = new QCheckBox(QStringLiteral("Mostrar tela de abertura"), this);
+    auto* splash = new QCheckBox(QStringLiteral("Mostrar tela de abertura"), page);
     splash->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
     splash->setChecked(splashEnabled());
     connect(splash, &QCheckBox::toggled, this, [](bool checked) { setSplashEnabled(checked); });
-    root->addWidget(splash);
-    root->addSpacing(8);
+    layout->addWidget(splash);
+    layout->addStretch(1);
+    return page;
+}
 
-    auto* serverHeading = new QLabel(QStringLiteral("Servidor de terminais"), this);
-    serverHeading->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold;"));
-    root->addWidget(serverHeading);
+QWidget* SettingsDialog::buildServerPage()
+{
+    auto* page = new QWidget;
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
+    root->setSpacing(12);
+    root->addWidget(pageTitle(QStringLiteral("Servidor de terminais"), page));
 
     const QString stored = settings::storedBackendKind();
-    auto* belkaOption = new QRadioButton(QStringLiteral("Belka (servidor próprio)"), this);
-    auto* herdrOption = new QRadioButton(QStringLiteral("herdr"), this);
+    auto* belkaOption = new QRadioButton(QStringLiteral("Belka (servidor próprio)"), page);
+    auto* herdrOption = new QRadioButton(QStringLiteral("herdr"), page);
     belkaOption->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
     herdrOption->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
     belkaOption->setChecked(stored == QLatin1String("belka"));
@@ -220,12 +306,12 @@ void SettingsDialog::build()
     root->addWidget(belkaOption);
     root->addWidget(herdrOption);
 
-    auto* hint = new QLabel(QStringLiteral("Vale ao reabrir a Belka."), this);
+    auto* hint = new QLabel(QStringLiteral("Vale ao reabrir a Belka."), page);
     hint->setStyleSheet(QStringLiteral("color: #7F8691;"));
     root->addWidget(hint);
 
     auto* serverRow = new QHBoxLayout;
-    auto* importButton = new QPushButton(QStringLiteral("Importar do herdr…"), this);
+    auto* importButton = new QPushButton(QStringLiteral("Importar do herdr…"), page);
     importButton->setCursor(Qt::PointingHandCursor);
     const bool belkaActive = m_backend && m_backend->name() == QLatin1String("belka");
     importButton->setVisible(belkaActive);
@@ -239,7 +325,7 @@ void SettingsDialog::build()
     });
     serverRow->addWidget(importButton);
 
-    m_shutdown = new QPushButton(QStringLiteral("Encerrar servidor"), this);
+    m_shutdown = new QPushButton(QStringLiteral("Encerrar servidor"), page);
     m_shutdown->setCursor(Qt::PointingHandCursor);
     m_shutdown->setVisible(m_backend && stored == QLatin1String("belka"));
     connect(m_shutdown, &QPushButton::clicked, this, [this] { confirmShutdown(); });
@@ -254,16 +340,7 @@ void SettingsDialog::build()
     });
 
     root->addStretch(1);
-
-    auto* footer = new QHBoxLayout;
-    footer->addStretch(1);
-    auto* close = new QPushButton(QStringLiteral("Fechar"), this);
-    close->setDefault(true);
-    connect(close, &QPushButton::clicked, this, &QDialog::accept);
-    footer->addWidget(close);
-    root->addLayout(footer);
-
-    applyDialogFrame(this, DialogSizing::Resizable, QStringLiteral("settings"));
+    return page;
 }
 
 void SettingsDialog::confirmShutdown()
