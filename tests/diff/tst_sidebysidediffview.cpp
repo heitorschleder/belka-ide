@@ -9,6 +9,8 @@
 #include <QImage>
 #include <QSignalSpy>
 #include <QTextBlock>
+#include <QTextBlockFormat>
+#include <QTextLayout>
 #include <QTextEdit>
 #include <QTest>
 
@@ -32,6 +34,7 @@ private slots:
     void bothSidesReturnForNextDocument();
     void fontChangeWidensNumberGutter();
     void lineHeightIsCompact();
+    void marginAndSyntaxSurviveRefresh();
     void addedLinesFillBackgroundWithoutGaps();
     void scrollingRightKeepsLeftInStepAcrossInsertion();
     void minimapMarksFollowEachSide();
@@ -245,6 +248,38 @@ void tst_SideBySideDiffView::lineHeightIsCompact()
                              ->blockBoundingRect(editor->document()->firstBlock()).height();
 
     QVERIFY(height <= 1.2 * QFontMetrics(editor->font()).lineSpacing());
+}
+
+void tst_SideBySideDiffView::marginAndSyntaxSurviveRefresh()
+{
+    DiffDocument doc;
+    doc.leftTitle = QStringLiteral("a.cpp");
+    doc.rightTitle = QStringLiteral("a.cpp");
+    doc.leftLines = {QStringLiteral("int a = 1;")};
+    doc.rightLines = {QStringLiteral("int a = 2;")};
+    Chunk chunk;
+    chunk.leftCount = 1;
+    chunk.rightCount = 1;
+    doc.chunks.append(chunk);
+
+    SideBySideDiffView view;
+    view.resize(600, 400);
+    view.setDocument(doc);
+    view.show();
+
+    for (const QString& name : {QStringLiteral("leftEditor"), QStringLiteral("rightEditor")}) {
+        QTextEdit* editor = view.findChild<QTextEdit*>(name);
+        QVERIFY(editor);
+        const QTextBlock block = editor->document()->firstBlock();
+        QCOMPARE(block.blockFormat().leftMargin(), 8.0);
+        QCOMPARE(block.blockFormat().lineHeightType(), QTextBlockFormat::ProportionalHeight);
+        QCOMPARE(block.blockFormat().lineHeight(), 115.0);
+        bool keywordColored = false;
+        for (const QTextLayout::FormatRange& range : block.layout()->formats()) {
+            keywordColored = keywordColored || (range.start <= 0 && range.start + range.length > 0);
+        }
+        QVERIFY2(keywordColored, qPrintable(name));
+    }
 }
 
 void tst_SideBySideDiffView::addedLinesFillBackgroundWithoutGaps()

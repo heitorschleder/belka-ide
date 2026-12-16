@@ -3,6 +3,7 @@
 #include "app/theme.h"
 #include "diff/chunkminimap.h"
 #include "diff/codehighlighter.h"
+#include "diff/textdocument.h"
 #include "diff/worddiff.h"
 
 #include <QAbstractScrollArea>
@@ -547,8 +548,6 @@ struct SideBySideDiffView::Private {
     SideHeader* middleHeader = nullptr;
     SideHeader* rightFiller = nullptr;
     SideHeader* rightHeader = nullptr;
-    CodeHighlighter* leftHighlighter = nullptr;
-    CodeHighlighter* rightHighlighter = nullptr;
     bool leftShown = true;
     bool rightShown = true;
     ChunkOverlay* overlay = nullptr;
@@ -608,21 +607,16 @@ void SideBySideDiffView::Private::refresh()
     rightShown = !document.rightLines.isEmpty() || document.leftLines.isEmpty();
 
     const int rows = qMax(document.leftLines.size(), document.rightLines.size());
-    leftEditor->setPlainText(paddedText(document.leftLines, rows));
-    rightEditor->setPlainText(paddedText(document.rightLines, rows));
-    for (DiffEditor* editor : {leftEditor, rightEditor}) {
-        QTextCursor cursor(editor->document());
-        cursor.select(QTextCursor::Document);
-        QTextBlockFormat format;
-        format.setLeftMargin(kTextLeftMargin);
-        format.setLineHeight(kLineHeightPercent, QTextBlockFormat::ProportionalHeight);
-        cursor.mergeBlockFormat(format);
-    }
+    QTextBlockFormat format;
+    format.setLeftMargin(kTextLeftMargin);
+    format.setLineHeight(kLineHeightPercent, QTextBlockFormat::ProportionalHeight);
     const Language language = languageForFile(document.rightTitle);
-    delete leftHighlighter;
-    delete rightHighlighter;
-    leftHighlighter = new CodeHighlighter(leftEditor->document(), language);
-    rightHighlighter = new CodeHighlighter(rightEditor->document(), language);
+    const QString leftText = paddedText(document.leftLines, rows);
+    const QString rightText = paddedText(document.rightLines, rows);
+    setDocumentText(leftEditor->document(), leftText, format);
+    setDocumentText(rightEditor->document(), rightText, format);
+    applySyntaxFormats(leftEditor->document(), leftText, language);
+    applySyntaxFormats(rightEditor->document(), rightText, language);
     leftGutter->setLineCount(document.leftLines.size());
     rightGutter->setLineCount(document.rightLines.size());
 
