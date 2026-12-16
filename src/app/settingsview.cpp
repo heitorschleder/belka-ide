@@ -19,9 +19,10 @@
 #include <QShortcut>
 #include <QShowEvent>
 #include <QStandardPaths>
-#include <QTabWidget>
+#include <QTabBar>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QList>
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
@@ -274,13 +275,35 @@ void SettingsView::build()
         "QPushButton:hover { background: #4A4E55; }"
         "QPushButton:disabled { color: #7F8691; background: #35383D; }"));
 
-    m_sections = new QListWidget(this);
-    m_sections->setFixedWidth(kSectionsWidth);
+    auto* sidebar = new QWidget(this);
+    sidebar->setObjectName(QStringLiteral("settingsSidebar"));
+    sidebar->setAttribute(Qt::WA_StyledBackground);
+    sidebar->setFixedWidth(kSectionsWidth);
+    sidebar->setStyleSheet(QStringLiteral(
+        "QWidget#settingsSidebar { background: #1E2127; }"
+        "QLabel#settingsSidebarTitle { color: #DFE1E5; font-size: %1px; font-weight: bold; padding: 8px 12px; }"
+        "QWidget#settingsSidebarSeparator { background: %2; }")
+                               .arg(theme::px(13))
+                               .arg(theme::separator.name()));
+    auto* sideLayout = new QVBoxLayout(sidebar);
+    sideLayout->setContentsMargins(0, 0, 0, 0);
+    sideLayout->setSpacing(0);
+    auto* sidebarTitle = new QLabel(QStringLiteral("Configurações"), sidebar);
+    sidebarTitle->setObjectName(QStringLiteral("settingsSidebarTitle"));
+    sideLayout->addWidget(sidebarTitle);
+    auto* separator = new QWidget(sidebar);
+    separator->setObjectName(QStringLiteral("settingsSidebarSeparator"));
+    separator->setAttribute(Qt::WA_StyledBackground);
+    separator->setFixedHeight(1);
+    sideLayout->addWidget(separator);
+
+    m_sections = new QListWidget(sidebar);
     m_sections->setFrameShape(QFrame::NoFrame);
     m_sections->setStyleSheet(QStringLiteral(
         "QListWidget { background: #1E2127; color: #C8CCD4; outline: 0; }"
-        "QListWidget::item { padding: 8px 14px; }"
-        "QListWidget::item:selected { background: #343B47; color: #FFFFFF; }"));
+        "QListWidget::item { padding: 6px 12px; background: transparent; }"
+        "QListWidget::item:selected { padding: 6px 12px; background: #343B47; color: #FFFFFF; }"));
+    sideLayout->addWidget(m_sections, 1);
     m_sections->addItem(QStringLiteral("Aparência"));
     m_sections->addItem(QStringLiteral("Servidor de terminais"));
     m_sections->addItem(QStringLiteral("Agentes e MCP"));
@@ -303,7 +326,7 @@ void SettingsView::build()
     auto* root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
-    root->addWidget(m_sections);
+    root->addWidget(sidebar);
     root->addWidget(m_pages, 1);
 }
 
@@ -464,21 +487,39 @@ QWidget* SettingsView::buildAgentsPage()
     root->addWidget(m_mcpMissing);
     refreshMcpStatus();
 
-    auto* tabs = new QTabWidget(page);
-    tabs->setStyleSheet(QStringLiteral(
-        "QTabWidget::pane { border: 1px solid #3C3E42; }"
+    auto* tabBar = new QTabBar(page);
+    tabBar->setExpanding(false);
+    tabBar->setDrawBase(false);
+    tabBar->setStyleSheet(QStringLiteral(
         "QTabBar::tab { background: #262A31; color: #C8CCD4; padding: 6px 14px; }"
         "QTabBar::tab:selected { background: #4A5466; }"));
+    auto* panel = new QWidget(page);
+    panel->setObjectName(QStringLiteral("snippetTabs"));
+    panel->setAttribute(Qt::WA_StyledBackground);
+    panel->setStyleSheet(QStringLiteral("QWidget#snippetTabs { border: 1px solid #3C3E42; }"));
+    auto* panelLayout = new QVBoxLayout(panel);
+    panelLayout->setContentsMargins(10, 10, 10, 10);
+    QList<QWidget*> pages;
     const mcp::Launcher launcher = mcp::launcher();
-    tabs->addTab(buildClaudeTab(tabs), QStringLiteral("Claude Code"));
-    tabs->addTab(snippetBlock(QStringLiteral("Cole este trecho em ~/.codex/config.toml:"),
-                              mcp::codexSnippet(launcher), tabs),
-                 QStringLiteral("Codex"));
-    tabs->addTab(snippetBlock(QStringLiteral("Cole este trecho em ~/.gemini/settings.json. Se o arquivo já "
-                                             "tiver mcpServers, acrescente só o belka dentro dele."),
-                              mcp::geminiSnippet(launcher), tabs),
-                 QStringLiteral("Gemini"));
-    root->addWidget(tabs);
+    const auto addPage = [&](const QString& title, QWidget* content) {
+        tabBar->addTab(title);
+        pages.append(content);
+        panelLayout->addWidget(content);
+    };
+    addPage(QStringLiteral("Claude Code"), buildClaudeTab(panel));
+    addPage(QStringLiteral("Codex"), snippetBlock(QStringLiteral("Cole este trecho em ~/.codex/config.toml:"),
+                                                  mcp::codexSnippet(launcher), panel));
+    addPage(QStringLiteral("Gemini"), snippetBlock(QStringLiteral("Cole este trecho em ~/.gemini/settings.json. Se o arquivo já "
+                                                                  "tiver mcpServers, acrescente só o belka dentro dele."),
+                                                   mcp::geminiSnippet(launcher), panel));
+    const auto showPage = [pages](int index) {
+        for (int i = 0; i < pages.size(); ++i)
+            pages.at(i)->setVisible(i == index);
+    };
+    showPage(tabBar->currentIndex());
+    connect(tabBar, &QTabBar::currentChanged, panel, showPage);
+    root->addWidget(tabBar);
+    root->addWidget(panel);
 
     root->addSpacing(8);
     auto* hooksTitle = new QLabel(QStringLiteral("Hooks do Claude Code (opcional)"), page);
