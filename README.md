@@ -6,7 +6,7 @@ IDE leve em Qt 6/C++ para acompanhar agentes de código e revisar o diff de cada
 
 ## Status
 
-Projeto em fase inicial. A V1 está em construção: Console, Git e revisão já funcionam; o Canal ainda não.
+Em uso diário pelo autor, ainda sem release. Console, Git e revisão funcionam; o servidor próprio de terminais (V2) já é o padrão, com o herdr como opção. O Canal ainda não. Próximos passos em [`docs/proximas-features.md`](docs/proximas-features.md).
 
 ## O que é
 
@@ -16,11 +16,15 @@ A Belka IDE junta as duas coisas na mesma janela: o estado dos agentes, vindo do
 
 O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A metáfora é a mesma: os agentes saem para trabalhar e voltam com o resultado para revisão.
 
-## O que a V1 vai ter
+## O que já tem
 
-- **Console:** lista de spaces e agentes, abas por agente e um terminal ocupando a área principal.
-- **Git:** alterações de cada worktree do agente, com diff lado a lado, conectores entre os dois lados e comentários de revisão.
-- **Canal:** linha do tempo das mensagens trocadas entre os agentes.
+- **Console:** árvore de spaces com os terminais e agentes de cada um (estado ao vivo: trabalhando, bloqueado, concluído), abas por terminal e o terminal ocupando a área principal. Criar e renomear spaces e terminais, reabrir um terminal parado e retomar a sessão do Claude Code.
+- **Terminal próprio** sobre libvterm: copiar ao selecionar, links clicáveis, rolagem do histórico, fontes JetBrains Mono e Inter embutidas.
+- **Servidor de terminais** (`belka-server`): sobe sozinho, mantém os terminais vivos com a janela fechada, detecta o Claude Code e o estado dele, guarda spaces e terminais em SQLite. Importa as sessões do herdr.
+- **Git:** árvore de alterações de cada worktree do agente, diff lado a lado no estilo do IntelliJ (conectores, destaque por palavra, realce de sintaxe) ou unificado, e "revisado" por arquivo.
+- **Revisão:** comentários por linha, enviados ao agente (como prompt) ou ao pull request (comentários inline pelo `gh`).
+- **Moldura:** janela sem barra do sistema, contadores de agentes por estado, três tamanhos de fonte, tela de abertura.
+- **Plataformas:** Linux (AppImage) e macOS (`.dmg` sem assinatura).
 
 ## Princípios
 
