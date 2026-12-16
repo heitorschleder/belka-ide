@@ -7,6 +7,7 @@
 #include "toolrail.h"
 #include "topbar.h"
 #include "gittoolview.h"
+#include "newagentdialog.h"
 #include "theme.h"
 
 #include "herdr/herdrclient.h"
@@ -246,6 +247,10 @@ void MainWindow::onSnapshotChanged()
     m_console->setSnapshot(m_herdr->snapshot());
     updateTopBar();
     requestScan();
+    if (!m_pendingAgentPane.isEmpty() && m_herdr->snapshot().findAgent(m_pendingAgentPane)) {
+        m_console->selectAgent(m_pendingAgentPane);
+        m_pendingAgentPane.clear();
+    }
 }
 
 void MainWindow::requestScan()
@@ -431,6 +436,7 @@ void MainWindow::connectChrome()
             m_console->selectAgent(paneId);
     });
     connect(m_console, &ConsoleView::newSpaceRequested, this, &MainWindow::createSpace);
+    connect(m_console, &ConsoleView::newAgentRequested, this, &MainWindow::createAgent);
 }
 
 void MainWindow::createSpace()
@@ -473,6 +479,57 @@ void MainWindow::createSpace()
     process->start(QStringLiteral("herdr"), {QStringLiteral("workspace"), QStringLiteral("create"), QStringLiteral("--label"),
                                              label->text().trimmed(), QStringLiteral("--cwd"), folder->text(),
                                              QStringLiteral("--no-focus")});
+}
+
+void MainWindow::createAgent(const QString& workspaceId)
+{
+    const herdr::Snapshot snapshot = m_herdr->snapshot();
+    NewAgentDialog dialog(newagent::defaultFolder(snapshot, workspaceId), this);
+    if (dialog.exec() != QDialog::Accepted || dialog.agentName().isEmpty() || dialog.folder().isEmpty())
+        return;
+
+    const QString name = dialog.agentName();
+    const QString kind = dialog.agentKind();
+    statusBar()->showMessage(QStringLiteral("Criando agente %1…").arg(name));
+    runHerdr(newagent::tabCreateArgs(workspaceId, dialog.folder(), name),
+             [this, name, kind](bool ok, const QByteArray& out, const QString& error) {
+                 const QString paneId = ok ? newagent::paneIdFromTabCreate(out) : QString();
+                 if (paneId.isEmpty()) {
+                     statusBar()->showMessage(QStringLiteral("Falha ao criar agente: %1")
+                                                  .arg(ok ? QStringLiteral("saída inesperada do herdr") : error),
+                                              kStatusMessageMs);
+                     return;
+                 }
+                 runHerdr(newagent::agentStartArgs(name, kind, paneId),
+                          [this, name, paneId](bool started, const QByteArray&, const QString& startError) {
+                              if (started) {
+                                  m_pendingAgentPane = paneId;
+                                  statusBar()->showMessage(QStringLiteral("Agente %1 criado").arg(name), kStatusMessageMs);
+                              } else {
+                                  statusBar()->showMessage(QStringLiteral("Aba criada, mas falha ao iniciar o agente %1: %2")
+                                                               .arg(name, startError),
+                                                           kStatusMessageMs);
+                              }
+                          });
+             });
+}
+
+void MainWindow::runHerdr(const QStringList& args,
+                          const std::function<void(bool, const QByteArray&, const QString&)>& done)
+{
+    auto* process = new QProcess(this);
+    connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        done(false, {}, process->errorString());
+        process->deleteLater();
+    });
+    connect(process, &QProcess::finished, this, [process, done](int exitCode, QProcess::ExitStatus status) {
+        const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed().section(QLatin1Char('\n'), 0, 0);
+        done(status == QProcess::NormalExit && exitCode == 0, process->readAllStandardOutput(), error);
+        process->deleteLater();
+    });
+    process->start(QStringLiteral("herdr"), args);
 }
 
 void MainWindow::changeEvent(QEvent* event)

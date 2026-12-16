@@ -6,6 +6,8 @@
 #include <QHash>
 #include <QMainWindow>
 
+#include <functional>
+
 class QLabel;
 class QStackedWidget;
 class QTimer;
@@ -50,6 +52,9 @@ private:
     void showSpaceMenu(const QPoint& globalPos);
     void showAbout();
     void createSpace();
+    void createAgent(const QString& workspaceId);
+    void runHerdr(const QStringList& args,
+                  const std::function<void(bool ok, const QByteArray& out, const QString& error)>& done);
 
     void onSnapshotChanged();
     void onScanFinished(const QList<git::WorktreeInfo>& results);
@@ -65,6 +70,7 @@ private:
     git::WorktreeScanner* m_scanner = nullptr;
     QTimer* m_scanTimer = nullptr;
     QHash<QString, git::WorktreeInfo> m_worktrees;
+    QString m_pendingAgentPane;
 
     review::ReviewSession* m_review = nullptr;
     review::CommentPopover* m_popover = nullptr;
