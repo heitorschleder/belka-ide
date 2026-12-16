@@ -133,6 +133,7 @@ Note { "id": "n1", "boardId": "s1" | "general", "title": "texto", "body": "",
 - Ids `n<n>`, contador no `meta`, como os outros. Datas ISO 8601 em UTC.
 - `author` é `user` quando a janela cria, e o id do terminal quando a conexão está identificada.
 - `title` não pode ficar vazio (`bad_request`); cor fora da paleta é `bad_request`; `boardId` que não é space nem `general` é `not_found`.
+- `note.create` sem `x` ou sem `y` recebe a primeira vaga livre do quadro: grade de 6 colunas por 50 linhas, margem 24, passo de 240 por 180 (cartão 220×160 mais folga 20), varrendo linha a linha. Vaga ocupada é a que cruza o retângulo de algum post-it do mesmo quadro; sem vaga livre, usa (24, 24). `x` e `y` enviados explicitamente, inclusive 0, são respeitados.
 - `note.done` apaga o post-it do banco e guarda uma cópia em memória por 10 s sob `undoToken` (aleatório). Depois disso, ou com token desconhecido, `note.undo` responde `not_found`. Sem histórico.
 - Reinício mantém os post-its (tabela `notes`).
 

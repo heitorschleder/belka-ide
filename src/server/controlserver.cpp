@@ -13,12 +13,35 @@
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QPoint>
+#include <QRect>
+
+#include <algorithm>
 
 namespace belka::server {
 
 namespace {
 
 using Response = Result<QJsonObject>;
+
+QPoint freeNoteSlot(const QList<protocol::Note>& notes)
+{
+    const int stepX = protocol::kNoteWidth + protocol::kNoteGap;
+    const int stepY = protocol::kNoteHeight + protocol::kNoteGap;
+    for (int row = 0; row < protocol::kBoardRows; ++row) {
+        for (int column = 0; column < protocol::kBoardColumns; ++column) {
+            const QRect candidate(protocol::kBoardMargin + column * stepX, protocol::kBoardMargin + row * stepY,
+                                  protocol::kNoteWidth, protocol::kNoteHeight);
+            const bool taken = std::any_of(notes.cbegin(), notes.cend(), [&candidate](const protocol::Note& note) {
+                return QRect(note.x, note.y, protocol::kNoteWidth, protocol::kNoteHeight).intersects(candidate);
+            });
+            if (!taken) {
+                return candidate.topLeft();
+            }
+        }
+    }
+    return {protocol::kBoardMargin, protocol::kBoardMargin};
+}
 
 QDateTime& startedAtUtc()
 {
@@ -325,7 +348,16 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
         return mapped(state.listNotes(text(params, QStringLiteral("boardId"))), notesObject);
     }
     if (method == QLatin1String("note.create")) {
-        return mapped(state.createNote(draftFromParams(params, author)), noteObject);
+        protocol::Note draft = draftFromParams(params, author);
+        if (!params.contains(QStringLiteral("x")) || !params.contains(QStringLiteral("y"))) {
+            const Result<QList<protocol::Note>> board = state.listNotes(draft.boardId);
+            if (board.ok()) {
+                const QPoint slot = freeNoteSlot(board.value);
+                draft.x = slot.x();
+                draft.y = slot.y();
+            }
+        }
+        return mapped(state.createNote(draft), noteObject);
     }
     if (method == QLatin1String("note.update")) {
         return mapped(state.updateNote(text(params, QStringLiteral("noteId")), patchFromParams(params)), noteObject);
