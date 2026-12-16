@@ -13,6 +13,7 @@ namespace belka::backend {
 
 using NotesDone = std::function<void(bool ok, const QList<protocol::Note>& notes, const QString& error)>;
 using NoteDone = std::function<void(bool ok, const protocol::Note& note, const QString& error)>;
+using WorktreesDone = std::function<void(bool ok, const QList<protocol::AgentWorktree>& worktrees, const QString& error)>;
 using ActivitiesDone = std::function<void(bool ok, const QList<protocol::Activity>& activities, const QString& error)>;
 using ActivityDone = std::function<void(bool ok, const protocol::Activity& activity, const QString& error)>;
 using Done = std::function<void(bool ok, const QString& id, const QString& error)>;
@@ -91,6 +92,19 @@ public:
         done(false, {}, unsupported());
     }
 
+    virtual bool supportsAgentWorktrees() const { return false; }
+    virtual void listAgentWorktrees(const QString& spaceId, WorktreesDone done) { Q_UNUSED(spaceId); done(false, {}, unsupported()); }
+    virtual void setAgentWorktree(const QString& terminalId, const QString& path, const QString& base, WorktreesDone done)
+    {
+        Q_UNUSED(terminalId); Q_UNUSED(path); Q_UNUSED(base);
+        done(false, {}, unsupported());
+    }
+    virtual void clearAgentWorktree(const QString& terminalId, const QString& path, WorktreesDone done)
+    {
+        Q_UNUSED(terminalId); Q_UNUSED(path);
+        done(false, {}, unsupported());
+    }
+
     virtual bool supportsActivities() const { return false; }
     virtual void listActivities(const QString& spaceId, ActivitiesDone done) { Q_UNUSED(spaceId); done(false, {}, unsupported()); }
     virtual void createActivity(const QString& terminalId, const QString& text, ActivityDone done)
@@ -109,6 +123,7 @@ protected:
 signals:
     void noteChanged(const belka::protocol::Note& note);
     void noteDone(const QString& noteId, const QString& boardId, const QString& title, const QString& byTerminalId);
+    void agentWorktreesChanged(const QString& spaceId);
     void activityChanged(const belka::protocol::Activity& activity);
     void activityRemoved(const QString& activityId, const QString& terminalId, const QString& text, const QString& byTerminalId);
     void connectedChanged(bool connected);

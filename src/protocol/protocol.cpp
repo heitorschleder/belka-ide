@@ -248,4 +248,26 @@ std::optional<Activity> activityFromJson(const QJsonObject& object)
     return activity;
 }
 
+QJsonObject toJson(const AgentWorktree& worktree)
+{
+    return {{QStringLiteral("terminalId"), worktree.terminalId},
+            {QStringLiteral("spaceId"), worktree.spaceId},
+            {QStringLiteral("path"), worktree.path},
+            {QStringLiteral("base"), worktree.base},
+            {QStringLiteral("createdAt"), worktree.createdAt}};
+}
+
+std::optional<AgentWorktree> agentWorktreeFromJson(const QJsonObject& object)
+{
+    AgentWorktree worktree;
+    worktree.terminalId = object.value(QStringLiteral("terminalId")).toString();
+    worktree.path = object.value(QStringLiteral("path")).toString();
+    if (worktree.terminalId.isEmpty() || worktree.path.isEmpty())
+        return std::nullopt;
+    worktree.spaceId = object.value(QStringLiteral("spaceId")).toString();
+    worktree.base = object.value(QStringLiteral("base")).toString();
+    worktree.createdAt = object.value(QStringLiteral("createdAt")).toString();
+    return worktree;
+}
+
 }

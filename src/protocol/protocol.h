@@ -68,6 +68,14 @@ struct Note {
     QString updatedAt;
 };
 
+struct AgentWorktree {
+    QString terminalId;
+    QString spaceId;
+    QString path;
+    QString base;
+    QString createdAt;
+};
+
 struct Activity {
     QString id;
     QString terminalId;
@@ -92,6 +100,8 @@ std::optional<Terminal> terminalFromJson(const QJsonObject& object);
 std::optional<Snapshot> snapshotFromJson(const QJsonObject& object);
 QJsonObject toJson(const Note& note);
 std::optional<Note> noteFromJson(const QJsonObject& object);
+QJsonObject toJson(const AgentWorktree& worktree);
+std::optional<AgentWorktree> agentWorktreeFromJson(const QJsonObject& object);
 QJsonObject toJson(const Activity& activity);
 std::optional<Activity> activityFromJson(const QJsonObject& object);
 
