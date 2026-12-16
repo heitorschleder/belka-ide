@@ -1,0 +1,14 @@
+ Accessing workspace:
+
+ /home/user/src/demo-app
+
+ Do you trust the files in this folder?
+
+ Claude Code will be able to read, edit, and execute files here.
+
+ Security guide
+
+ ❯ 1. Yes, proceed
+   2. No, exit
+
+ Enter to confirm · Esc to cancel

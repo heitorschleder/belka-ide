@@ -1,0 +1,1 @@
+belka_add_test(tst_agentdetector SOURCES tst_agentdetector.cpp LIBS belka_server_core)

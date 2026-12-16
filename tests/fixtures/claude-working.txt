@@ -1,0 +1,13 @@
+> Refactor the parser so it reads the header first
+
+● Reading src/parser/header.cpp
+
+● Update(src/parser/header.cpp)
+  ⎿  Added 12 lines, removed 4 lines
+
+✶ Thinking… (14s · esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────
+  /home/user/src/demo-app                          claude-sonnet · 2 files
