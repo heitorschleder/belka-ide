@@ -225,6 +225,7 @@ void closedTerminalSelectsNextOrEmpty();
     void spaceDotShowsMostUrgentStatus();
     void clickAgentEmitsCurrentAgentChanged();
     void clickChevronCollapsesSpace();
+    void selectedSpaceCollapsesAndStaysCollapsed();
     void f2AndMenuRequestRename();
     void doubleClickTabRequestsRename();
     void expandedStateIsRestored();
@@ -919,6 +920,32 @@ void TestConsoleView::clickChevronCollapsesSpace()
     QVERIFY(!space->isExpanded());
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     QVERIFY(!settings.value(QStringLiteral("console/expanded/w1"), true).toBool());
+}
+
+void TestConsoleView::selectedSpaceCollapsesAndStaysCollapsed()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.selectWorkspace(QStringLiteral("w1"));
+    QCOMPARE(view.currentWorkspaceId(), QStringLiteral("w1"));
+
+    QTreeWidget* tree = consoleTree(view);
+    QTreeWidgetItem* space = itemWithId(tree, QStringLiteral("w1"));
+    QVERIFY(space->isExpanded());
+    const QPoint chevron(12, tree->visualItemRect(space).center().y());
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, chevron);
+    QVERIFY(!space->isExpanded());
+
+    view.setSnapshot(makeSnapshot());
+    QVERIFY(!space->isExpanded());
+
+    const QPoint name(60, tree->visualItemRect(space).center().y());
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, name);
+    QVERIFY(!space->isExpanded());
 }
 
 void TestConsoleView::f2AndMenuRequestRename()

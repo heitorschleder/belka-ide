@@ -1136,6 +1136,8 @@ struct ConsoleView::Private {
         const QString id = item->data(0, kIdRole).toString();
         switch (kindOf(item->data(0, kKindRole))) {
         case RowKind::Space:
+            if (id == workspaceId)
+                break;
             setExpandedState(id, true);
             q->selectWorkspace(id);
             break;
