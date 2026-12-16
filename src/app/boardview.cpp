@@ -201,7 +201,6 @@ QString boardStyleSheet()
         QLabel#queueLabel { color: #C8CCD4; font-weight: bold; }
         #dequeueNote { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 5px 12px; }
         #dequeueNote:hover { background: #4A5466; }
-        #noteVacancy { background: transparent; border: 2px dashed #3A3E46; border-radius: 4px; }
         #undoCapsule, #toastCapsule { background: #3A3E46; border-radius: 6px; }
         #undoCapsule QLabel, #toastCapsule QLabel { color: #C8CCD4; background: transparent; }
         #toastDot { background: #73BD79; border-radius: 4px; }
@@ -293,7 +292,6 @@ struct BoardView::Private {
     QPoint dragGrab;
     bool dragging = false;
     int dropGap = -1;
-    QFrame* vacancy = nullptr;
     bool queueHover = false;
     QLabel* queueLabel = nullptr;
     QPushButton* dequeueButton = nullptr;
@@ -1388,20 +1386,8 @@ void BoardView::beginItemDrag(const QString& noteId)
     item->move(onBoard);
     item->show();
     item->raise();
-    if (note->queuePosition == 0)
-        showVacancy(*note);
+    item->grabMouse();
     updateQueueDrag();
-}
-
-void BoardView::showVacancy(const protocol::Note& note)
-{
-    if (!d->vacancy) {
-        d->vacancy = new QFrame(d->mural);
-        d->vacancy->setObjectName(QStringLiteral("noteVacancy"));
-    }
-    d->vacancy->setGeometry(note.x, note.y, NoteItem::kWidth, NoteItem::kHeight);
-    d->vacancy->show();
-    d->vacancy->lower();
 }
 
 void BoardView::finishItemDrag(const QString& noteId, const QPoint& position)
@@ -1409,10 +1395,10 @@ void BoardView::finishItemDrag(const QString& noteId, const QPoint& position)
     d->dragging = false;
     d->queueHover = false;
     d->dropGap = -1;
-    if (d->vacancy)
-        d->vacancy->hide();
-    const protocol::Note* note = findNote(noteId);
     NoteItem* item = d->items.value(noteId);
+    if (item)
+        item->releaseMouse();
+    const protocol::Note* note = findNote(noteId);
     if (!note || !item) {
         rebuildItems();
         return;
