@@ -5,12 +5,19 @@
 #include <QString>
 
 #include <memory>
+#include <utility>
 
 namespace belka::git {
 
 struct ScanRequest {
+    ScanRequest(QString paneId, QString cwd, QString baseRef = {})
+        : paneId(std::move(paneId)), cwd(std::move(cwd)), baseRef(std::move(baseRef))
+    {
+    }
+
     QString paneId;
     QString cwd;
+    QString baseRef;
 };
 
 struct WorktreeInfo {

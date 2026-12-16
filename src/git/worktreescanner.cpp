@@ -69,9 +69,10 @@ QList<WorktreeInfo> scanAll(const QList<ScanRequest>& requests)
     QList<WorktreeInfo> results;
     results.reserve(requests.size());
     for (const ScanRequest& request : requests) {
-        if (!byCwd.contains(request.cwd))
-            byCwd.insert(request.cwd, scanWorktree(request));
-        WorktreeInfo info = byCwd.value(request.cwd);
+        const QString key = request.cwd + QLatin1Char('\n') + request.baseRef;
+        if (!byCwd.contains(key))
+            byCwd.insert(key, scanWorktree(request));
+        WorktreeInfo info = byCwd.value(key);
         info.paneId = request.paneId;
         results.append(info);
     }
@@ -124,9 +125,13 @@ WorktreeInfo scanWorktree(const ScanRequest& request)
 
     info.worktree = repo->workdir();
     info.branch = repo->currentBranch();
-    info.baseRef = defaultBaseRef(info.worktree);
-    if (info.baseRef.isEmpty() || isSameBranch(info.baseRef, info.branch))
-        info.baseRef = QStringLiteral("HEAD");
+    if (request.baseRef.isEmpty()) {
+        info.baseRef = defaultBaseRef(info.worktree);
+        if (info.baseRef.isEmpty() || isSameBranch(info.baseRef, info.branch))
+            info.baseRef = QStringLiteral("HEAD");
+    } else {
+        info.baseRef = request.baseRef;
+    }
 
     const QList<FileChange> changes = repo->changes(info.baseRef, &info.error);
     info.changedFiles = int(changes.size());

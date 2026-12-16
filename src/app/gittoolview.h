@@ -48,6 +48,7 @@ public:
     int reviewedCount() const;
     void refresh();
     void setPendingCommentCount(int count);
+    void setUnsupported(bool unsupported);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -59,6 +60,8 @@ signals:
     void currentTargetChanged(const QString& paneId);
     void sendReviewRequested(const QString& paneId);
     void approveRequested(const QString& paneId);
+    void addWorktreeRequested();
+    void clearWorktreeRequested(const QString& worktree);
 
 private:
     struct Private;
