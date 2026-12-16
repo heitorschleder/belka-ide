@@ -108,6 +108,7 @@ QString activityStyleSheet()
         QLabel#activityState[tone="done"] { background: rgba(115, 189, 121, 46); color: #73BD79; }
         QLabel#activityState[tone="idle"] { background: rgba(138, 145, 156, 46); color: #A3A7AF; }
         QFrame#activityCard { background: #2B2D30; border: 1px solid #393B40; border-radius: 6px; }
+        QFrame#activityCard[highlighted="true"] { border: 1px solid #3574F0; }
         QFrame#activityCardHead { background: transparent; border-bottom: 1px solid #393B40; }
         QFrame#activityItem { border-radius: 4px; }
         QFrame#activityItem[hovered="true"] { background: rgba(255, 255, 255, 10); }
@@ -343,6 +344,15 @@ void fillCard(CardView& card, const herdr::Agent& agent, const QList<protocol::A
     card.empty->setVisible(items.isEmpty());
 }
 
+void setHighlighted(QFrame* frame, bool on)
+{
+    frame->setProperty("highlighted", on);
+    frame->style()->unpolish(frame);
+    frame->style()->polish(frame);
+}
+
+constexpr int kHighlightMs = 1500;
+
 }
 
 struct ActivityView::Private {
@@ -374,6 +384,8 @@ struct ActivityView::Private {
     QLabel* toastLabel = nullptr;
     QPushButton* undoButton = nullptr;
     QTimer* toastTimer = nullptr;
+    QTimer* highlightTimer = nullptr;
+    QPointer<QFrame> highlighted;
 };
 
 ActivityView::ActivityView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
@@ -383,6 +395,15 @@ ActivityView::ActivityView(QWidget* parent) : QWidget(parent), d(std::make_uniqu
     d->toastTimer = new QTimer(this);
     d->toastTimer->setSingleShot(true);
     connect(d->toastTimer, &QTimer::timeout, this, [this] { hideToast(); });
+
+    d->highlightTimer = new QTimer(this);
+    d->highlightTimer->setSingleShot(true);
+    d->highlightTimer->setInterval(kHighlightMs);
+    connect(d->highlightTimer, &QTimer::timeout, this, [this] {
+        if (d->highlighted)
+            setHighlighted(d->highlighted, false);
+        d->highlighted.clear();
+    });
 }
 
 ActivityView::~ActivityView() = default;
@@ -683,6 +704,26 @@ void ActivityView::markAttention()
 void ActivityView::updateCount()
 {
     emit countChanged(d->supported ? d->activities.size() : 0);
+    QHash<QString, int> byAgent;
+    if (d->supported) {
+        for (const protocol::Activity& activity : std::as_const(d->activities))
+            ++byAgent[activity.terminalId];
+    }
+    emit agentCountsChanged(byAgent);
+}
+
+void ActivityView::focusAgent(const QString& paneId)
+{
+    const auto card = d->cards.constFind(paneId);
+    if (card == d->cards.constEnd())
+        return;
+    QFrame* frame = card.value().frame;
+    if (d->highlighted)
+        setHighlighted(d->highlighted, false);
+    d->cardsScroll->ensureWidgetVisible(frame);
+    setHighlighted(frame, true);
+    d->highlighted = frame;
+    d->highlightTimer->start();
 }
 
 void ActivityView::rebuild()
