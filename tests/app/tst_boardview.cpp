@@ -177,6 +177,7 @@ private slots:
     void doneRemovesNoteAndUndoRestoresIt();
     void agentDoneShowsToastAndAttention();
     void tagFilterHidesOtherNotes();
+    void authorChipCyclesFilter();
     void unsupportedBackendShowsMessage();
     void saveScreenshotsWhenRequested();
 };
@@ -307,6 +308,40 @@ void tst_BoardView::tagFilterHidesOtherNotes()
     QVERIFY(view.findChild<NoteItem*>(QStringLiteral("note-g2"))->isHidden());
 }
 
+void tst_BoardView::authorChipCyclesFilter()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Minha")),
+                     makeNote(QStringLiteral("g2"), QStringLiteral("general"), QStringLiteral("Do agente"), {},
+                              QStringLiteral("w1:p1"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    auto* chip = view.findChild<QToolButton*>(QStringLiteral("authorFilter"));
+    QVERIFY(chip);
+
+    QCOMPARE(chip->text(), QStringLiteral("autor: todos"));
+    QVERIFY(!chip->isChecked());
+
+    chip->click();
+    QCOMPARE(chip->text(), QStringLiteral("autor: agentes"));
+    QVERIFY(chip->isChecked());
+    QVERIFY(view.findChild<NoteItem*>(QStringLiteral("note-g1"))->isHidden());
+    QVERIFY(!view.findChild<NoteItem*>(QStringLiteral("note-g2"))->isHidden());
+
+    chip->click();
+    QCOMPARE(chip->text(), QStringLiteral("autor: pessoa"));
+    QVERIFY(!view.findChild<NoteItem*>(QStringLiteral("note-g1"))->isHidden());
+    QVERIFY(view.findChild<NoteItem*>(QStringLiteral("note-g2"))->isHidden());
+
+    chip->click();
+    QCOMPARE(chip->text(), QStringLiteral("autor: todos"));
+    QVERIFY(!chip->isChecked());
+    QVERIFY(!view.findChild<NoteItem*>(QStringLiteral("note-g1"))->isHidden());
+    QVERIFY(!view.findChild<NoteItem*>(QStringLiteral("note-g2"))->isHidden());
+}
+
 void tst_BoardView::unsupportedBackendShowsMessage()
 {
     FakeNotesBackend backend;
@@ -350,11 +385,11 @@ void tst_BoardView::saveScreenshotsWhenRequested()
     view.setActive(true);
     emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
     QTest::qWait(50);
-    QVERIFY(view.grab().save(dir + QStringLiteral("/73-board-painel.png")));
+    QVERIFY(view.grab().save(dir + QStringLiteral("/77-board-painel.png")));
 
     view.findChild<NoteItem*>(QStringLiteral("note-g1"))->doneRequested(QStringLiteral("g1"));
     QTest::qWait(50);
-    QVERIFY(view.grab().save(dir + QStringLiteral("/73-board-desfazer.png")));
+    QVERIFY(view.grab().save(dir + QStringLiteral("/77-board-aviso.png")));
 }
 
 QTEST_MAIN(tst_BoardView)
