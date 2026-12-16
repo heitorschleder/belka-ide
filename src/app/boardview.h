@@ -29,6 +29,7 @@ public:
 signals:
     void attentionChanged(bool attention);
     void statusMessage(const QString& message);
+    void agentNoteDone(const QString& message);
     void worktreeRequested(const QString& path);
     void terminalRequested(const QString& paneId);
 
