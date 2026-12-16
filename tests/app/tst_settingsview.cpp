@@ -105,6 +105,7 @@ private slots:
     void escapeRequestsBack();
     void showReloadsServerStatus();
     void showSectionSelectsRow();
+    void screenshotsWhenRequested();
 
 private:
     QTemporaryDir m_dir;
@@ -271,6 +272,25 @@ void TstSettingsView::showSectionSelectsRow()
     QCOMPARE(view.findChild<QListWidget*>()->currentRow(), 1);
     view.showSection(99);
     QCOMPARE(view.findChild<QListWidget*>()->currentRow(), 2);
+}
+
+void TstSettingsView::screenshotsWhenRequested()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SCREENSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("BELKA_SCREENSHOT_DIR não definido");
+
+    FakeBelkaBackend belka;
+    app::SettingsView view(&belka, nullptr);
+    view.resize(1280, 800);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const QStringList names{QStringLiteral("aparencia"), QStringLiteral("servidor"), QStringLiteral("agentes-mcp")};
+    for (int row = 0; row < names.size(); ++row) {
+        view.showSection(row);
+        QTest::qWait(50);
+        QVERIFY(view.grab().save(QStringLiteral("%1/81-secao-%2.png").arg(dir, names.at(row))));
+    }
 }
 
 QTEST_MAIN(TstSettingsView)
