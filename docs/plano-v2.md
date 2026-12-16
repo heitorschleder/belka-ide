@@ -2,7 +2,7 @@
 
 Aprovado em 16/12/2026.
 
-**Andamento (16/12/2026):** fases A, B, C e D entregues; servidor da Belka é o único backend, e o herdr só entra na importação única. Falta limpar os scripts (`scripts/run.sh`, aviso do `BELKA_BACKEND`). Objetivo: a Belka funcionar sem o herdr, para a pessoa abandonar o herdr no terminal. A ideia está em `proximas-features.md` (V2); aqui fica o desenho e a ordem de construção.
+**Andamento (16/12/2026):** fases A, B, C e D entregues; servidor da Belka é o único backend, e o herdr só entra na importação única. Objetivo: a Belka funcionar sem o herdr, para a pessoa abandonar o herdr no terminal. A ideia está em `proximas-features.md` (V2); aqui fica o desenho e a ordem de construção.
 
 ## O que o servidor substitui
 
@@ -71,7 +71,7 @@ Aprovado em 16/12/2026.
 
 **C. Integração.** Janela inicia o servidor; "+" com **Terminal** como primeira opção; aba de terminal sem agente; agente detectado em qualquer aba; Shell local some (todo terminal é do servidor); importar do herdr; tela "servidor parado" no lugar de "herdr não instalado".
 
-**D. Saída do herdr (entregue em 16/12/2026).** `HerdrBackend` removido; a escolha de backend nas Configurações saiu; o herdr só aparece no "Importar do herdr", que lê o snapshot uma vez. Pendente: o passo do herdr em `scripts/run.sh`.
+**D. Saída do herdr (entregue em 16/12/2026).** `HerdrBackend` removido; a escolha de backend nas Configurações saiu; o herdr só aparece no "Importar do herdr", que lê o snapshot uma vez.
 
 ## Decisões (16/12/2026)
 

@@ -1584,7 +1584,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     shellBannerLayout->setContentsMargins(0, 0, 4, 0);
     shellBannerLayout->setSpacing(0);
     auto* shellBannerText = new QLabel(QStringLiteral(
-        "Shell local: o que rodar aqui não aparece no herdr e fecha com a Belka. Para um agente, use o +."));
+        "Shell local: o que rodar aqui não fica no servidor e fecha com a Belka. Para um agente, use o +."));
     shellBannerText->setObjectName(QStringLiteral("shellBannerText"));
     d->shellBannerClose = new QToolButton;
     d->shellBannerClose->setObjectName(QStringLiteral("shellBannerClose"));

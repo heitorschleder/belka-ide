@@ -955,7 +955,7 @@ void MainWindow::showAbout()
     auto* name = new QLabel(QStringLiteral("<b style='font-size:16px'>Belka IDE</b>"));
     name->setAlignment(Qt::AlignCenter);
     layout->addWidget(name);
-    auto* text = makeLabel(QStringLiteral("Agentes de código no herdr e revisão do diff de cada um.\nLicença MIT."), true);
+    auto* text = makeLabel(QStringLiteral("Agentes de código em terminais que sobrevivem à janela, e a revisão do diff de cada um.\nLicença MIT."), true);
     text->setAlignment(Qt::AlignCenter);
     layout->addWidget(text);
     applyDialogFrame(&dialog, DialogSizing::Content);
