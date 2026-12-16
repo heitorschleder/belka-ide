@@ -66,7 +66,10 @@ QStringList wrapText(const QString& text, const QFont& font, qreal width, int ma
     if (wrapped.size() <= maxLines)
         return wrapped;
     QStringList visible = wrapped.mid(0, maxLines - 1);
-    visible.append(QFontMetricsF(font).elidedText(wrapped.mid(maxLines - 1).join(QString()).trimmed(), Qt::ElideRight, width));
+    QStringList rest;
+    for (const QString& line : wrapped.mid(maxLines - 1))
+        rest.append(line.trimmed());
+    visible.append(QFontMetricsF(font).elidedText(rest.join(QLatin1Char(' ')), Qt::ElideRight, width));
     return visible;
 }
 
