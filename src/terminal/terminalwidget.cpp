@@ -353,6 +353,33 @@ struct TerminalWidget::Private {
     QPoint focus;
     bool selecting = false;
     bool hasSelection = false;
+    int mouseMode = VTERM_PROP_MOUSE_NONE;
+    bool altScreen = false;
+
+    void scrollBy(int lines)
+    {
+        scrollOffset = std::clamp(scrollOffset + lines, 0, static_cast<int>(scrollback.size()));
+    }
+
+    void wheelToProgram(int lines, QPoint cell, int mods)
+    {
+        const VTermModifier modifier = static_cast<VTermModifier>(mods);
+        const int button = lines > 0 ? 4 : 5;
+        vterm_mouse_move(vt, cell.y(), cell.x(), modifier);
+        for (int n = lines > 0 ? lines : -lines; n > 0; --n) {
+            vterm_mouse_button(vt, button, true, modifier);
+        }
+        scrollOffset = 0;
+    }
+
+    void arrowsToProgram(int lines)
+    {
+        const VTermKey key = lines > 0 ? VTERM_KEY_UP : VTERM_KEY_DOWN;
+        for (int n = lines > 0 ? lines : -lines; n > 0; --n) {
+            vterm_keyboard_key(vt, key, VTERM_MOD_NONE);
+        }
+        scrollOffset = 0;
+    }
 
     void setCellFont(const QFont& newFont)
     {
@@ -437,6 +464,10 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
                 widget->d->cursorVisible = val->boolean;
                 invalidate(widget, widget->d->scrollOffset,
                            posRect(widget->d->cursor, widget->d->cellW, widget->d->cellH));
+            } else if (prop == VTERM_PROP_MOUSE) {
+                static_cast<TerminalWidget*>(user)->d->mouseMode = val->number;
+            } else if (prop == VTERM_PROP_ALTSCREEN) {
+                static_cast<TerminalWidget*>(user)->d->altScreen = val->boolean;
             }
             return 1;
         },
@@ -478,6 +509,7 @@ TerminalWidget::TerminalWidget(QWidget* parent) : QWidget(parent), d(std::make_u
     vterm_set_utf8(d->vt, 1);
     d->screen = vterm_obtain_screen(d->vt);
     vterm_screen_set_callbacks(d->screen, &callbacks, this);
+    vterm_screen_enable_altscreen(d->screen, 1);
     vterm_screen_reset(d->screen, 1);
 
     VTermState* state = vterm_obtain_state(d->vt);
@@ -657,6 +689,13 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    if ((modifiers & Qt::ShiftModifier) && (key == Qt::Key_PageUp || key == Qt::Key_PageDown)) {
+        d->scrollBy(key == Qt::Key_PageUp ? d->rows : -d->rows);
+        update();
+        event->accept();
+        return;
+    }
+
     const bool wasScrolled = d->scrollOffset != 0;
     d->scrollOffset = 0;
     int mods = modifiersOf(modifiers);
@@ -822,8 +861,15 @@ void TerminalWidget::wheelEvent(QWheelEvent* event)
     d->wheelAccumulator += event->angleDelta().y();
     const int lines = d->wheelAccumulator / kWheelUnitsPerLine;
     d->wheelAccumulator -= lines * kWheelUnitsPerLine;
-    const int maxOffset = static_cast<int>(d->scrollback.size());
-    d->scrollOffset = std::clamp(d->scrollOffset + lines, 0, maxOffset);
+    const bool local = event->modifiers().testFlag(Qt::ShiftModifier);
+    if (lines != 0 && !local && d->mouseMode != VTERM_PROP_MOUSE_NONE) {
+        d->wheelToProgram(lines, cellUnder(event->position(), d->cellW, d->cellH, d->cols, d->rows),
+                          modifiersOf(event->modifiers()));
+    } else if (lines != 0 && !local && d->altScreen) {
+        d->arrowsToProgram(lines);
+    } else {
+        d->scrollBy(lines);
+    }
     update();
     event->accept();
 }
