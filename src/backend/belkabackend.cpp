@@ -236,6 +236,26 @@ void BelkaBackend::closeTerminal(const QString& paneId, Done done)
             });
 }
 
+bool BelkaBackend::supportsSpaceClose() const
+{
+    return true;
+}
+
+void BelkaBackend::closeSpace(const QString& workspaceId, Done done)
+{
+    request(QStringLiteral("space.close"), {{QStringLiteral("spaceId"), workspaceId}},
+            [this, done, workspaceId](const QJsonObject& response) {
+                finish(response, done, workspaceId);
+                if (response.contains(QStringLiteral("error")))
+                    return;
+                removeById(m_state.spaces, workspaceId);
+                m_state.terminals.removeIf(
+                    [&workspaceId](const protocol::Terminal& terminal) { return terminal.spaceId == workspaceId; });
+                rebuildSnapshot();
+                emit snapshotChanged();
+            });
+}
+
 void BelkaBackend::shutdownServer(Done done)
 {
     request(QStringLiteral("server.shutdown"), {},

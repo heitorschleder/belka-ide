@@ -53,6 +53,7 @@ public:
         Q_UNUSED(paneId);
         done(false, {}, QStringLiteral("não suportado por este backend"));
     }
+    virtual bool supportsSpaceClose() const { return false; }
     virtual void closeSpace(const QString& workspaceId, Done done)
     {
         Q_UNUSED(workspaceId);

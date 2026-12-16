@@ -25,6 +25,7 @@ enum class Icon {
     WindowRestore,
     WindowClose,
     Settings,
+    Trash,
 };
 
 QIcon icon(Icon which, const QColor& color, int size = 18);

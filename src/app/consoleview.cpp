@@ -65,6 +65,8 @@ constexpr int kTabDotSize = 12;
 constexpr int kChevronSize = 12;
 constexpr int kChevronInset = 8;
 constexpr int kChevronHit = 28;
+constexpr int kCloseSlot = 22;
+constexpr int kCloseIconSize = 14;
 constexpr int kRowPadding = 10;
 constexpr int kTabStripHeight = 32;
 constexpr int kIdRole = Qt::UserRole;
@@ -95,6 +97,7 @@ QTreeWidgetItem* makeSpaceItem(Parent* parent, const QString& id)
 
 const QColor kIconNeutral(0x9D, 0xA0, 0xA8);
 const QColor kSpaceText(0xDF, 0xE1, 0xE5);
+const QColor kCloseHover(0xB9, 0x53, 0x4F);
 const QString kNoAgentsExpandedKey = QStringLiteral("console/noAgentsExpanded");
 const QString kSidebarCollapsedKey = QStringLiteral("console/sidebarCollapsed");
 const QString kExpandedPrefix = QStringLiteral("console/expanded/");
@@ -348,6 +351,82 @@ int drawRight(QPainter* painter, const QRect& rect, int right, const QFontMetric
     return right - width - gap;
 }
 
+QRect closeSlot(const QRect& row)
+{
+    return QRect(row.right() - kRowPadding - kCloseSlot + 1, row.top(), kCloseSlot, row.height());
+}
+
+class ConsoleTree : public QTreeWidget {
+public:
+    explicit ConsoleTree(QWidget* parent = nullptr) : QTreeWidget(parent) {}
+
+    bool closable = false;
+    QPersistentModelIndex closeHover;
+    std::function<void(QTreeWidgetItem*)> onToggle;
+    std::function<void(QTreeWidgetItem*)> onRename;
+    std::function<void(QTreeWidgetItem*)> onClose;
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton && event->position().x() < kChevronHit && onToggle) {
+            QTreeWidgetItem* item = itemAt(event->position().toPoint());
+            if (item && !item->parent()) {
+                onToggle(item);
+                event->accept();
+                return;
+            }
+        }
+        if (event->button() == Qt::LeftButton && onClose && overCloseIcon(event->position().toPoint())) {
+            onClose(itemAt(event->position().toPoint()));
+            event->accept();
+            return;
+        }
+        QTreeWidget::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        const QPoint pos = event->position().toPoint();
+        const QPersistentModelIndex hovered = overCloseIcon(pos) ? QPersistentModelIndex(indexAt(pos))
+                                                                 : QPersistentModelIndex();
+        if (hovered != closeHover) {
+            closeHover = hovered;
+            viewport()->update();
+        }
+        QTreeWidget::mouseMoveEvent(event);
+    }
+
+    void leaveEvent(QEvent* event) override
+    {
+        if (closeHover.isValid()) {
+            closeHover = QPersistentModelIndex();
+            viewport()->update();
+        }
+        QTreeWidget::leaveEvent(event);
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() == Qt::Key_F2 && onRename && currentItem()) {
+            onRename(currentItem());
+            event->accept();
+            return;
+        }
+        QTreeWidget::keyPressEvent(event);
+    }
+
+private:
+    bool overCloseIcon(const QPoint& pos) const
+    {
+        const QModelIndex index = indexAt(pos);
+        if (!closable || !index.isValid() || kindOf(index.data(kKindRole)) != RowKind::Space)
+            return false;
+        const QRect row = visualRect(index).adjusted(0, gapBefore(index), 0, 0);
+        return closeSlot(row).contains(pos);
+    }
+};
+
 class TreeRowDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -404,6 +483,8 @@ private:
         if (index.model()->hasChildren(index))
             paintChevron(painter, rect, option);
 
+        const bool closable = canClose(option, index);
+        const int padRight = rect.right() - kRowPadding - (closable ? kCloseSlot : 0);
         const int dotLeft = kChevronInset + kChevronSize + kTextGap;
         const int nameLeft = dotLeft + kTabDotSize + kTextGap;
         if (!idle) {
@@ -413,11 +494,16 @@ private:
                               statusGlyph(state));
         }
 
+        const bool revealed = option.state.testFlag(QStyle::State_Selected)
+            || option.state.testFlag(QStyle::State_MouseOver);
+        if (closable && revealed)
+            paintClose(painter, rect, option, index);
+
         const QString name = index.data(kLeadRole).toString();
-        const int avail = rect.right() - kRowPadding - nameLeft;
+        const int avail = padRight - nameLeft;
         const int nameWidth = qMin(nameMetrics.horizontalAdvance(name), avail * 6 / 10);
         int budget = avail - nameWidth;
-        int right = rect.right() - kRowPadding;
+        int right = padRight;
         const QString changes = index.data(kChangesRole).toString();
         const int changesWidth = metrics.horizontalAdvance(changes);
         if (!changes.isEmpty() && changesWidth + kRightGap <= budget) {
@@ -433,6 +519,24 @@ private:
         painter->setPen(idle ? theme::textDim : kSpaceText);
         painter->drawText(QRect(nameLeft, rect.top(), right - nameLeft, rect.height()),
                           Qt::AlignLeft | Qt::AlignVCenter, elided(nameMetrics, name, right - nameLeft));
+    }
+
+    static bool canClose(const QStyleOptionViewItem& option, const QModelIndex& index)
+    {
+        const auto* tree = dynamic_cast<const ConsoleTree*>(option.widget);
+        return tree && tree->closable && kindOf(index.data(kKindRole)) == RowKind::Space;
+    }
+
+    static void paintClose(QPainter* painter, const QRect& rect, const QStyleOptionViewItem& option,
+                           const QModelIndex& index)
+    {
+        const auto* tree = dynamic_cast<const ConsoleTree*>(option.widget);
+        const bool hovered = tree->closeHover == QPersistentModelIndex(index);
+        const QRect slot = closeSlot(rect);
+        const QRect iconRect(slot.center().x() - kCloseIconSize / 2, slot.center().y() - kCloseIconSize / 2,
+                             kCloseIconSize, kCloseIconSize);
+        icons::icon(icons::Icon::Trash, hovered ? kCloseHover : theme::textDim, kCloseIconSize)
+            .paint(painter, iconRect);
     }
 
     static void paintGroup(QPainter* painter, const QRect& rect, const QStyleOptionViewItem& option,
@@ -490,38 +594,6 @@ private:
         painter->drawText(QRect(titleLeft, rect.top(), right - titleLeft, rect.height()),
                           Qt::AlignLeft | Qt::AlignVCenter,
                           elided(metrics, index.data(kLeadRole).toString(), right - titleLeft));
-    }
-};
-
-class ConsoleTree : public QTreeWidget {
-public:
-    explicit ConsoleTree(QWidget* parent = nullptr) : QTreeWidget(parent) {}
-
-    std::function<void(QTreeWidgetItem*)> onToggle;
-    std::function<void(QTreeWidgetItem*)> onRename;
-
-protected:
-    void mousePressEvent(QMouseEvent* event) override
-    {
-        if (event->button() == Qt::LeftButton && event->position().x() < kChevronHit && onToggle) {
-            QTreeWidgetItem* item = itemAt(event->position().toPoint());
-            if (item && !item->parent()) {
-                onToggle(item);
-                event->accept();
-                return;
-            }
-        }
-        QTreeWidget::mousePressEvent(event);
-    }
-
-    void keyPressEvent(QKeyEvent* event) override
-    {
-        if (event->key() == Qt::Key_F2 && onRename && currentItem()) {
-            onRename(currentItem());
-            event->accept();
-            return;
-        }
-        QTreeWidget::keyPressEvent(event);
     }
 };
 
@@ -725,6 +797,39 @@ struct ConsoleView::Private {
                 return ws.id;
         }
         return snapshot.workspaces.isEmpty() ? QString() : snapshot.workspaces.first().id;
+    }
+
+    QStringList spaceOrderInTree() const
+    {
+        QStringList order;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            QTreeWidgetItem* top = tree->topLevelItem(i);
+            if (kindOf(top->data(0, kKindRole)) == RowKind::Space) {
+                order << top->data(0, kIdRole).toString();
+                continue;
+            }
+            if (kindOf(top->data(0, kKindRole)) != RowKind::Group)
+                continue;
+            for (int j = 0; j < top->childCount(); ++j)
+                order << top->child(j)->data(0, kIdRole).toString();
+        }
+        return order;
+    }
+
+    QString neighborSpace(const QStringList& order, const QString& gone) const
+    {
+        const int at = order.indexOf(gone);
+        if (at < 0)
+            return pickWorkspace();
+        for (int i = at - 1; i >= 0; --i) {
+            if (hasWorkspace(order.at(i)))
+                return order.at(i);
+        }
+        for (int i = at + 1; i < order.size(); ++i) {
+            if (hasWorkspace(order.at(i)))
+                return order.at(i);
+        }
+        return pickWorkspace();
     }
 
     QSet<QString> blockedPanes() const
@@ -1079,6 +1184,10 @@ struct ConsoleView::Private {
         if (space && agentBackend && agentBackend->supportsSpaceConfig()) {
             QAction* configure = menu->addAction(QStringLiteral("Configurar space…"));
             QObject::connect(configure, &QAction::triggered, tree, [this, id] { emit q->configureSpaceRequested(id); });
+        }
+        if (space && agentBackend && agentBackend->supportsSpaceClose()) {
+            QAction* close = menu->addAction(QStringLiteral("Fechar space…"));
+            QObject::connect(close, &QAction::triggered, tree, [this, id] { emit q->closeSpaceRequested(id); });
         }
         if (!space && plain()) {
             QAction* close = menu->addAction(QStringLiteral("Fechar terminal"));
@@ -1554,6 +1663,9 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
         if (kind != RowKind::Group)
             p->requestRename(kind == RowKind::Space, item->data(0, kIdRole).toString());
     };
+    d->tree->onClose = [this](QTreeWidgetItem* item) {
+        emit closeSpaceRequested(item->data(0, kIdRole).toString());
+    };
     connect(d->tree, &QWidget::customContextMenuRequested, this,
             [p = d.get()](const QPoint& pos) { p->showMenu(pos); });
     new DoubleClickWatcher(d->tabs, [p = d.get()](const QPoint& pos) {
@@ -1609,6 +1721,7 @@ void ConsoleView::setAttachCommand(std::function<QStringList(const QString& pane
 void ConsoleView::setBackend(backend::AgentBackend* agentBackend)
 {
     d->agentBackend = agentBackend;
+    d->tree->closable = agentBackend && agentBackend->supportsSpaceClose();
     if (agentBackend) {
         d->attachCommand = [agentBackend](const QString& pane) { return agentBackend->attachCommand(pane); };
     }
@@ -1618,11 +1731,14 @@ void ConsoleView::setBackend(backend::AgentBackend* agentBackend)
 void ConsoleView::setSnapshot(const herdr::Snapshot& snapshot)
 {
     const QSet<QString> blockedBefore = d->blockedPanes();
+    const QStringList spacesBefore = d->spaceOrderInTree();
     d->snapshot = snapshot;
     d->dropVanishedViews();
     d->expandNewlyBlocked(blockedBefore);
 
-    const QString ws = d->hasWorkspace(d->workspaceId) ? d->workspaceId : d->pickWorkspace();
+    const QString ws = d->hasWorkspace(d->workspaceId)
+        ? d->workspaceId
+        : d->neighborSpace(spacesBefore, d->workspaceId);
     d->moveTo(ws, d->paneAfterSnapshot(ws));
 }
 

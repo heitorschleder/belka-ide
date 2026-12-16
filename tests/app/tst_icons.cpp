@@ -30,7 +30,7 @@ void TstIcons::everyIconRenders()
         Icon::Branch,          Icon::Search,          Icon::ArrowUp,        Icon::ArrowDown,
         Icon::ArrowLeft,       Icon::ArrowRight,      Icon::Check,          Icon::SidebarCollapse,
         Icon::SidebarExpand,   Icon::WindowMinimize,  Icon::WindowMaximize, Icon::WindowRestore,
-        Icon::WindowClose,
+        Icon::WindowClose,     Icon::Trash,
     };
     for (const Icon which : all) {
         const QIcon icon = belka::app::icons::icon(which, Qt::white, 18);
