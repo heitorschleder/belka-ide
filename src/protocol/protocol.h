@@ -44,6 +44,13 @@ struct Terminal {
 
 inline constexpr auto kGeneralBoard = "general";
 
+inline constexpr int kNoteWidth = 220;
+inline constexpr int kNoteHeight = 160;
+inline constexpr int kNoteGap = 20;
+inline constexpr int kBoardMargin = 24;
+inline constexpr int kBoardColumns = 6;
+inline constexpr int kBoardRows = 50;
+
 struct Note {
     QString id;
     QString boardId;

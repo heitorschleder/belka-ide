@@ -11,6 +11,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocalSocket>
+#include <QPoint>
+#include <QRect>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -224,6 +226,21 @@ QJsonObject createNoteOn(TestClient& client, const QString& boardId, const QStri
                                    {{QStringLiteral("boardId"), boardId}, {QStringLiteral("title"), title}}));
 }
 
+QJsonObject createNoteAt(TestClient& client, const QString& boardId, const QString& title, int x, int y)
+{
+    return resultOf(client.request(QStringLiteral("note.create"),
+                                   {{QStringLiteral("boardId"), boardId},
+                                    {QStringLiteral("title"), title},
+                                    {QStringLiteral("x"), x},
+                                    {QStringLiteral("y"), y}}));
+}
+
+QRect rectOf(const QJsonObject& note)
+{
+    return QRect(note.value(QStringLiteral("x")).toInt(), note.value(QStringLiteral("y")).toInt(),
+                 protocol::kNoteWidth, protocol::kNoteHeight);
+}
+
 bool sawEvent(const TestClient& client, const QString& name, const QString& key, const QString& id)
 {
     for (const QJsonObject& event : client.events()) {
@@ -264,6 +281,10 @@ private slots:
     void closeSpaceDeletesItsNotes();
     void identifiedAgentWritesOnlyItsBoardAndGeneralWhenAllowed();
     void identifiedAgentReceivesOnlyItsBoardNoteEvents();
+    void noteWithoutPositionTakesFreeSlot();
+    void noteWithoutPositionSkipsOccupiedSlot();
+    void explicitNotePositionIsKept();
+    void noteWithoutPositionIgnoresOtherBoards();
 };
 
 void TstServer::initTestCase()
@@ -910,6 +931,55 @@ void TstServer::identifiedAgentReceivesOnlyItsBoardNoteEvents()
     QVERIFY(control.request(QStringLiteral("note.done"), {{QStringLiteral("noteId"), noteA}}).contains(QStringLiteral("result")));
     QVERIFY(waitUntil([&] { return sawEvent(agent, QStringLiteral("note.done"), QStringLiteral("noteId"), noteA); }));
     QVERIFY(!sawEvent(agent, QStringLiteral("note.done"), QStringLiteral("noteId"), noteB));
+}
+
+void TstServer::noteWithoutPositionTakesFreeSlot()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+
+    const QJsonObject first = createNoteOn(client, space, QStringLiteral("um"));
+    const QJsonObject second = createNoteOn(client, space, QStringLiteral("dois"));
+    const QJsonObject third = createNoteOn(client, space, QStringLiteral("tres"));
+    QCOMPARE(rectOf(first).topLeft(), QPoint(24, 24));
+    QVERIFY(!rectOf(first).intersects(rectOf(second)));
+    QVERIFY(!rectOf(first).intersects(rectOf(third)));
+    QVERIFY(!rectOf(second).intersects(rectOf(third)));
+}
+
+void TstServer::noteWithoutPositionSkipsOccupiedSlot()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+
+    createNoteAt(client, space, QStringLiteral("ocupa"), 24, 24);
+    const QJsonObject next = createNoteOn(client, space, QStringLiteral("livre"));
+    QCOMPARE(rectOf(next).topLeft(), QPoint(264, 24));
+}
+
+void TstServer::explicitNotePositionIsKept()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+
+    const QJsonObject origin = createNoteAt(client, space, QStringLiteral("origem"), 0, 0);
+    QCOMPARE(origin.value(QStringLiteral("x")).toInt(), 0);
+    QCOMPARE(origin.value(QStringLiteral("y")).toInt(), 0);
+}
+
+void TstServer::noteWithoutPositionIgnoresOtherBoards()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString spaceA = createSpace(client, harness);
+    const QString spaceB = createSpace(client, harness);
+
+    createNoteAt(client, spaceB, QStringLiteral("de outro quadro"), 24, 24);
+    const QJsonObject here = createNoteOn(client, spaceA, QStringLiteral("aqui"));
+    QCOMPARE(rectOf(here).topLeft(), QPoint(24, 24));
 }
 
 QTEST_GUILESS_MAIN(TstServer)
