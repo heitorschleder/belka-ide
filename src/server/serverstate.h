@@ -99,6 +99,11 @@ public:
     QString activityTerminal(const QString& activityId) const;
     QString activityUndoTerminal(const QString& undoToken) const;
 
+    Result<QList<protocol::AgentWorktree>> listAgentWorktrees(const QString& spaceId) const;
+    Result<QList<protocol::AgentWorktree>> setAgentWorktree(const QString& terminalId, const QString& path,
+                                                            const QString& base);
+    Result<QList<protocol::AgentWorktree>> clearAgentWorktree(const QString& terminalId, const QString& path);
+
     Result<protocol::Terminal> findTerminal(const QString& terminalId) const;
     Result<protocol::Terminal> terminalByToken(const QString& token) const;
     TerminalSession* liveSession(const QString& terminalId) const;
@@ -119,6 +124,7 @@ signals:
     void noteChanged(const QJsonObject& data);
     void activityChanged(const QJsonObject& data);
     void activityRemoved(const QJsonObject& data);
+    void agentWorktreesChanged(const QJsonObject& data);
 
 private:
     struct Entry {

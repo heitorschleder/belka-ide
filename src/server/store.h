@@ -53,6 +53,13 @@ public:
     bool deleteActivitiesOfTerminal(const QString& terminalId);
     bool deleteActivitiesOfSpace(const QString& spaceId);
 
+    QList<protocol::AgentWorktree> loadAgentWorktrees(const QString& terminalId) const;
+    QList<protocol::AgentWorktree> loadAgentWorktreesOfSpace(const QString& spaceId) const;
+    bool saveAgentWorktree(const protocol::AgentWorktree& worktree);
+    bool deleteAgentWorktree(const QString& terminalId, const QString& path);
+    bool deleteAgentWorktreesOfTerminal(const QString& terminalId);
+    bool deleteAgentWorktreesOfSpace(const QString& spaceId);
+
 private:
     bool open(const QString& path);
     bool createSchema();

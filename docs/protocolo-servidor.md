@@ -93,6 +93,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `note.created`, `note.updated` | `Note` (também o `note.created` do desfazer) |
 | `note.done` | `{ "noteId", "boardId", "title", "byTerminalId" }`; `byTerminalId` vazio quando foi a janela |
 | `note.changed` | `Note`; um por post-it cuja posição na fila mudou (ver *Fila*) |
+| `worktree.changed` | `{ "spaceId" }`; ver *Worktrees dos agentes* |
 
 O cliente faz um `state.snapshot` ao conectar e depois aplica os eventos.
 
@@ -184,6 +185,25 @@ Activity { "id": "a1", "terminalId": "t1", "spaceId": "s1", "text": "texto", "au
 - Escopo, para conexão identificada: só o próprio terminal. Outro `terminalId` em `activity.create`, ou atividade de outro terminal em `start`, `done`, `delete` ou `undo` → `forbidden`; `activity.list` de outro space → `forbidden`. Eventos `activity.*` chegam só ao terminal dono. A janela tem acesso total; `author` é o terminal identificado ou `user`.
 - `terminal.close` apaga as atividades do terminal (sem evento próprio; o `terminal.closed` já avisa). `space.close` apaga as do space.
 
+## Worktrees dos agentes
+
+Decidido em 16/12/2026. O agente informa pelo MCP a worktree em que trabalha (`set_worktree`) e tira quando termina (`clear_worktree`). Fica no servidor e sobrevive à janela; fechar o terminal apaga as worktrees dele, e fechar o space apaga as do space.
+
+| Método | Parâmetros | Resposta |
+|---|---|---|
+| `worktree.list` | `{ "spaceId" }` | `{ "worktrees": [AgentWorktree] }`; conexão identificada recebe só o próprio space |
+| `worktree.set` | `{ "terminalId", "path", "base"? }` | `{ "worktrees": [...] }` do terminal; `path` tem de ser absoluto e um repositório git (`bad_request` se não for); repetir o mesmo `path` atualiza a `base` |
+| `worktree.clear` | `{ "terminalId", "path" }` | `{ "worktrees": [...] }` do terminal; `not_found` se a worktree não estava informada |
+
+Evento: `worktree.changed` com `{ "spaceId" }` a cada mudança, inclusive na limpeza de terminal e space.
+
+```
+AgentWorktree { "terminalId": "t1", "spaceId": "s1", "path": "/caminho/canonico", "base": "main", "createdAt": "ISO" }
+```
+
+- `path` vai guardado no caminho canônico. `base` vazio quer dizer que a janela descobre a base como hoje.
+- Escopo, para conexão identificada: `set` e `clear` só no próprio terminal (outro `terminalId` → `forbidden`); `list` só do próprio space. A janela tem acesso total.
+
 ## Hooks
 
 - Todo terminal recebe no ambiente `BELKA_TERMINAL_ID=t3`, `BELKA_TERMINAL_TOKEN` e `BELKA_SOCKET_PATH`.
@@ -192,4 +212,4 @@ Activity { "id": "a1", "terminalId": "t1", "spaceId": "s1", "text": "texto", "au
 
 ## Persistência
 
-SQLite em `~/.local/share/belka/belka.db` (macOS: `~/Library/Application Support/belka/belka.db`), modo WAL. `BELKA_DATA_DIR` sobrepõe (testes). Tabelas: `meta(key, value)` com `schema_version` e contadores de id; `spaces(id, name, cwd, worktree_patterns_json, ord)`; `terminals(id, space_id, name, cwd, command_json, agent, agent_session, ord, can_write_general)`; `notes(id, board_id, title, body, color, tags_json, author, assignee, links_json, x, y, created_at, updated_at)`; `activities(id, terminal_id, space_id, text, author, current, created_at, updated_at)`. A coluna `can_write_general` entra por migração ao subir (padrão 0). Ao subir, o servidor recria os spaces e lista os terminais do banco como `alive: false`; a janela oferece reabrir e, para agente com `agentSession`, retomar com `claude --resume <sessão>`.
+SQLite em `~/.local/share/belka/belka.db` (macOS: `~/Library/Application Support/belka/belka.db`), modo WAL. `BELKA_DATA_DIR` sobrepõe (testes). Tabelas: `meta(key, value)` com `schema_version` e contadores de id; `spaces(id, name, cwd, worktree_patterns_json, ord)`; `terminals(id, space_id, name, cwd, command_json, agent, agent_session, ord, can_write_general)`; `notes(id, board_id, title, body, color, tags_json, author, assignee, links_json, x, y, created_at, updated_at)`; `activities(id, terminal_id, space_id, text, author, current, created_at, updated_at)`; `agent_worktrees(terminal_id, space_id, path, base, created_at)`, com chave `terminal_id` + `path`. A coluna `can_write_general` entra por migração ao subir (padrão 0). Ao subir, o servidor recria os spaces e lista os terminais do banco como `alive: false`; a janela oferece reabrir e, para agente com `agentSession`, retomar com `claude --resume <sessão>`.

@@ -12,8 +12,12 @@ namespace belka::server {
 
 namespace {
 
-constexpr auto kSchemaVersion = "2";
-constexpr auto kPreviousSchemaVersion = "1";
+constexpr auto kSchemaVersion = "3";
+
+bool upgradableSchemaVersion(const QString& version)
+{
+    return version == QLatin1String("1") || version == QLatin1String("2");
+}
 
 QString commandToJson(const QStringList& command)
 {
@@ -62,6 +66,19 @@ protocol::Activity activityFromQuery(const QSqlQuery& query)
     activity.createdAt = query.value(6).toString();
     activity.updatedAt = query.value(7).toString();
     return activity;
+}
+
+constexpr auto kWorktreeColumns = "terminal_id, space_id, path, base, created_at";
+
+protocol::AgentWorktree worktreeFromQuery(const QSqlQuery& query)
+{
+    protocol::AgentWorktree worktree;
+    worktree.terminalId = query.value(0).toString();
+    worktree.spaceId = query.value(1).toString();
+    worktree.path = query.value(2).toString();
+    worktree.base = query.value(3).toString();
+    worktree.createdAt = query.value(4).toString();
+    return worktree;
 }
 
 }
@@ -379,6 +396,76 @@ bool Store::deleteActivitiesOfSpace(const QString& spaceId)
     return query.exec();
 }
 
+QList<protocol::AgentWorktree> Store::loadAgentWorktrees(const QString& terminalId) const
+{
+    QList<protocol::AgentWorktree> worktrees;
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT %1 FROM agent_worktrees WHERE terminal_id = ? ORDER BY created_at, path")
+                      .arg(QLatin1String(kWorktreeColumns)));
+    query.addBindValue(terminalId);
+    if (!query.exec()) {
+        return worktrees;
+    }
+    while (query.next()) {
+        worktrees.append(worktreeFromQuery(query));
+    }
+    return worktrees;
+}
+
+QList<protocol::AgentWorktree> Store::loadAgentWorktreesOfSpace(const QString& spaceId) const
+{
+    QList<protocol::AgentWorktree> worktrees;
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT %1 FROM agent_worktrees WHERE space_id = ? ORDER BY created_at, path")
+                      .arg(QLatin1String(kWorktreeColumns)));
+    query.addBindValue(spaceId);
+    if (!query.exec()) {
+        return worktrees;
+    }
+    while (query.next()) {
+        worktrees.append(worktreeFromQuery(query));
+    }
+    return worktrees;
+}
+
+bool Store::saveAgentWorktree(const protocol::AgentWorktree& worktree)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("INSERT OR REPLACE INTO agent_worktrees (terminal_id, space_id, path, base, created_at) "
+                                 "VALUES (?, ?, ?, ?, ?)"));
+    query.addBindValue(worktree.terminalId);
+    query.addBindValue(worktree.spaceId);
+    query.addBindValue(worktree.path);
+    query.addBindValue(nonNull(worktree.base));
+    query.addBindValue(nonNull(worktree.createdAt));
+    return query.exec();
+}
+
+bool Store::deleteAgentWorktree(const QString& terminalId, const QString& path)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM agent_worktrees WHERE terminal_id = ? AND path = ?"));
+    query.addBindValue(terminalId);
+    query.addBindValue(path);
+    return query.exec();
+}
+
+bool Store::deleteAgentWorktreesOfTerminal(const QString& terminalId)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM agent_worktrees WHERE terminal_id = ?"));
+    query.addBindValue(terminalId);
+    return query.exec();
+}
+
+bool Store::deleteAgentWorktreesOfSpace(const QString& spaceId)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM agent_worktrees WHERE space_id = ?"));
+    query.addBindValue(spaceId);
+    return query.exec();
+}
+
 bool Store::open(const QString& path)
 {
     QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
@@ -416,6 +503,10 @@ bool Store::createSchema()
                        "current INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS activities_space ON activities (space_id)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS activities_terminal ON activities (terminal_id)"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS agent_worktrees (terminal_id TEXT NOT NULL, space_id TEXT NOT NULL, "
+                       "path TEXT NOT NULL, base TEXT NOT NULL, created_at TEXT NOT NULL, "
+                       "PRIMARY KEY (terminal_id, path))"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS agent_worktrees_space ON agent_worktrees (space_id)"),
     };
     for (const QString& statement : statements) {
         if (!query.exec(statement)) {
@@ -444,7 +535,7 @@ bool Store::createSchema()
         return false;
     }
     const QString version = query.value(0).toString();
-    if (version == QLatin1String(kPreviousSchemaVersion)) {
+    if (upgradableSchemaVersion(version)) {
         query.prepare(QStringLiteral("UPDATE meta SET value = ? WHERE key = 'schema_version'"));
         query.addBindValue(QLatin1String(kSchemaVersion));
         if (!query.exec()) {
