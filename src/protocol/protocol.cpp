@@ -73,7 +73,8 @@ QJsonObject toJson(const Terminal& terminal)
             {QStringLiteral("status"), statusToString(terminal.status)},
             {QStringLiteral("agentSession"), orNull(terminal.agentSession)},
             {QStringLiteral("title"), terminal.title},
-            {QStringLiteral("order"), terminal.order}};
+            {QStringLiteral("order"), terminal.order},
+            {QStringLiteral("canWriteGeneral"), terminal.canWriteGeneral}};
 }
 
 QJsonObject toJson(const Snapshot& snapshot)
@@ -126,6 +127,7 @@ std::optional<Terminal> terminalFromJson(const QJsonObject& object)
     terminal.agentSession = object.value(QStringLiteral("agentSession")).toString();
     terminal.title = object.value(QStringLiteral("title")).toString();
     terminal.order = object.value(QStringLiteral("order")).toInt();
+    terminal.canWriteGeneral = object.value(QStringLiteral("canWriteGeneral")).toBool(false);
     return terminal;
 }
 
