@@ -3,6 +3,7 @@
 #include "app/theme.h"
 #include "diff/chunkminimap.h"
 #include "diff/codehighlighter.h"
+#include "diff/textdocument.h"
 #include "diff/worddiff.h"
 
 #include <QColor>
@@ -363,7 +364,6 @@ struct UnifiedDiffView::Private {
     int currentChunk = -1;
     DiffEditor* editor = nullptr;
     UnifiedGutter* gutter = nullptr;
-    CodeHighlighter* highlighter = nullptr;
     ChunkOverlay* overlay = nullptr;
     ChunkMinimap* minimap = nullptr;
 
@@ -448,14 +448,11 @@ void UnifiedDiffView::Private::refresh()
     for (const Row& row : rows) {
         texts.append(row.text);
     }
-    editor->setPlainText(texts.join(QLatin1Char('\n')));
-    QTextCursor cursor(editor->document());
-    cursor.select(QTextCursor::Document);
     QTextBlockFormat format;
     format.setLineHeight(kLineHeightPercent, QTextBlockFormat::ProportionalHeight);
-    cursor.mergeBlockFormat(format);
-    delete highlighter;
-    highlighter = new CodeHighlighter(editor->document(), languageForFile(document.rightTitle));
+    const QString text = texts.join(QLatin1Char('\n'));
+    setDocumentText(editor->document(), text, format);
+    applySyntaxFormats(editor->document(), text, languageForFile(document.rightTitle));
     gutter->updateLayout(static_cast<int>(qMax(document.leftLines.size(), document.rightLines.size())));
     applyHighlights();
     editor->verticalScrollBar()->setValue(0);

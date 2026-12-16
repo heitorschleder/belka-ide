@@ -207,12 +207,17 @@ void MainWindow::showTool(Tool tool)
 {
     if (tool == Tool::Settings && m_tool != Tool::Settings)
         m_toolBeforeSettings = m_tool;
+    const bool gitOpened = tool == Tool::Git && m_tool != Tool::Git;
     m_tool = tool;
     const int index = static_cast<int>(tool);
     m_tools->setCurrentIndex(index);
     m_rail->setCurrent(static_cast<ToolRail::Tool>(index));
     m_activity->setActive(tool == Tool::Activity);
     m_board->setActive(tool == Tool::Board);
+    if (gitOpened) {
+        m_scannedAt.clear();
+        scanWorktrees();
+    }
 }
 
 QString MainWindow::connectionText(bool connected) const
@@ -409,17 +414,21 @@ void MainWindow::scanWorktrees()
 {
     const QString workspaceId = m_console->currentWorkspaceId();
     QList<git::ScanRequest> requests;
-    m_scanKeys.clear();
+    QSet<QString> keys;
     for (auto it = m_agentWorktrees.constBegin(); it != m_agentWorktrees.constEnd(); ++it) {
         const bool visible = it.key() == workspaceId;
         for (const protocol::AgentWorktree& worktree : it.value()) {
-            if (m_scanKeys.contains(worktree.path))
+            if (keys.contains(worktree.path))
                 continue;
-            m_scanKeys.insert(worktree.path);
+            keys.insert(worktree.path);
             if (isScanDue(worktree.path, visible))
                 requests.append({worktree.path, worktree.path, worktree.base});
         }
     }
+    const bool keysChanged = keys != m_scanKeys;
+    if (m_tool != Tool::Git && !keysChanged)
+        return;
+    m_scanKeys = std::move(keys);
     for (auto it = m_worktrees.begin(); it != m_worktrees.end();) {
         if (m_scanKeys.contains(it.key())) {
             ++it;

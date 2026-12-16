@@ -8,7 +8,9 @@
 #include <QImage>
 #include <QSignalSpy>
 #include <QTextBlock>
+#include <QTextBlockFormat>
 #include <QTextEdit>
+#include <QTextLayout>
 #include <QTest>
 
 using belka::diff::ChunkMinimap;
@@ -28,6 +30,7 @@ private slots:
     void survivesShowAndGoToChunk();
     void fontChangeWidensNumberGutter();
     void lineHeightIsCompact();
+    void lineHeightAndSyntaxSurviveRefresh();
     void addedLinesFillBackgroundWithoutGaps();
     void minimapClickScrollsToLine();
 
@@ -168,6 +171,35 @@ void tst_UnifiedDiffView::lineHeightIsCompact()
                              ->blockBoundingRect(editor->document()->firstBlock()).height();
 
     QVERIFY(height <= 1.2 * QFontMetrics(editor->font()).lineSpacing());
+}
+
+void tst_UnifiedDiffView::lineHeightAndSyntaxSurviveRefresh()
+{
+    DiffDocument doc;
+    doc.leftTitle = QStringLiteral("a.cpp");
+    doc.rightTitle = QStringLiteral("a.cpp");
+    doc.leftLines = {QStringLiteral("int a = 1;")};
+    doc.rightLines = {QStringLiteral("int a = 2;")};
+    Chunk chunk;
+    chunk.leftCount = 1;
+    chunk.rightCount = 1;
+    doc.chunks.append(chunk);
+
+    UnifiedDiffView view;
+    view.resize(600, 400);
+    view.setDocument(doc);
+    view.show();
+
+    QTextEdit* editor = view.findChild<QTextEdit*>(QStringLiteral("diffEditor"));
+    QVERIFY(editor);
+    const QTextBlock block = editor->document()->firstBlock();
+    QCOMPARE(block.blockFormat().lineHeightType(), QTextBlockFormat::ProportionalHeight);
+    QCOMPARE(block.blockFormat().lineHeight(), 115.0);
+    bool keywordColored = false;
+    for (const QTextLayout::FormatRange& range : block.layout()->formats()) {
+        keywordColored = keywordColored || (range.start <= 0 && range.start + range.length > 0);
+    }
+    QVERIFY(keywordColored);
 }
 
 void tst_UnifiedDiffView::addedLinesFillBackgroundWithoutGaps()
