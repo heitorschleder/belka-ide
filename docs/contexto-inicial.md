@@ -13,6 +13,17 @@ Uma IDE leve, em Qt 6 e C++, que junta duas coisas usadas hoje em ferramentas se
 
 O problema que resolve: acompanhar vários agentes no herdr é bom, mas revisar o que cada um produziu obriga a sair para o VS Code ou para o PR no GitHub. A Belka IDE mantém as duas coisas na mesma janela.
 
+## Posicionamento
+
+Combinado em 16/12/2026. Já existem ferramentas parecidas (Conductor, Crystal, Vibe Kanban, Sculptor, e os editores grandes com agentes). A Belka não quer nascer morta por isso, e aposta no que é difícil de copiar:
+
+1. **Agentes que sobrevivem à janela** (herdr hoje, servidor próprio na V2): fechar a IDE não derruba nenhuma sessão.
+2. **Nativa e leve, Linux primeiro** (com macOS): sem Electron; o concorrente mais parecido é só Mac.
+3. **Revisão séria no padrão IntelliJ**: diff lado a lado, revisão por agente e worktree, comentário enviado ao agente ou ao PR.
+4. **Agnóstica ao agente** (MCP na V3, detecção extensível).
+
+Critério de sucesso: ser a ferramenta que o autor usa todo dia no lugar do herdr e do editor. Se outras pessoas chegarem, que seja por isso.
+
 ## Decisões
 
 1. **Nome: Belka IDE.** Belka foi a cachorrinha que foi à órbita com a Strelka em agosto de 1960 e voltou viva, as primeiras a voltar da órbita. A metáfora: os agentes saem para trabalhar e voltam com o resultado para revisão. Nome conferido no GitHub em 15/12/2026: nenhum projeto "Belka IDE"; com "Belka" só projetos pequenos. Registro de marca e domínio **não** foram conferidos.
