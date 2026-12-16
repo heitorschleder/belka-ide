@@ -3,6 +3,7 @@
 #include "protocol/protocol.h"
 #include "server/store.h"
 
+#include <QByteArray>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
@@ -62,6 +63,7 @@ public:
     Result<Empty> report(const QString& terminalId, const QString& status, const QString& agentSession);
 
     Result<protocol::Terminal> findTerminal(const QString& terminalId) const;
+    Result<protocol::Terminal> terminalByToken(const QString& token) const;
     TerminalSession* liveSession(const QString& terminalId) const;
 
     void shutdown();
@@ -80,9 +82,10 @@ private:
         protocol::Terminal terminal;
         QStringList command;
         TerminalSession* session = nullptr;
+        QByteArray token;
     };
 
-    TerminalSession* launch(const protocol::Terminal& terminal, const QStringList& command);
+    TerminalSession* launch(const protocol::Terminal& terminal, const QStringList& command, const QByteArray& token);
     void retire(TerminalSession* session);
     bool persist(const Entry& entry);
     void onStatusChanged(const QString& terminalId, TerminalSession* session, const QString& agent,

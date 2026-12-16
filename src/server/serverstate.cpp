@@ -4,6 +4,7 @@
 #include "server/terminalsession.h"
 
 #include <QFileInfo>
+#include <QRandomGenerator>
 #include <QTimer>
 
 #include <algorithm>
@@ -18,6 +19,27 @@ constexpr int kCloseGraceMs = 2000;
 bool validSize(int cols, int rows)
 {
     return cols >= 1 && cols <= kMaxTerminalSize && rows >= 1 && rows <= kMaxTerminalSize;
+}
+
+QByteArray newToken()
+{
+    QByteArray bytes(32, Qt::Uninitialized);
+    for (char& byte : bytes) {
+        byte = static_cast<char>(QRandomGenerator::system()->generate() & 0xFF);
+    }
+    return bytes.toHex();
+}
+
+bool sameToken(const QByteArray& expected, const QByteArray& candidate)
+{
+    if (expected.size() != candidate.size()) {
+        return false;
+    }
+    unsigned char difference = 0;
+    for (qsizetype i = 0; i < expected.size(); ++i) {
+        difference |= static_cast<unsigned char>(expected.at(i) ^ candidate.at(i));
+    }
+    return difference == 0;
 }
 
 QString defaultShell()
@@ -49,7 +71,7 @@ ServerState::ServerState(const QString& dataDir, const QString& socketPath, QObj
         m_spaces.insert(space.id, space);
     }
     for (const StoredTerminal& stored : m_store->loadTerminals()) {
-        m_terminals.insert(stored.terminal.id, Entry {stored.terminal, stored.command, nullptr});
+        m_terminals.insert(stored.terminal.id, Entry {stored.terminal, stored.command, nullptr, {}});
     }
     m_ready = true;
     log(QStringLiteral("estado carregado: %1 spaces, %2 terminais").arg(m_spaces.size()).arg(m_terminals.size()));
@@ -194,7 +216,8 @@ Result<protocol::Terminal> ServerState::createTerminal(const QString& spaceId, c
     if (!m_store->saveTerminal({entry.terminal, entry.command})) {
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
     }
-    entry.session = launch(entry.terminal, argv);
+    entry.token = newToken();
+    entry.session = launch(entry.terminal, argv, entry.token);
     if (!entry.session) {
         m_store->deleteTerminal(entry.terminal.id);
         return R::failure(QStringLiteral("spawn_failed"), QStringLiteral("não foi possível abrir o terminal"));
@@ -233,11 +256,12 @@ Result<Empty> ServerState::closeTerminal(const QString& terminalId)
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
     }
     TerminalSession* session = it->session;
+    const QString spaceId = it->terminal.spaceId;
     m_terminals.remove(terminalId);
     if (session) {
         retire(session);
     }
-    emit terminalClosed(QJsonObject {{QStringLiteral("terminalId"), terminalId}});
+    emit terminalClosed(QJsonObject {{QStringLiteral("terminalId"), terminalId}, {QStringLiteral("spaceId"), spaceId}});
     return R::success(Empty {});
 }
 
@@ -282,11 +306,13 @@ Result<protocol::Terminal> ServerState::restartTerminal(const QString& terminalI
     protocol::Terminal next = it->terminal;
     next.cols = cols;
     next.rows = rows;
-    TerminalSession* session = launch(next, command);
+    const QByteArray token = newToken();
+    TerminalSession* session = launch(next, command, token);
     if (!session) {
         return R::failure(QStringLiteral("spawn_failed"), QStringLiteral("não foi possível abrir o terminal"));
     }
     it->session = session;
+    it->token = token;
     it->terminal = next;
     it->terminal.alive = true;
     it->terminal.exitCode.reset();
@@ -363,6 +389,24 @@ Result<protocol::Terminal> ServerState::findTerminal(const QString& terminalId) 
     return R::success(it->terminal);
 }
 
+Result<protocol::Terminal> ServerState::terminalByToken(const QString& token) const
+{
+    using R = Result<protocol::Terminal>;
+    const QByteArray candidate = token.toUtf8();
+    const protocol::Terminal* match = nullptr;
+    if (!candidate.isEmpty()) {
+        for (const Entry& entry : m_terminals) {
+            if (sameToken(entry.token, candidate)) {
+                match = &entry.terminal;
+            }
+        }
+    }
+    if (!match) {
+        return R::failure(QStringLiteral("forbidden"), QStringLiteral("token inválido"));
+    }
+    return R::success(*match);
+}
+
 TerminalSession* ServerState::liveSession(const QString& terminalId) const
 {
     const auto it = m_terminals.constFind(terminalId);
@@ -378,11 +422,13 @@ void ServerState::shutdown()
             it->session->deleteLater();
             it->session = nullptr;
             it->terminal.alive = false;
+            it->token.clear();
         }
     }
 }
 
-TerminalSession* ServerState::launch(const protocol::Terminal& terminal, const QStringList& command)
+TerminalSession* ServerState::launch(const protocol::Terminal& terminal, const QStringList& command,
+                                     const QByteArray& token)
 {
     const QString terminalId = terminal.id;
     auto* session = new TerminalSession(this);
@@ -396,7 +442,8 @@ TerminalSession* ServerState::launch(const protocol::Terminal& terminal, const Q
             [this, terminalId, session](const QString& title) { onTitleChanged(terminalId, session, title); });
 
     const QStringList environment {QStringLiteral("BELKA_TERMINAL_ID=") + terminalId,
-                                   QStringLiteral("BELKA_SOCKET_PATH=") + m_socketPath};
+                                   QStringLiteral("BELKA_SOCKET_PATH=") + m_socketPath,
+                                   QStringLiteral("BELKA_TERMINAL_TOKEN=") + QString::fromLatin1(token)};
     if (!session->start(command, terminal.cwd, QSize(terminal.cols, terminal.rows), environment)) {
         delete session;
         log(QStringLiteral("falha ao abrir terminal %1").arg(terminalId));
@@ -455,6 +502,7 @@ void ServerState::onExited(const QString& terminalId, TerminalSession* session, 
     auto it = m_terminals.find(terminalId);
     if (it != m_terminals.end() && it->session == session) {
         it->session = nullptr;
+        it->token.clear();
         it->terminal.alive = false;
         it->terminal.exitCode = exitCode;
         it->terminal.status = protocol::Status::Unknown;

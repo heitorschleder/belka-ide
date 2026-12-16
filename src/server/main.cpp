@@ -22,6 +22,29 @@ int printError(const QString& message)
     return 1;
 }
 
+QString requestOver(QLocalSocket& socket, const QJsonObject& request, QJsonObject* reply)
+{
+    socket.write(protocol::encodeLine(request));
+    QByteArray buffer;
+    while (!buffer.contains('\n')) {
+        if (!socket.waitForReadyRead(2000)) {
+            break;
+        }
+        buffer.append(socket.readAll());
+    }
+    const qsizetype newline = buffer.indexOf('\n');
+    if (newline < 0) {
+        return QStringLiteral("servidor não respondeu");
+    }
+    *reply = QJsonDocument::fromJson(buffer.left(newline)).object();
+    return {};
+}
+
+QString errorMessageOf(const QJsonObject& reply)
+{
+    return reply.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
+}
+
 int runReport(const QStringList& arguments)
 {
     QString status;
@@ -40,9 +63,9 @@ int runReport(const QStringList& arguments)
     if (!statuses.contains(status)) {
         return printError(QStringLiteral("uso: belka-server report --status idle|working|blocked|done [--session ID]"));
     }
-    const QString terminalId = qEnvironmentVariable("BELKA_TERMINAL_ID");
-    if (terminalId.isEmpty()) {
-        return printError(QStringLiteral("BELKA_TERMINAL_ID ausente: não está num terminal do belka"));
+    const QString token = qEnvironmentVariable("BELKA_TERMINAL_TOKEN");
+    if (token.isEmpty()) {
+        return printError(QStringLiteral("BELKA_TERMINAL_TOKEN ausente: não está num terminal do belka"));
     }
 
     QLocalSocket socket;
@@ -50,28 +73,33 @@ int runReport(const QStringList& arguments)
     if (!socket.waitForConnected(2000)) {
         return printError(QStringLiteral("servidor não responde"));
     }
+    QJsonObject reply;
+    QString error = requestOver(socket, {{QStringLiteral("id"), 1},
+                                         {QStringLiteral("method"), QStringLiteral("session.identify")},
+                                         {QStringLiteral("params"), QJsonObject {{QStringLiteral("token"), token}}}},
+                                &reply);
+    if (!error.isEmpty()) {
+        return printError(error);
+    }
+    if (reply.contains(QStringLiteral("error"))) {
+        return printError(errorMessageOf(reply));
+    }
+    const QJsonObject identified = reply.value(QStringLiteral("result")).toObject();
+    const QString terminalId = identified.value(QStringLiteral("terminalId")).toString();
+
     QJsonObject params {{QStringLiteral("terminalId"), terminalId}, {QStringLiteral("status"), status}};
     if (!agentSession.isEmpty()) {
         params.insert(QStringLiteral("agentSession"), agentSession);
     }
-    socket.write(protocol::encodeLine({{QStringLiteral("id"), 1},
-                                       {QStringLiteral("method"), QStringLiteral("agent.report")},
-                                       {QStringLiteral("params"), params}}));
-
-    QByteArray buffer;
-    while (!buffer.contains('\n')) {
-        if (!socket.waitForReadyRead(2000)) {
-            break;
-        }
-        buffer.append(socket.readAll());
+    error = requestOver(socket, {{QStringLiteral("id"), 2},
+                                 {QStringLiteral("method"), QStringLiteral("agent.report")},
+                                 {QStringLiteral("params"), params}},
+                        &reply);
+    if (!error.isEmpty()) {
+        return printError(error);
     }
-    const qsizetype newline = buffer.indexOf('\n');
-    if (newline < 0) {
-        return printError(QStringLiteral("servidor não respondeu"));
-    }
-    const QJsonObject reply = QJsonDocument::fromJson(buffer.left(newline)).object();
     if (reply.contains(QStringLiteral("error"))) {
-        return printError(reply.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString());
+        return printError(errorMessageOf(reply));
     }
     return 0;
 }
