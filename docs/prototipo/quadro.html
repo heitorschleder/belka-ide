@@ -54,19 +54,13 @@
   .note .who { margin-left: auto; display: flex; align-items: center; gap: 4px; color: #3A3D44; }
   .note .who i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
   .note .st { font-size: 10.5px; padding: 0 6px; border-radius: 8px; border: 1px solid rgba(0,0,0,.25); }
+  .ck { display: inline-block; width: 12px; height: 12px; border: 1.5px solid rgba(0,0,0,.5); border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
   .note.sel { outline: 2px solid var(--accent); outline-offset: 2px; }
   .note.isdone { opacity: .55; }
   .yellow { background: var(--n-yellow); } .blue { background: var(--n-blue); } .green { background: var(--n-green); }
   .pink { background: var(--n-pink); } .gray { background: var(--n-gray); }
   .donebar { position: absolute; left: 0; right: 0; bottom: 0; height: 34px; background: var(--panel);
              border-top: 1px solid var(--line); display: flex; align-items: center; padding: 0 14px; color: var(--dim); gap: 8px; }
-  .lanes { display: none; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 14px; overflow: hidden; }
-  .lane { background: var(--panel); border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
-  .lane h3 { margin: 0 0 2px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em;
-             display: flex; gap: 6px; align-items: center; }
-  .lane h3 i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-  .lane .note { position: relative; width: auto; min-height: 96px; }
-  body.estado .mural { display: none; } body.estado .lanes { display: grid; }
   aside { background: var(--panel); border-left: 1px solid var(--line); padding: 16px; display: flex;
           flex-direction: column; gap: 12px; }
   aside label { color: var(--dim); font-size: 11.5px; display: block; margin-bottom: 4px; }
@@ -102,7 +96,6 @@
   <section class="board">
     <div class="bar">
       <div class="select">Quadro: demo-app ▾</div>
-      <div class="seg"><span id="segMural" class="on">Mural</span><span id="segEstado">Por estado</span></div>
       <span class="chip on">todas</span><span class="chip">feature</span><span class="chip">bug</span><span class="chip">decisão</span>
       <span class="chip">autor: agentes</span>
       <div class="search">Buscar post-its</div>
@@ -111,69 +104,51 @@
 
     <div class="mural">
       <div class="note yellow" style="left:30px;top:26px;transform:rotate(-1.5deg)">
-                <h4>Exportar relatório em CSV</h4>
+                <h4><span class="ck"></span>Exportar relatório em CSV</h4>
         <p>Botão na tela de relatórios. Respeitar os filtros aplicados.</p>
-        <div class="meta"><span class="st">aberto</span><span class="tag">feature</span><span class="who">pessoa</span></div>
+        <div class="meta"><span class="tag">feature</span><span class="who">pessoa</span></div>
       </div>
       <div class="note blue sel" style="left:280px;top:40px;transform:rotate(1deg)">
-                <h4>Paginação da API de pedidos</h4>
+                <h4><span class="ck"></span>Paginação da API de pedidos</h4>
         <p>Cursor em vez de offset. Brief em coordenacao/briefs/12.</p>
-        <div class="meta"><span class="st">fazendo</span><span class="tag">feature</span><span class="who"><i style="background:var(--working)"></i>worker1</span></div>
+        <div class="meta"><span class="tag">feature</span><span class="who"><i style="background:var(--working)"></i>worker1</span></div>
       </div>
       <div class="note pink" style="left:530px;top:22px;transform:rotate(-.5deg)">
-                <h4>Login falha com e-mail em maiúsculas</h4>
+                <h4><span class="ck"></span>Login falha com e-mail em maiúsculas</h4>
         <p>Normalizar antes de comparar. Achado pelo worker2 durante o teste.</p>
-        <div class="meta"><span class="st">aberto</span><span class="tag">bug</span><span class="who"><i style="background:var(--idle)"></i>worker2</span></div>
+        <div class="meta"><span class="tag">bug</span><span class="who"><i style="background:var(--idle)"></i>worker2</span></div>
       </div>
       <div class="note green" style="left:60px;top:230px;transform:rotate(.8deg)">
-                <h4>Cache de sessão: Redis ou memória?</h4>
+                <h4><span class="ck"></span>Cache de sessão: Redis ou memória?</h4>
         <p>Decidir antes de subir o segundo nó. Prós e contras no doc.</p>
-        <div class="meta"><span class="st">aberto</span><span class="tag">decisão</span><span class="who">pessoa</span></div>
+        <div class="meta"><span class="tag">decisão</span><span class="who">pessoa</span></div>
       </div>
       <div class="note yellow" style="left:310px;top:262px;transform:rotate(-1deg)">
-                <h4>Testes do módulo de faturas</h4>
+                <h4><span class="ck"></span>Testes do módulo de faturas</h4>
         <p>Cobrir arredondamento e moeda estrangeira.</p>
-        <div class="meta"><span class="st">fazendo</span><span class="tag">teste</span><span class="who"><i style="background:var(--working)"></i>worker3</span></div>
+        <div class="meta"><span class="tag">teste</span><span class="who"><i style="background:var(--working)"></i>worker3</span></div>
       </div>
       <div class="note gray" style="left:570px;top:250px;transform:rotate(1.4deg)">
-                <h4>Atualizar dependências</h4>
+                <h4><span class="ck"></span>Atualizar dependências</h4>
         <p>Fazer depois do release.</p>
-        <div class="meta"><span class="st">aberto</span><span class="tag">manutenção</span><span class="who"><i style="background:var(--done)"></i>manager</span></div>
+        <div class="meta"><span class="tag">manutenção</span><span class="who"><i style="background:var(--done)"></i>manager</span></div>
       </div>
       <div class="note blue" style="left:780px;top:560px;transform:rotate(-1.2deg)">
-                <h4>Modo escuro no painel</h4>
+                <h4><span class="ck"></span>Modo escuro no painel</h4>
         <p>Usar as variáveis de cor que já existem.</p>
-        <div class="meta"><span class="st">aberto</span><span class="tag">feature</span><span class="who">pessoa</span></div>
+        <div class="meta"><span class="tag">feature</span><span class="who">pessoa</span></div>
       </div>
+      <div class="note green isdone" style="left:40px;top:560px;transform:rotate(-1deg)"><h4><span class="ck" style="background:rgba(0,0,0,.45)"></span><s>Endpoint de saúde</s></h4><p>Entregue pelo worker4.</p><div class="meta"><span class="tag">feature</span><span class="who"><i style="background:var(--done)"></i>worker4</span></div></div>
       <div class="donebar">▸ Feitos (4) · recolhidos <span style="margin-left:auto">arraste para cá para concluir</span></div>
     </div>
 
-    <div class="lanes">
-      <div class="lane">
-        <h3><i style="background:var(--idle)"></i>Aberto · 5</h3>
-        <div class="note yellow"><h4>Exportar relatório em CSV</h4><p>Botão na tela de relatórios.</p><div class="meta"><span class="tag">feature</span><span class="who">pessoa</span></div></div>
-        <div class="note pink"><h4>Login falha com e-mail em maiúsculas</h4><p>Normalizar antes de comparar.</p><div class="meta"><span class="tag">bug</span><span class="who"><i style="background:var(--idle)"></i>worker2</span></div></div>
-        <div class="note green"><h4>Cache de sessão: Redis ou memória?</h4><p>Decidir antes do segundo nó.</p><div class="meta"><span class="tag">decisão</span><span class="who">pessoa</span></div></div>
-        <div class="note gray"><h4>Atualizar dependências</h4><p>Depois do release.</p><div class="meta"><span class="tag">manutenção</span><span class="who"><i style="background:var(--done)"></i>manager</span></div></div>
-      </div>
-      <div class="lane">
-        <h3><i style="background:var(--working)"></i>Fazendo · 2</h3>
-        <div class="note blue sel"><h4>Paginação da API de pedidos</h4><p>Cursor em vez de offset.</p><div class="meta"><span class="tag">feature</span><span class="who"><i style="background:var(--working)"></i>worker1</span></div></div>
-        <div class="note yellow"><h4>Testes do módulo de faturas</h4><p>Arredondamento e moeda estrangeira.</p><div class="meta"><span class="tag">teste</span><span class="who"><i style="background:var(--working)"></i>worker3</span></div></div>
-      </div>
-      <div class="lane">
-        <h3><i style="background:var(--done)"></i>Feito · 4</h3>
-        <div class="note green isdone"><h4>Endpoint de saúde</h4><p>Entregue pelo worker4.</p><div class="meta"><span class="tag">feature</span><span class="who"><i style="background:var(--done)"></i>worker4</span></div></div>
-        <div class="note yellow isdone"><h4>Logs em JSON</h4><p>Formato combinado com a infra.</p><div class="meta"><span class="tag">manutenção</span><span class="who">pessoa</span></div></div>
-      </div>
-    </div>
   </section>
 
   <aside>
     <div><label>Título</label><div class="field">Paginação da API de pedidos</div></div>
     <div><label>Texto</label><div class="field big">Cursor em vez de offset, para listas grandes.<br>• limite padrão 50<br>• cursor opaco em base64</div></div>
     <div><label>Cor</label><div class="swatches"><span class="yellow"></span><span class="blue on"></span><span class="green"></span><span class="pink"></span><span class="gray"></span></div></div>
-    <div><label>Estado</label><div class="seg"><span>Aberto</span><span class="on">Fazendo</span><span>Feito</span></div></div>
+    <div><label>Feito</label><div class="field"><span class="ck" style="border-color:#7F8691"></span>marcar como feito</div></div>
     <div><label>Tags</label><div class="row"><span class="chip on">feature</span><span class="chip">+ tag</span></div></div>
     <div><label>Responsável</label><div class="field">● worker1 · trabalhando ▾</div></div>
     <div><label>Links</label>
@@ -181,16 +156,11 @@
       <div class="link">&gt;_ terminal: worker1</div>
       <div class="link">▭ coordenacao/briefs/12-paginacao.md</div>
     </div>
-    <div class="hist">criado pelo manager há 2 h · worker1 marcou como fazendo há 40 min</div>
+    <div class="hist">criado pelo manager há 2 h · worker1 assumiu há 40 min</div>
   </aside>
 </main>
-<div class="status"><span>servidor Belka · conectado</span><span>5 abertos · 2 fazendo · 4 feitos</span><span style="margin-left:auto">quadro: demo-app</span></div>
+<div class="status"><span>servidor Belka · conectado</span><span>7 abertos · 4 feitos</span><span style="margin-left:auto">quadro: demo-app</span></div>
 <script>
-  if (location.hash === "#estado") {
-    document.body.classList.add("estado");
-    document.getElementById("segMural").classList.remove("on");
-    document.getElementById("segEstado").classList.add("on");
-  }
   if (location.hash === "#sempainel") document.getElementById("main").classList.add("nopanel");
 </script>
 </body>
