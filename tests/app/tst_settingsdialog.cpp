@@ -76,9 +76,9 @@ class TstSettingsDialog : public QObject {
 private slots:
     void initTestCase();
     void init();
-    void defaultBackendIsHerdr();
+    void defaultBackendIsBelka();
     void storedChoiceIsSavedAndRead();
-    void invalidStoredValueFallsBackToHerdr();
+    void invalidStoredValueFallsBackToBelka();
     void environmentOverridesStoredChoice();
     void invalidEnvironmentValueIsIgnored();
     void factoryBuildsBackendForKind();
@@ -103,10 +103,10 @@ void TstSettingsDialog::init()
     qputenv("BELKA_BACKEND", QByteArray());
 }
 
-void TstSettingsDialog::defaultBackendIsHerdr()
+void TstSettingsDialog::defaultBackendIsBelka()
 {
-    QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("herdr"));
-    QCOMPARE(app::settings::backendKind(), QStringLiteral("herdr"));
+    QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("belka"));
+    QCOMPARE(app::settings::backendKind(), QStringLiteral("belka"));
 }
 
 void TstSettingsDialog::storedChoiceIsSavedAndRead()
@@ -117,13 +117,16 @@ void TstSettingsDialog::storedChoiceIsSavedAndRead()
     QSettings raw(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     QCOMPARE(raw.value(QStringLiteral("backend/kind")).toString(), QStringLiteral("belka"));
     QCOMPARE(app::settings::backendKind(), QStringLiteral("belka"));
+
+    app::settings::setStoredBackendKind(QStringLiteral("herdr"));
+    QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("herdr"));
 }
 
-void TstSettingsDialog::invalidStoredValueFallsBackToHerdr()
+void TstSettingsDialog::invalidStoredValueFallsBackToBelka()
 {
     QSettings raw(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     raw.setValue(QStringLiteral("backend/kind"), QStringLiteral("xyz"));
-    QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("herdr"));
+    QCOMPARE(app::settings::storedBackendKind(), QStringLiteral("belka"));
 }
 
 void TstSettingsDialog::environmentOverridesStoredChoice()

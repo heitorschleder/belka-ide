@@ -42,8 +42,8 @@ bool isKnownKind(const QString& kind)
 QString storedBackendKind()
 {
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
-    const QString kind = settings.value(QStringLiteral("backend/kind"), QLatin1String(kHerdr)).toString();
-    return isKnownKind(kind) ? kind : QLatin1String(kHerdr);
+    const QString kind = settings.value(QStringLiteral("backend/kind"), QLatin1String(kBelka)).toString();
+    return isKnownKind(kind) ? kind : QLatin1String(kBelka);
 }
 
 void setStoredBackendKind(const QString& kind)
