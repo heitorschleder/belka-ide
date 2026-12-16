@@ -60,7 +60,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `space.create` | `{ "name", "cwd" }` | `Space` |
 | `space.rename` | `{ "spaceId", "name" }` | `Space` |
 | `space.configure` | `{ "spaceId", "worktreePatterns": [string] }` | `Space` |
-| `space.close` | `{ "spaceId" }` | `{}`; encerra os terminais dele |
+| `space.close` | `{ "spaceId" }` | `{}`; encerra os terminais dele e apaga os post-its do quadro dele |
 | `terminal.create` | `{ "spaceId", "name"?, "cwd"?, "command"?: ["claude"], "cols", "rows" }` | `Terminal`; sem `command`, abre o shell do usuário (`$SHELL`); sem `cwd`, a do space |
 | `terminal.rename` | `{ "terminalId", "name" }` | `Terminal` |
 | `terminal.close` | `{ "terminalId" }` | `{}`; manda SIGHUP ao processo e remove |
