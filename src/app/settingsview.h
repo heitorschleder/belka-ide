@@ -3,6 +3,7 @@
 #include <QWidget>
 #include <QString>
 
+class QComboBox;
 class QLabel;
 class QShowEvent;
 class QListWidget;
@@ -33,6 +34,7 @@ public:
 
     void showSection(int row);
     void refresh();
+    void setSpaceFolder(const QString& folder);
 
 signals:
     void backRequested();
@@ -51,6 +53,13 @@ private:
     void refreshMcpStatus();
     void addClaudeServer();
     void confirmShutdown();
+    void refreshInstructions();
+    QString instructionsPath() const;
+    void installInstructions();
+    void removeInstructions();
+    void writeInstructions(const QString& path, const QString& content);
+    bool confirmInstructions(const QString& question, const QString& path, const QString& preview);
+    void chooseOtherInstructionsFile();
 
     backend::AgentBackend* m_backend = nullptr;
     QPushButton* m_shutdown = nullptr;
@@ -64,6 +73,11 @@ private:
     QListWidget* m_sections = nullptr;
     QStackedWidget* m_pages = nullptr;
     QLabel* m_sectionTitle = nullptr;
+    QComboBox* m_instructionsTarget = nullptr;
+    QLabel* m_instructionsState = nullptr;
+    QPushButton* m_instructionsInstall = nullptr;
+    QPushButton* m_instructionsRemove = nullptr;
+    QString m_spaceFolder;
 };
 
 }
