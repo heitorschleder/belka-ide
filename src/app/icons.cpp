@@ -42,6 +42,7 @@ const char* fileName(Icon which)
     case Icon::WindowRestore: return "window-restore";
     case Icon::WindowClose: return "window-close";
     case Icon::Settings: return "settings";
+    case Icon::Trash: return "trash";
     }
     return "";
 }

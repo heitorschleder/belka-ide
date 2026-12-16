@@ -57,6 +57,7 @@ private:
     void showAbout();
     void createSpace();
     void renameSpace(const QString& workspaceId);
+    void closeSpace(const QString& workspaceId);
     void renameAgent(const QString& paneId);
     void createAgent(const QString& workspaceId);
     void configureSpace(const QString& workspaceId);

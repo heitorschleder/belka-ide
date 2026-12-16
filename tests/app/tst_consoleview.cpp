@@ -7,6 +7,7 @@
 
 #include <QCoreApplication>
 #include <QImage>
+#include <QMouseEvent>
 #include <QDir>
 #include <QLabel>
 #include <QPushButton>
@@ -139,9 +140,17 @@ public:
         closes.append(paneId);
         done(true, paneId, {});
     }
+    bool supportsSpaceClose() const override { return spaceClose; }
+    void closeSpace(const QString& workspaceId, belka::backend::Done done) override
+    {
+        closedSpaces.append(workspaceId);
+        done(true, workspaceId, {});
+    }
 
     QList<QPair<QString, bool>> restarts;
     QStringList closes;
+    QStringList closedSpaces;
+    bool spaceClose = true;
 
 private:
     herdr::Snapshot m_snapshot;
@@ -226,6 +235,11 @@ void closedTerminalSelectsNextOrEmpty();
     void deadTerminalOffersReopenAndResume();
     void reopenCallsBackend();
     void closeTerminalMenuOnlyWithPlainBackend();
+    void closeIconRequestsCloseKeepingSelection();
+    void closeSpaceMenuRequestsClose();
+    void closeSpaceNeedsBackendSupport();
+    void closingCurrentSpaceSelectsNeighbor();
+    void closeSpaceSnapshot();
     void consoleTerminalsSnapshot();
 };
 
@@ -1256,6 +1270,144 @@ void TestConsoleView::closeTerminalMenuOnlyWithPlainBackend()
         for (QAction* action : menu->actions())
             QVERIFY(action->text() != QStringLiteral("Fechar terminal"));
     }
+}
+
+herdr::Snapshot spacesOf(const QStringList& ids)
+{
+    herdr::Snapshot snapshot;
+    for (int i = 0; i < ids.size(); ++i) {
+        snapshot.workspaces.append(makeWorkspace(ids.at(i), ids.at(i), i + 1, i == 0, herdr::AgentStatus::Idle));
+        snapshot.agents.append(makeAgent(ids.at(i) + QStringLiteral(":p1"), ids.at(i), QStringLiteral("agent"),
+                                         herdr::AgentStatus::Idle));
+    }
+    return snapshot;
+}
+
+herdr::Snapshot withoutSpace(herdr::Snapshot snapshot, const QString& id)
+{
+    snapshot.workspaces.removeIf([&id](const herdr::Workspace& ws) { return ws.id == id; });
+    snapshot.agents.removeIf([&id](const herdr::Agent& agent) { return agent.workspaceId == id; });
+    return snapshot;
+}
+
+QAction* findAction(QWidget* menuOwner, const QString& text)
+{
+    auto* menu = menuOwner->findChild<QMenu*>();
+    if (!menu)
+        return nullptr;
+    for (QAction* action : menu->actions()) {
+        if (action->text() == text)
+            return action;
+    }
+    return nullptr;
+}
+
+void TestConsoleView::closeIconRequestsCloseKeepingSelection()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    QSignalSpy spy(&view, &ConsoleView::closeSpaceRequested);
+    const QRect row = tree->visualItemRect(itemWithId(tree, QStringLiteral("w2")));
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, QPoint(row.right() - 16, row.center().y()));
+
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.first().first().toString(), QStringLiteral("w2"));
+    QCOMPARE(view.currentWorkspaceId(), QStringLiteral("w1"));
+}
+
+void TestConsoleView::closeSpaceMenuRequestsClose()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    QTreeWidget* tree = consoleTree(view);
+    QSignalSpy spy(&view, &ConsoleView::closeSpaceRequested);
+
+    emit tree->customContextMenuRequested(tree->visualItemRect(itemWithId(tree, QStringLiteral("w2"))).center());
+    QAction* close = findAction(tree, QStringLiteral("Fechar space…"));
+    QVERIFY(close);
+    close->trigger();
+
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.first().first().toString(), QStringLiteral("w2"));
+}
+
+void TestConsoleView::closeSpaceNeedsBackendSupport()
+{
+    FakeBackend backend;
+    backend.spaceClose = false;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    QSignalSpy spy(&view, &ConsoleView::closeSpaceRequested);
+    const QRect row = tree->visualItemRect(itemWithId(tree, QStringLiteral("w2")));
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, QPoint(row.right() - 16, row.center().y()));
+    emit tree->customContextMenuRequested(row.center());
+
+    QCOMPARE(spy.count(), 0);
+    QVERIFY(!findAction(tree, QStringLiteral("Fechar space…")));
+}
+
+void TestConsoleView::closingCurrentSpaceSelectsNeighbor()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    const herdr::Snapshot all = spacesOf({QStringLiteral("s1"), QStringLiteral("s2"), QStringLiteral("s3")});
+    view.setSnapshot(all);
+
+    view.selectWorkspace(QStringLiteral("s2"));
+    view.setSnapshot(withoutSpace(all, QStringLiteral("s2")));
+    QCOMPARE(view.currentWorkspaceId(), QStringLiteral("s1"));
+
+    const herdr::Snapshot two = withoutSpace(all, QStringLiteral("s2"));
+    view.selectWorkspace(QStringLiteral("s1"));
+    view.setSnapshot(withoutSpace(two, QStringLiteral("s1")));
+    QCOMPARE(view.currentWorkspaceId(), QStringLiteral("s3"));
+
+    view.setSnapshot(withoutSpace(withoutSpace(two, QStringLiteral("s1")), QStringLiteral("s3")));
+    QVERIFY(view.currentWorkspaceId().isEmpty());
+}
+
+void TestConsoleView::closeSpaceSnapshot()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG da lixeira na árvore");
+
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    tree->setCurrentItem(itemWithId(tree, QStringLiteral("w1")));
+    const QRect row = tree->visualItemRect(itemWithId(tree, QStringLiteral("w2")));
+    const QPoint trash(row.right() - 16, row.center().y());
+    QMouseEvent move(QEvent::MouseMove, QPointF(trash), QPointF(tree->viewport()->mapToGlobal(trash)),
+                     Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(tree->viewport(), &move);
+    QTest::qWait(50);
+    QVERIFY(tree->viewport()->grab().save(QDir(dir).filePath(QStringLiteral("72-close-space-tree.png"))));
 }
 
 void TestConsoleView::consoleTerminalsSnapshot()

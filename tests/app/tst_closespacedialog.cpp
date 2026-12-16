@@ -1,0 +1,132 @@
+#include "app/closespacedialog.h"
+
+#include <QDialog>
+#include <QDir>
+#include <QLabel>
+#include <QPushButton>
+#include <QTest>
+#include <QTimer>
+
+namespace herdr = belka::herdr;
+using belka::app::CloseSpaceDialog;
+using belka::app::closeSpaceTerminalsHtml;
+
+namespace {
+
+herdr::Agent agentNamed(const QString& title, herdr::AgentStatus status)
+{
+    herdr::Agent agent;
+    agent.paneId = title;
+    agent.workspaceId = QStringLiteral("w1");
+    agent.title = title;
+    agent.status = status;
+    return agent;
+}
+
+QList<herdr::Agent> manyAgents(int count)
+{
+    QList<herdr::Agent> agents;
+    for (int i = 0; i < count; ++i)
+        agents.append(agentNamed(QStringLiteral("agent-%1").arg(i), herdr::AgentStatus::Idle));
+    return agents;
+}
+
+}
+
+class TstCloseSpaceDialog : public QObject {
+    Q_OBJECT
+
+private slots:
+    void htmlMarksWorkingAndBlockedAgents();
+    void htmlEscapesTitles();
+    void htmlLimitsListToEight();
+    void dialogDefaultsToCancel();
+    void dialogWithoutTerminalsHasOnlyFilesLine();
+    void confirmAccepts();
+    void cancelRejects();
+    void dialogSnapshot();
+};
+
+void TstCloseSpaceDialog::htmlMarksWorkingAndBlockedAgents()
+{
+    const QString html = closeSpaceTerminalsHtml({agentNamed(QStringLiteral("alpha"), herdr::AgentStatus::Working),
+                                                  agentNamed(QStringLiteral("beta"), herdr::AgentStatus::Blocked),
+                                                  agentNamed(QStringLiteral("gamma"), herdr::AgentStatus::Idle)});
+    QVERIFY(html.contains(QStringLiteral("Os 3 terminais deste space")));
+    QVERIFY(html.contains(QStringLiteral("alpha (trabalhando)")));
+    QVERIFY(html.contains(QStringLiteral("beta (bloqueado)")));
+    QVERIFY(!html.contains(QStringLiteral("gamma (")));
+    QVERIFY(html.toLower().contains(QStringLiteral("#e5a23b")));
+}
+
+void TstCloseSpaceDialog::htmlEscapesTitles()
+{
+    const QString html = closeSpaceTerminalsHtml({agentNamed(QStringLiteral("<b>x</b>"), herdr::AgentStatus::Idle)});
+    QVERIFY(html.contains(QStringLiteral("&lt;b&gt;x&lt;/b&gt;")));
+    QVERIFY(!html.contains(QStringLiteral("<b>x")));
+}
+
+void TstCloseSpaceDialog::htmlLimitsListToEight()
+{
+    const QString html = closeSpaceTerminalsHtml(manyAgents(10));
+    QCOMPARE(html.count(QStringLiteral("<div>")), 8);
+    QVERIFY(html.contains(QStringLiteral("e mais 2")));
+    QVERIFY(html.contains(QStringLiteral("Os 10 terminais")));
+    QVERIFY(closeSpaceTerminalsHtml({}).isEmpty());
+}
+
+void TstCloseSpaceDialog::dialogDefaultsToCancel()
+{
+    CloseSpaceDialog dialog(QStringLiteral("demo"), {agentNamed(QStringLiteral("alpha"), herdr::AgentStatus::Blocked)});
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Fechar o space demo?"));
+    QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("cancelCloseSpace"))->isDefault());
+    QVERIFY(!dialog.findChild<QPushButton*>(QStringLiteral("confirmCloseSpace"))->isDefault());
+    auto* body = dialog.findChild<QLabel*>(QStringLiteral("closeSpaceTerminals"));
+    QVERIFY(body);
+    QVERIFY(body->text().contains(QStringLiteral("(bloqueado)")));
+    QVERIFY(dialog.findChild<QLabel*>(QStringLiteral("closeSpaceFiles")));
+}
+
+void TstCloseSpaceDialog::dialogWithoutTerminalsHasOnlyFilesLine()
+{
+    CloseSpaceDialog dialog(QStringLiteral("vazio"), {});
+    QVERIFY(!dialog.findChild<QLabel*>(QStringLiteral("closeSpaceTerminals")));
+    QVERIFY(dialog.findChild<QLabel*>(QStringLiteral("closeSpaceFiles")));
+}
+
+void TstCloseSpaceDialog::confirmAccepts()
+{
+    CloseSpaceDialog dialog(QStringLiteral("demo"), {});
+    QTimer::singleShot(0, &dialog, [&dialog] {
+        dialog.findChild<QPushButton*>(QStringLiteral("confirmCloseSpace"))->click();
+    });
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+}
+
+void TstCloseSpaceDialog::cancelRejects()
+{
+    CloseSpaceDialog dialog(QStringLiteral("demo"), {});
+    QTimer::singleShot(0, &dialog, [&dialog] {
+        dialog.findChild<QPushButton*>(QStringLiteral("cancelCloseSpace"))->click();
+    });
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Rejected));
+}
+
+void TstCloseSpaceDialog::dialogSnapshot()
+{
+    const QString dir = qEnvironmentVariable("BELKA_SNAPSHOT_DIR");
+    if (dir.isEmpty())
+        QSKIP("defina BELKA_SNAPSHOT_DIR para gerar o PNG do diálogo de fechar space");
+
+    CloseSpaceDialog dialog(QStringLiteral("demo-app"),
+                            {agentNamed(QStringLiteral("alpha"), herdr::AgentStatus::Working),
+                             agentNamed(QStringLiteral("beta"), herdr::AgentStatus::Blocked),
+                             agentNamed(QStringLiteral("gamma"), herdr::AgentStatus::Idle)});
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QTest::qWait(50);
+    QVERIFY(dialog.grab().save(QDir(dir).filePath(QStringLiteral("72-close-space-dialog.png"))));
+}
+
+QTEST_MAIN(TstCloseSpaceDialog)
+#include "tst_closespacedialog.moc"

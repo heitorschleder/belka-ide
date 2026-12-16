@@ -13,6 +13,7 @@ add_library(belka_app STATIC
     newagentdialog.h newagentdialog.cpp
     importdialog.h importdialog.cpp
     spaceconfigdialog.h spaceconfigdialog.cpp
+    closespacedialog.h closespacedialog.cpp
     splashscreen.h splashscreen.cpp
 )
 target_include_directories(belka_app PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/app)

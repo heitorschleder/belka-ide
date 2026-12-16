@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "closespacedialog.h"
 #include "consoleview.h"
 #include "frameless.h"
 #include "icons.h"
@@ -582,6 +583,7 @@ void MainWindow::connectChrome()
     connect(m_console, &ConsoleView::newSpaceRequested, this, &MainWindow::createSpace);
     connect(m_console, &ConsoleView::newAgentRequested, this, &MainWindow::createAgent);
     connect(m_console, &ConsoleView::renameSpaceRequested, this, &MainWindow::renameSpace);
+    connect(m_console, &ConsoleView::closeSpaceRequested, this, &MainWindow::closeSpace);
     connect(m_console, &ConsoleView::renameAgentRequested, this, &MainWindow::renameAgent);
     connect(m_console, &ConsoleView::configureSpaceRequested, this, &MainWindow::configureSpace);
 }
@@ -601,6 +603,31 @@ void MainWindow::renameSpace(const QString& workspaceId)
     m_backend->renameSpace(workspaceId, name, [this](bool ok, const QString&, const QString& error) {
         statusBar()->showMessage(ok ? QStringLiteral("Space renomeado")
                                     : QStringLiteral("Falha ao renomear: %1").arg(error),
+                                 kStatusMessageMs);
+    });
+}
+
+void MainWindow::closeSpace(const QString& workspaceId)
+{
+    const herdr::Snapshot& snapshot = m_backend->snapshot();
+    QString name = workspaceId;
+    for (const herdr::Workspace& workspace : snapshot.workspaces) {
+        if (workspace.id == workspaceId) {
+            name = workspace.label;
+            break;
+        }
+    }
+    QList<herdr::Agent> terminals;
+    for (const herdr::Agent& agent : snapshot.agents) {
+        if (agent.workspaceId == workspaceId)
+            terminals.append(agent);
+    }
+    CloseSpaceDialog dialog(name, terminals, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    m_backend->closeSpace(workspaceId, [this, name](bool ok, const QString&, const QString& error) {
+        statusBar()->showMessage(ok ? QStringLiteral("Space %1 fechado").arg(name)
+                                    : QStringLiteral("Falha ao fechar o space: %1").arg(error),
                                  kStatusMessageMs);
     });
 }
