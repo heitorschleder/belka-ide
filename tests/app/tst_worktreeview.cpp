@@ -4,6 +4,7 @@
 #include "backend/agentbackend.h"
 
 #include <QLabel>
+#include <QMenu>
 #include <QPair>
 #include <QProcess>
 #include <QSettings>
@@ -195,7 +196,7 @@ void TstWorktreeView::targetsComeOnlyFromInformedWorktrees()
     GitToolView* git = gitView(window);
     QVERIFY(git != nullptr);
     QTRY_COMPARE(git->currentPaneId(), QStringLiteral("/tmp/wt-a"));
-    QCOMPARE(git->findChildren<QToolButton*>(QStringLiteral("worktreeRow")).size(), 1);
+    QCOMPARE(git->findChildren<QWidget*>(QStringLiteral("worktreeRow")).size(), 1);
 }
 
 void TstWorktreeView::changedWorktreesReloadTheList()
@@ -205,13 +206,13 @@ void TstWorktreeView::changedWorktreesReloadTheList()
     MainWindow window(backend, nullptr);
     openSpace(window, backend);
     GitToolView* git = gitView(window);
-    QTRY_COMPARE(git->findChildren<QToolButton*>(QStringLiteral("worktreeRow")).size(), 1);
+    QTRY_COMPARE(git->findChildren<QWidget*>(QStringLiteral("worktreeRow")).size(), 1);
 
     const int before = backend->listCalls;
     backend->setWorktrees(QStringLiteral("w1"), {worktree(QStringLiteral("w1:p1"), QStringLiteral("/tmp/wt-a")),
                                                  worktree(QStringLiteral("w1:p2"), QStringLiteral("/tmp/wt-b"))});
     QVERIFY(backend->listCalls > before);
-    QTRY_COMPARE(git->findChildren<QToolButton*>(QStringLiteral("worktreeRow")).size(), 2);
+    QTRY_COMPARE(git->findChildren<QWidget*>(QStringLiteral("worktreeRow")).size(), 2);
 }
 
 void TstWorktreeView::emptySpaceShowsTheCommand()
@@ -292,10 +293,18 @@ void TstWorktreeView::screenshots()
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     GitToolView* git = gitView(window);
-    QTRY_COMPARE(git->findChildren<QToolButton*>(QStringLiteral("worktreeRow")).size(), 2);
+    QTRY_COMPARE(git->findChildren<QWidget*>(QStringLiteral("worktreeRow")).size(), 2);
     QTRY_VERIFY(git->fileCount() > 0);
     QTest::qWait(300);
     QVERIFY(window.grab().save(QStringLiteral("%1/131-git-duas-worktrees.png").arg(dir)));
+
+    auto* selector = git->findChild<QToolButton*>(QStringLiteral("agentSelector"));
+    QVERIFY(selector != nullptr && selector->menu() != nullptr);
+    selector->menu()->popup(selector->mapToGlobal(QPoint(0, selector->height() + 2)));
+    QTRY_VERIFY(selector->menu()->isVisible());
+    QTest::qWait(200);
+    QVERIFY(selector->menu()->grab().save(QStringLiteral("%1/139-git-target-menu.png").arg(dir)));
+    selector->menu()->close();
 }
 
 QTEST_MAIN(TstWorktreeView)
