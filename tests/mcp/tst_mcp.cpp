@@ -19,16 +19,28 @@ namespace {
 
 const QString kToken = QStringLiteral("tok");
 
-QJsonObject noteObject(const QString& id, const QString& boardId, const QString& title, const QStringList& tags)
+QJsonObject noteObject(const QString& id, const QString& boardId, const QString& title, const QStringList& tags,
+                       const QString& author = QStringLiteral("user"), const QString& assignee = {})
 {
     protocol::Note note;
     note.id = id;
     note.boardId = boardId;
     note.title = title;
     note.tags = tags;
+    note.author = author;
+    note.assignee = assignee;
     note.createdAt = QStringLiteral("2026-12-16T10:00:00Z");
     note.updatedAt = note.createdAt;
     return protocol::toJson(note);
+}
+
+QJsonObject terminalObject(const QString& id, const QString& name)
+{
+    protocol::Terminal terminal;
+    terminal.id = id;
+    terminal.spaceId = QStringLiteral("s1");
+    terminal.name = name;
+    return protocol::toJson(terminal);
 }
 
 QJsonObject errorReply(qint64 id, const QString& code, const QString& message)
@@ -96,7 +108,15 @@ private:
             return resultReply(id, {{QStringLiteral("notes"),
                                      QJsonArray {noteObject(QStringLiteral("n1"), boardId, QStringLiteral("Primeiro"),
                                                             {QStringLiteral("bug")}),
-                                                 noteObject(QStringLiteral("n2"), boardId, QStringLiteral("Segundo"), {})}}});
+                                                 noteObject(QStringLiteral("n2"), boardId, QStringLiteral("Segundo"), {},
+                                                            QStringLiteral("t7"), QStringLiteral("t3")),
+                                                 noteObject(QStringLiteral("n3"), boardId, QStringLiteral("Orfão"), {},
+                                                            QStringLiteral("user"), QStringLiteral("t9"))}}});
+        }
+        if (method == QLatin1String("state.snapshot")) {
+            return resultReply(id, {{QStringLiteral("spaces"), QJsonArray()},
+                                    {QStringLiteral("terminals"), QJsonArray {terminalObject(QStringLiteral("t3"), QStringLiteral("agent-belka-worker1")),
+                                                                              terminalObject(QStringLiteral("t7"), QStringLiteral("agent-belka-worker2"))}}});
         }
         if (method == QLatin1String("note.create")) {
             const QString boardId = params.value(QStringLiteral("boardId")).toString();
@@ -104,7 +124,8 @@ private:
             for (const QJsonValue& tag : params.value(QStringLiteral("tags")).toArray()) {
                 tags.append(tag.toString());
             }
-            return resultReply(id, noteObject(QStringLiteral("n5"), boardId, params.value(QStringLiteral("title")).toString(), tags));
+            return resultReply(id, noteObject(QStringLiteral("n5"), boardId, params.value(QStringLiteral("title")).toString(), tags,
+                                              QStringLiteral("t3")));
         }
         if (method == QLatin1String("note.update")) {
             const QString noteId = params.value(QStringLiteral("noteId")).toString();
@@ -214,7 +235,7 @@ private slots:
 
         const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
         QVERIFY(!result.value(QStringLiteral("isError")).toBool());
-        QVERIFY(resultText(result).contains(QStringLiteral("[n5] Revisar X")));
+        QCOMPARE(resultText(result), QStringLiteral("Post-it criado: [n5] Revisar X · bug · responsável: ninguém · autor: agent-belka-worker1 (você)"));
     }
 
     void addNoteToGeneralBoard()
@@ -233,7 +254,20 @@ private slots:
             toolCall(1, QStringLiteral("list_notes"), {{QStringLiteral("tag"), QStringLiteral("bug")}}),
         }, kToken);
         const QString text = resultText(run.replyFor(1).value(QStringLiteral("result")).toObject());
-        QCOMPARE(text, QStringLiteral("[n1] Primeiro · bug · sem responsável"));
+        QCOMPARE(text, QStringLiteral("[n1] Primeiro · bug · responsável: ninguém · autor: pessoa"));
+    }
+
+    void listNotesShowsTerminalNamesAndYou()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("list_notes"), {}),
+        }, kToken);
+        const QStringList lines = resultText(run.replyFor(1).value(QStringLiteral("result")).toObject()).split(QLatin1Char('\n'));
+        QCOMPARE(lines, (QStringList {
+            QStringLiteral("[n1] Primeiro · bug · responsável: ninguém · autor: pessoa"),
+            QStringLiteral("[n2] Segundo · sem tags · responsável: agent-belka-worker1 (você) · autor: agent-belka-worker2"),
+            QStringLiteral("[n3] Orfão · sem tags · responsável: t9 · autor: pessoa"),
+        }));
     }
 
     void doneNoteSendsNoteDone()
@@ -266,7 +300,9 @@ private slots:
         const QJsonObject params = findRequest(QStringLiteral("note.update")).value(QStringLiteral("params")).toObject();
         QCOMPARE(params.value(QStringLiteral("noteId")).toString(), QStringLiteral("n2"));
         QCOMPARE(params.value(QStringLiteral("assignee")).toString(), QStringLiteral("t3"));
-        QVERIFY(!run.replyFor(1).value(QStringLiteral("result")).toObject().value(QStringLiteral("isError")).toBool());
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("Post-it n2 é seu agora (agent-belka-worker1)."));
     }
 
     void withoutTokenToolCallsFailWithoutIdentifying()
@@ -307,7 +343,7 @@ private slots:
         }, kToken);
         const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
         QVERIFY(result.value(QStringLiteral("isError")).toBool());
-        QVERIFY(m_fake->requests.size() == 1);
+        QVERIFY(findRequest(QStringLiteral("note.list")).isEmpty());
     }
 
     void belkaIdeMcpDispatchesToBelkaMcp()
