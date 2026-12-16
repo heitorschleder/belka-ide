@@ -5,7 +5,6 @@
 
 #include <QDir>
 #include <QFileInfo>
-#include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -15,21 +14,6 @@
 namespace belka::git {
 
 namespace {
-
-QString gitOutput(const QString& dir, const QStringList& args)
-{
-    QProcess git;
-    git.setWorkingDirectory(dir);
-    git.start(QStringLiteral("git"), args);
-    if (!git.waitForStarted() || !git.waitForFinished()) {
-        git.kill();
-        return {};
-    }
-    if (git.exitStatus() != QProcess::NormalExit || git.exitCode() != 0) {
-        return {};
-    }
-    return QString::fromUtf8(git.readAllStandardOutput());
-}
 
 bool isRepository(const QString& path)
 {
@@ -74,7 +58,7 @@ QStringList expandPattern(const QString& spaceCwd, const QString& pattern)
     return current;
 }
 
-QDateTime lastChange(const QString& path, const QList<FileChange>& changes)
+QDateTime lastChange(const QString& path, const QString& gitDir, const QList<FileChange>& changes)
 {
     QDateTime latest;
     const auto consider = [&latest](const QString& file) {
@@ -82,12 +66,8 @@ QDateTime lastChange(const QString& path, const QList<FileChange>& changes)
         if (info.exists() && (!latest.isValid() || info.lastModified() > latest))
             latest = info.lastModified();
     };
-    const QStringList gitFiles = gitOutput(path, {QStringLiteral("rev-parse"), QStringLiteral("--git-path"),
-                                                  QStringLiteral("HEAD"), QStringLiteral("--git-path"),
-                                                  QStringLiteral("index")})
-                                     .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    for (const QString& file : gitFiles)
-        consider(QDir(path).absoluteFilePath(file));
+    consider(gitDir + QStringLiteral("/HEAD"));
+    consider(gitDir + QStringLiteral("/index"));
     for (const FileChange& change : changes)
         consider(path + QLatin1Char('/') + change.path);
     return latest;
@@ -102,7 +82,7 @@ DiscoveredWorktree describe(const QString& path)
         const QList<FileChange> changes = repo->changes(QStringLiteral("HEAD"));
         worktree.branch = repo->currentBranch();
         worktree.changedFiles = changes.size();
-        worktree.lastChange = lastChange(path, changes);
+        worktree.lastChange = lastChange(path, repo->gitDirectory(), changes);
     }
     return worktree;
 }
