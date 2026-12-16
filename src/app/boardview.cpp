@@ -38,11 +38,8 @@ namespace belka::app {
 
 namespace {
 
-constexpr int kMuralMargin = 24;
-constexpr int kStepX = NoteItem::kWidth + 20;
-constexpr int kStepY = NoteItem::kHeight + 20;
-constexpr int kColumns = 6;
-constexpr int kRows = 50;
+constexpr int kStepX = protocol::kNoteWidth + protocol::kNoteGap;
+constexpr int kStepY = protocol::kNoteHeight + protocol::kNoteGap;
 constexpr int kDefaultPanelWidth = 340;
 constexpr int kMinPanelWidth = 300;
 constexpr int kMaxPanelPercent = 60;
@@ -855,8 +852,8 @@ void BoardView::resizeMural()
         maxBottom = std::max(maxBottom, note.y + NoteItem::kHeight);
     }
     const QSize viewport = d->scroll->viewport()->size();
-    d->mural->resize(std::max(viewport.width(), maxRight + kMuralMargin),
-                     std::max(viewport.height(), maxBottom + kMuralMargin));
+    d->mural->resize(std::max(viewport.width(), maxRight + protocol::kBoardMargin),
+                     std::max(viewport.height(), maxBottom + protocol::kBoardMargin));
 }
 
 void BoardView::organizeNotes()
@@ -870,9 +867,9 @@ void BoardView::organizeNotes()
     std::stable_sort(visible.begin(), visible.end(), [](const protocol::Note& a, const protocol::Note& b) {
         return QDateTime::fromString(a.createdAt, Qt::ISODate) < QDateTime::fromString(b.createdAt, Qt::ISODate);
     });
-    const int columns = std::max(1, (d->mural->width() - kMuralMargin) / kStepX);
+    const int columns = std::max(1, (d->mural->width() - protocol::kBoardMargin) / kStepX);
     for (int i = 0; i < visible.size(); ++i) {
-        const QPoint spot(kMuralMargin + (i % columns) * kStepX, kMuralMargin + (i / columns) * kStepY);
+        const QPoint spot(protocol::kBoardMargin + (i % columns) * kStepX, protocol::kBoardMargin + (i / columns) * kStepY);
         moveNote(visible.at(i).id, spot);
     }
 }
@@ -1123,9 +1120,9 @@ void BoardView::openLink(const QString& link)
 
 QPoint BoardView::freePosition() const
 {
-    for (int row = 0; row < kRows; ++row) {
-        for (int column = 0; column < kColumns; ++column) {
-            const QRect candidate(kMuralMargin + column * kStepX, kMuralMargin + row * kStepY, NoteItem::kWidth,
+    for (int row = 0; row < protocol::kBoardRows; ++row) {
+        for (int column = 0; column < protocol::kBoardColumns; ++column) {
+            const QRect candidate(protocol::kBoardMargin + column * kStepX, protocol::kBoardMargin + row * kStepY, NoteItem::kWidth,
                                   NoteItem::kHeight);
             const bool taken = std::any_of(d->notes.cbegin(), d->notes.cend(), [&candidate](const protocol::Note& note) {
                 return QRect(note.x, note.y, NoteItem::kWidth, NoteItem::kHeight).intersects(candidate);
@@ -1134,7 +1131,7 @@ QPoint BoardView::freePosition() const
                 return candidate.topLeft();
         }
     }
-    return QPoint(kMuralMargin, kMuralMargin);
+    return QPoint(protocol::kBoardMargin, protocol::kBoardMargin);
 }
 
 void BoardView::addNote()
