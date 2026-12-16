@@ -57,6 +57,14 @@ public:
     void doneNote(const QString& noteId, Done done) override;
     void undoNote(const QString& undoToken, NoteDone done) override;
 
+    bool supportsActivities() const override;
+    void listActivities(const QString& spaceId, ActivitiesDone done) override;
+    void createActivity(const QString& terminalId, const QString& text, ActivityDone done) override;
+    void startActivity(const QString& activityId, ActivityDone done) override;
+    void doneActivity(const QString& activityId, Done done) override;
+    void undoActivity(const QString& undoToken, ActivityDone done) override;
+    void deleteActivity(const QString& activityId, Done done) override;
+
 private:
     using Reply = std::function<void(const QJsonObject& response)>;
 
