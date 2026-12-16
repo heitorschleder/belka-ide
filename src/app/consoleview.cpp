@@ -700,6 +700,16 @@ struct ConsoleView::Private {
         return {};
     }
 
+    QString paneAfterSnapshot(const QString& ws) const
+    {
+        const QString first = firstPaneOf(ws);
+        if (paneId.isEmpty()) {
+            const bool keepEmpty = ws == workspaceId && (!plain() || first.isEmpty());
+            return keepEmpty ? QString() : first;
+        }
+        return paneIn(paneId, ws) ? paneId : first;
+    }
+
     QString firstCwdOf(const QString& ws) const
     {
         for (const herdr::Agent& a : snapshot.agents) {
@@ -1564,8 +1574,7 @@ void ConsoleView::setSnapshot(const herdr::Snapshot& snapshot)
     d->expandNewlyBlocked(blockedBefore);
 
     const QString ws = d->hasWorkspace(d->workspaceId) ? d->workspaceId : d->pickWorkspace();
-    const bool keepPane = d->paneId.isEmpty() ? ws == d->workspaceId : d->paneIn(d->paneId, ws);
-    d->moveTo(ws, keepPane ? d->paneId : d->firstPaneOf(ws));
+    d->moveTo(ws, d->paneAfterSnapshot(ws));
 }
 
 void ConsoleView::setAgentStatus(const QString& paneId, herdr::AgentStatus status)
