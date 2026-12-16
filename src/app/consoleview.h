@@ -9,6 +9,10 @@
 #include <functional>
 #include <memory>
 
+namespace belka::backend {
+class AgentBackend;
+}
+
 namespace belka::app {
 
 class ConsoleView : public QWidget {
@@ -20,6 +24,7 @@ public:
 
     void setAttachEnabled(bool enabled);
     void setAttachCommand(std::function<QStringList(const QString& paneId)> command);
+    void setBackend(backend::AgentBackend* agentBackend);
     void setSnapshot(const herdr::Snapshot& snapshot);
     void setAgentStatus(const QString& paneId, herdr::AgentStatus status);
     void setChangeCounts(const QHash<QString, int>& changedFilesByPane);
