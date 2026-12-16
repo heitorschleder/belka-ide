@@ -29,7 +29,7 @@ Toda conexão começa em **modo controle**. Uma conexão vira **modo terminal** 
 
 ## Códigos de erro
 
-`bad_request`, `not_found`, `agent_blocked` (prompt para agente bloqueado, decisão 4), `already_exists`, `spawn_failed`, `internal`.
+`bad_request`, `not_found`, `forbidden`, `agent_blocked` (prompt para agente bloqueado, decisão 4), `already_exists`, `spawn_failed`, `internal`.
 
 ## Tipos
 
@@ -87,9 +87,24 @@ Ao anexar, o servidor manda bytes que, aplicados num terminal limpo do mesmo tam
 2. As últimas até 1000 linhas do scrollback, depois as linhas da tela, cada célula com SGR de cor (256 cores ou RGB) e atributos (negrito, itálico, sublinhado, inverso) só quando mudam; `\r\n` entre linhas.
 3. Posição do cursor (`ESC[<row>;<col>H`), visibilidade (`ESC[?25h`/`l`) e modos que o programa ativou e que importam para a janela: teclado de aplicação (`ESC[?1h`), colar entre colchetes (`ESC[?2004h`), relato de mouse (`ESC[?1000h`/`1002h`/`1006h`).
 
+## Escopo por space
+
+Decidido em 16/12/2026: um agente só fala com agentes do próprio space. É uma barreira contra erro e contra instrução maliciosa lida pelo agente (um agente comprometido num projeto não alcança os de outro), não uma segurança contra processos do mesmo usuário.
+
+- Cada terminal recebe no ambiente `BELKA_TERMINAL_TOKEN`, um segredo aleatório (32 bytes, hex) gerado pelo servidor ao iniciar o processo e guardado só em memória.
+- Uma conexão de controle pode mandar `session.identify` `{ "token" }` (resposta `{ "terminalId", "spaceId" }`; token inválido → `forbidden`). A partir daí a conexão fica **restrita ao space desse terminal**:
+  - `state.snapshot` e os eventos só trazem o próprio space e os terminais dele;
+  - `terminal.read`, `terminal.attach`, `terminal.resize`, `agent.prompt` e `terminal.rename` em terminal de outro space → `forbidden`;
+  - `space.*`, `terminal.create`, `terminal.close`, `terminal.restart` e `server.shutdown` → `forbidden` (criar, fechar e encerrar é da pessoa, pela janela);
+  - `agent.report` só vale para o próprio terminal.
+- Conexão sem `session.identify` (a janela) tem acesso total.
+- `belka-server report` manda `session.identify` com `BELKA_TERMINAL_TOKEN` antes do `agent.report`.
+- Exceção futura, se precisar: opção por space "pode falar com: X", desligada por padrão.
+- O MCP da V3 segue a mesma regra.
+
 ## Hooks
 
-- Todo terminal recebe no ambiente `BELKA_TERMINAL_ID=t3` e `BELKA_SOCKET_PATH`.
+- Todo terminal recebe no ambiente `BELKA_TERMINAL_ID=t3`, `BELKA_TERMINAL_TOKEN` e `BELKA_SOCKET_PATH`.
 - O executável `belka-server report --status <idle|working|blocked|done> [--session <id>]` lê essas variáveis e chama `agent.report`. Serve para os hooks do Claude Code (`Notification` → `blocked`, `Stop` → `done`, `UserPromptSubmit` → `working`, `SessionStart` → `--session`).
 - Relato de hook vale mais que a leitura da tela por 30 s; depois disso a detecção volta a mandar.
 

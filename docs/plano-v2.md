@@ -79,3 +79,4 @@ Aprovado em 16/12/2026.
 2. **Agentes na primeira versão:** só o Claude Code. A tabela de regras de detecção fica pronta para somar outros depois.
 3. **Transição:** o `HerdrBackend` fica atrás da configuração até a fase D.
 4. **Windows** continua fora.
+5. **Escopo por space:** um agente só fala com agentes do próprio space (token por terminal; a janela tem acesso total). Detalhes em `protocolo-servidor.md`, *Escopo por space*.
