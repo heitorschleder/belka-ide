@@ -7,6 +7,7 @@
 #include <QFrame>
 #include <QScrollArea>
 #include <QHash>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -18,11 +19,13 @@
 #include <QToolButton>
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <utility>
 
 using belka::app::BoardView;
 using belka::app::NoteItem;
+using belka::app::noteColorFor;
 using belka::protocol::Note;
 namespace protocol = belka::protocol;
 
@@ -286,6 +289,23 @@ belka::herdr::Snapshot makeSnapshot()
     return snapshot;
 }
 
+QWidget* activeMouseTarget(QWidget* fallback)
+{
+    QWidget* grabber = QWidget::mouseGrabber();
+    return grabber ? grabber : fallback;
+}
+
+int topEdgeAt(const QImage& image, int x, const QColor& paper)
+{
+    for (int y = 0; y < image.height(); ++y) {
+        const QColor pixel = QColor::fromRgb(image.pixel(x, y));
+        if (std::abs(pixel.red() - paper.red()) <= 2 && std::abs(pixel.green() - paper.green()) <= 2
+            && std::abs(pixel.blue() - paper.blue()) <= 2)
+            return y;
+    }
+    return -1;
+}
+
 Note makeQueued(const QString& id, int position)
 {
     Note note = makeNote(id, QStringLiteral("general"), id);
@@ -321,6 +341,8 @@ private slots:
     void addNoteCreatesAndOpensPanel();
     void draggedNoteCallsMoveNote();
     void snapshotDuringDragKeepsNoteUnderMouse();
+    void firstDragKeepsCardUnderMouse();
+    void dragLeavesNoVacancyBehind();
     void doneRemovesNoteAndUndoRestoresIt();
     void agentDoneShowsToastAndAttention();
     void agentDoneWhileHiddenWaitsForBoard();
@@ -334,6 +356,7 @@ private slots:
     void authorLineShowsRealAuthor();
     void organizeLaysOutOverlappedNotesByCreation();
     void queueStripListsPriorizadosInOrder();
+    void queuedCardsStayStraightAndAligned();
     void emptyQueueStripShowsHint();
     void dragIdeaOntoStripEnqueuesAtEnd();
     void ideaHoverOverStripShowsSlotAtEnd();
@@ -437,6 +460,61 @@ void tst_BoardView::snapshotDuringDragKeepsNoteUnderMouse()
     QTest::mouseRelease(item, Qt::LeftButton, Qt::NoModifier, item->mapFromGlobal(item->mapToGlobal(grip)));
     QCOMPARE(backend.moves.size(), 1);
     QCOMPARE(backend.moves.first().second, view.findChild<QWidget*>(QStringLiteral("boardMural"))->mapFrom(&view, dragged));
+}
+
+void tst_BoardView::firstDragKeepsCardUnderMouse()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Arrastar"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+
+    auto* item = view.findChild<NoteItem*>(QStringLiteral("note-g1"));
+    QVERIFY(item);
+    const QPoint grip(40, 40);
+    QTest::mousePress(item, Qt::LeftButton, Qt::NoModifier, grip);
+    const QPoint start = item->mapToGlobal(grip);
+
+    sendMouse(activeMouseTarget(item), QEvent::MouseMove, QPoint(), start + QPoint(30, 10), Qt::NoButton,
+              Qt::LeftButton);
+    QCOMPARE(QWidget::mouseGrabber(), static_cast<QWidget*>(item));
+    const QPoint afterFirstMove = item->pos();
+
+    sendMouse(activeMouseTarget(item), QEvent::MouseMove, QPoint(), start + QPoint(150, 70), Qt::NoButton,
+              Qt::LeftButton);
+    QCOMPARE(item->pos(), afterFirstMove + QPoint(120, 60));
+    const QPoint dragged = item->pos();
+
+    QWidget* target = activeMouseTarget(item);
+    sendMouse(target, QEvent::MouseButtonRelease, target->mapFromGlobal(start + QPoint(150, 70)),
+              start + QPoint(150, 70), Qt::LeftButton, Qt::NoButton);
+    QVERIFY(QWidget::mouseGrabber() != static_cast<QWidget*>(item));
+    QCOMPARE(backend.moves.size(), 1);
+    QCOMPARE(backend.moves.first().first, QStringLiteral("g1"));
+    QCOMPARE(backend.moves.first().second,
+             view.findChild<QWidget*>(QStringLiteral("boardMural"))->mapFrom(&view, dragged));
+}
+
+void tst_BoardView::dragLeavesNoVacancyBehind()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Arrastar"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+
+    auto* item = view.findChild<NoteItem*>(QStringLiteral("note-g1"));
+    QVERIFY(item);
+    const QPoint grip(40, 40);
+    QTest::mousePress(item, Qt::LeftButton, Qt::NoModifier, grip);
+    sendMouse(activeMouseTarget(item), QEvent::MouseMove, QPoint(), item->mapToGlobal(grip) + QPoint(60, 30),
+              Qt::NoButton, Qt::LeftButton);
+    QVERIFY(item->isDragging());
+
+    QVERIFY(!view.findChild<QWidget*>(QStringLiteral("noteVacancy")));
 }
 
 void tst_BoardView::doneRemovesNoteAndUndoRestoresIt()
@@ -798,6 +876,33 @@ void tst_BoardView::queueStripListsPriorizadosInOrder()
     QCOMPARE(counts.size(), 2);
     QCOMPARE(counts.at(0)->text(), QStringLiteral("\u00b7 3 na ordem de implantação"));
     QCOMPARE(counts.at(1)->text(), QStringLiteral("\u00b7 1 soltas"));
+}
+
+void tst_BoardView::queuedCardsStayStraightAndAligned()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeQueued(QStringLiteral("q1"), 1), makeQueued(QStringLiteral("q2"), 2),
+                     makeQueued(QStringLiteral("q3"), 3)};
+
+    BoardView view;
+    view.resize(1200, 800);
+    view.show();
+    view.setBackend(&backend);
+
+    const int top = view.findChild<NoteItem*>(QStringLiteral("note-q1"))->y();
+    for (const QString& id : {QStringLiteral("q1"), QStringLiteral("q2"), QStringLiteral("q3")}) {
+        NoteItem* item = view.findChild<NoteItem*>(QStringLiteral("note-%1").arg(id));
+        QVERIFY(item);
+        QCOMPARE(item->y(), top);
+        const QImage image = item->grab().toImage();
+        const QColor paper = noteColorFor(QStringLiteral("blue"));
+        QCOMPARE(topEdgeAt(image, 20, paper), topEdgeAt(image, NoteItem::kWidth - 20, paper));
+        QVERIFY(topEdgeAt(image, 20, paper) > 0);
+    }
+
+    const QString dir = qEnvironmentVariable("BELKA_BOARD_SHOTS");
+    if (!dir.isEmpty())
+        QVERIFY(view.grab().save(dir + QStringLiteral("/135-faixa-alinhada.png")));
 }
 
 void tst_BoardView::emptyQueueStripShowsHint()

@@ -89,7 +89,6 @@ private:
     void layoutQueue();
     void updateSectionCounts();
     void beginItemDrag(const QString& noteId);
-    void showVacancy(const protocol::Note& note);
     void updateQueueDrag();
     void finishItemDrag(const QString& noteId, const QPoint& position);
     bool handleItemEvent(NoteItem* item, QEvent* event);
