@@ -11,12 +11,14 @@ add_library(belka_app STATIC
     gittoolview.h gittoolview.cpp
     mainwindow.h mainwindow.cpp
     newagentdialog.h newagentdialog.cpp
+    splashscreen.h splashscreen.cpp
 )
 target_include_directories(belka_app PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/app)
 target_link_libraries(belka_app PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent belka_herdr belka_backend belka_terminal belka_git belka_diff belka_review)
 
 add_executable(belka-ide main.cpp)
 target_link_libraries(belka-ide PRIVATE belka_app)
+target_compile_definitions(belka-ide PRIVATE BELKA_VERSION="${PROJECT_VERSION}")
 
 if(APPLE)
     set_target_properties(belka-ide PROPERTIES
