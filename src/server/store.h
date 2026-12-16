@@ -42,6 +42,10 @@ public:
     bool deleteNote(const QString& noteId);
     bool deleteNotesOfBoard(const QString& boardId);
 
+    bool beginTransaction();
+    bool commitTransaction();
+    void rollbackTransaction();
+
     QList<protocol::Activity> loadActivities(const QString& spaceId) const;
     std::optional<protocol::Activity> loadActivity(const QString& activityId) const;
     bool saveActivity(const protocol::Activity& activity);

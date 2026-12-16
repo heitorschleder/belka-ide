@@ -1,5 +1,7 @@
 #include "server/store.h"
 
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -17,6 +19,7 @@ private slots:
     void keepsWorktreePatternsAcrossReopen();
     void keepsNotesAndWriteGeneralPermissionAcrossReopen();
     void keepsActivitiesAcrossReopen();
+    void migratesVersionOneNotesToQueuePositionZero();
 };
 
 void TstStore::savesAndLoadsSpacesAndTerminals()
@@ -193,4 +196,35 @@ void TstStore::keepsActivitiesAcrossReopen()
 }
 
 QTEST_GUILESS_MAIN(TstStore)
+
+void TstStore::migratesVersionOneNotesToQueuePositionZero()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString connection = QStringLiteral("legacy-schema");
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        db.setDatabaseName(dir.path() + QStringLiteral("/belka.db"));
+        QVERIFY(db.open());
+        QSqlQuery query(db);
+        QVERIFY(query.exec(QStringLiteral("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")));
+        QVERIFY(query.exec(QStringLiteral("INSERT INTO meta (key, value) VALUES ('schema_version', '1')")));
+        QVERIFY(query.exec(QStringLiteral("CREATE TABLE notes (id TEXT PRIMARY KEY, board_id TEXT NOT NULL, "
+                                          "title TEXT NOT NULL, body TEXT NOT NULL, color TEXT NOT NULL, "
+                                          "tags_json TEXT NOT NULL, author TEXT NOT NULL, assignee TEXT NOT NULL, "
+                                          "links_json TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, "
+                                          "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")));
+        QVERIFY(query.exec(QStringLiteral("INSERT INTO notes VALUES ('n1', 's1', 'antigo', '', 'yellow', '[]', 'user', "
+                                          "'', '[]', 10, 20, '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z')")));
+    }
+    QSqlDatabase::removeDatabase(connection);
+
+    Store store(dir.path());
+    QVERIFY(store.isOpen());
+    const std::optional<belka::protocol::Note> note = store.loadNote(QStringLiteral("n1"));
+    QVERIFY(note.has_value());
+    QCOMPARE(note->title, QStringLiteral("antigo"));
+    QCOMPARE(note->queuePosition, 0);
+}
+
 #include "tst_store.moc"

@@ -253,6 +253,26 @@ bool sawEvent(const TestClient& client, const QString& name, const QString& key,
     return false;
 }
 
+QHash<QString, int> queuePositions(TestClient& client, const QString& boardId)
+{
+    QHash<QString, int> positions;
+    const QJsonArray notes = resultOf(client.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), boardId}}))
+                                 .value(QStringLiteral("notes"))
+                                 .toArray();
+    for (const QJsonValue& value : notes) {
+        const QJsonObject note = value.toObject();
+        positions.insert(note.value(QStringLiteral("id")).toString(), note.value(QStringLiteral("queuePosition")).toInt());
+    }
+    return positions;
+}
+
+QJsonArray queueCall(TestClient& client, const QString& method, const QString& noteId, const QJsonObject& extra = {})
+{
+    QJsonObject params = extra;
+    params.insert(QStringLiteral("noteId"), noteId);
+    return resultOf(client.request(method, params)).value(QStringLiteral("notes")).toArray();
+}
+
 QJsonObject createActivityOn(TestClient& client, const QString& terminalId, const QString& text, bool current = false)
 {
     return resultOf(client.request(QStringLiteral("activity.create"),
@@ -301,6 +321,13 @@ private slots:
     void noteWithoutPositionSkipsOccupiedSlot();
     void explicitNotePositionIsKept();
     void noteWithoutPositionIgnoresOtherBoards();
+    void queueEnqueueAppendsAndIsIdempotent();
+    void queueReorderShiftsOthersAndClamps();
+    void queueDequeueCompacts();
+    void queueDoneCompactsAndEmitsChanges();
+    void queueUndoLeavesQueue();
+    void queueIsRefusedForAgents();
+    void noteUpdateIgnoresQueuePosition();
     void activityCreateListAndStart();
     void activityRejectsBadInput();
     void activityDoneThenUndoRestoresSameId();
@@ -1213,6 +1240,175 @@ void TstServer::activitiesDieWithTheirTerminalAndSpace()
     server::Store store(harness.dataDir);
     QVERIFY(store.isOpen());
     QVERIFY(store.loadActivities(space).isEmpty());
+}
+
+void TstServer::queueEnqueueAppendsAndIsIdempotent()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString n1 = createNoteOn(client, space, QStringLiteral("um")).value(QStringLiteral("id")).toString();
+    const QString n2 = createNoteOn(client, space, QStringLiteral("dois")).value(QStringLiteral("id")).toString();
+    const QString n3 = createNoteOn(client, space, QStringLiteral("tres")).value(QStringLiteral("id")).toString();
+
+    QCOMPARE(queueCall(client, QStringLiteral("note.enqueue"), n2).size(), 1);
+    QCOMPARE(queueCall(client, QStringLiteral("note.enqueue"), n1).size(), 1);
+    QCOMPARE(queueCall(client, QStringLiteral("note.enqueue"), n2).size(), 0);
+
+    const QHash<QString, int> positions = queuePositions(client, space);
+    QCOMPARE(positions.value(n2), 1);
+    QCOMPARE(positions.value(n1), 2);
+    QCOMPARE(positions.value(n3), 0);
+}
+
+void TstServer::queueReorderShiftsOthersAndClamps()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString n1 = createNoteOn(client, space, QStringLiteral("um")).value(QStringLiteral("id")).toString();
+    const QString n2 = createNoteOn(client, space, QStringLiteral("dois")).value(QStringLiteral("id")).toString();
+    const QString n3 = createNoteOn(client, space, QStringLiteral("tres")).value(QStringLiteral("id")).toString();
+    const QString outside = createNoteOn(client, space, QStringLiteral("fora")).value(QStringLiteral("id")).toString();
+    for (const QString& id : {n1, n2, n3}) {
+        queueCall(client, QStringLiteral("note.enqueue"), id);
+    }
+
+    QCOMPARE(queueCall(client, QStringLiteral("note.reorder"), n3, {{QStringLiteral("position"), 1}}).size(), 3);
+    QHash<QString, int> positions = queuePositions(client, space);
+    QCOMPARE(positions.value(n3), 1);
+    QCOMPARE(positions.value(n1), 2);
+    QCOMPARE(positions.value(n2), 3);
+
+    queueCall(client, QStringLiteral("note.reorder"), n1, {{QStringLiteral("position"), 3}});
+    positions = queuePositions(client, space);
+    QCOMPARE(positions.value(n3), 1);
+    QCOMPARE(positions.value(n2), 2);
+    QCOMPARE(positions.value(n1), 3);
+
+    QCOMPARE(queueCall(client, QStringLiteral("note.reorder"), n1, {{QStringLiteral("position"), 99}}).size(), 0);
+    queueCall(client, QStringLiteral("note.reorder"), n1, {{QStringLiteral("position"), 0}});
+    positions = queuePositions(client, space);
+    QCOMPARE(positions.value(n1), 1);
+    QCOMPARE(positions.value(n3), 2);
+    QCOMPARE(positions.value(n2), 3);
+
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.reorder"),
+                                        {{QStringLiteral("noteId"), outside}, {QStringLiteral("position"), 1}})),
+             QStringLiteral("bad_request"));
+}
+
+void TstServer::queueDequeueCompacts()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString n1 = createNoteOn(client, space, QStringLiteral("um")).value(QStringLiteral("id")).toString();
+    const QString n2 = createNoteOn(client, space, QStringLiteral("dois")).value(QStringLiteral("id")).toString();
+    const QString n3 = createNoteOn(client, space, QStringLiteral("tres")).value(QStringLiteral("id")).toString();
+    for (const QString& id : {n1, n2, n3}) {
+        queueCall(client, QStringLiteral("note.enqueue"), id);
+    }
+
+    QCOMPARE(queueCall(client, QStringLiteral("note.dequeue"), n1,
+                       {{QStringLiteral("x"), 300}, {QStringLiteral("y"), 400}})
+                 .size(),
+             3);
+    const QHash<QString, int> positions = queuePositions(client, space);
+    QCOMPARE(positions.value(n1), 0);
+    QCOMPARE(positions.value(n2), 1);
+    QCOMPARE(positions.value(n3), 2);
+
+    const QJsonArray notes = resultOf(client.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), space}}))
+                                 .value(QStringLiteral("notes"))
+                                 .toArray();
+    for (const QJsonValue& value : notes) {
+        if (value.toObject().value(QStringLiteral("id")).toString() == n1) {
+            QCOMPARE(value.toObject().value(QStringLiteral("x")).toInt(), 300);
+            QCOMPARE(value.toObject().value(QStringLiteral("y")).toInt(), 400);
+        }
+    }
+}
+
+void TstServer::queueDoneCompactsAndEmitsChanges()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString n1 = createNoteOn(client, space, QStringLiteral("um")).value(QStringLiteral("id")).toString();
+    const QString n2 = createNoteOn(client, space, QStringLiteral("dois")).value(QStringLiteral("id")).toString();
+    const QString n3 = createNoteOn(client, space, QStringLiteral("tres")).value(QStringLiteral("id")).toString();
+    for (const QString& id : {n1, n2, n3}) {
+        queueCall(client, QStringLiteral("note.enqueue"), id);
+    }
+    QVERIFY(client.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+
+    QVERIFY(!resultOf(client.request(QStringLiteral("note.done"), {{QStringLiteral("noteId"), n1}}))
+                 .value(QStringLiteral("undoToken"))
+                 .toString()
+                 .isEmpty());
+    QVERIFY(waitUntil([&] { return sawEvent(client, QStringLiteral("note.changed"), QStringLiteral("id"), n2); }));
+    QVERIFY(waitUntil([&] { return sawEvent(client, QStringLiteral("note.changed"), QStringLiteral("id"), n3); }));
+    QVERIFY(!sawEvent(client, QStringLiteral("note.changed"), QStringLiteral("id"), n1));
+
+    const QHash<QString, int> positions = queuePositions(client, space);
+    QVERIFY(!positions.contains(n1));
+    QCOMPARE(positions.value(n2), 1);
+    QCOMPARE(positions.value(n3), 2);
+}
+
+void TstServer::queueUndoLeavesQueue()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString n1 = createNoteOn(client, space, QStringLiteral("um")).value(QStringLiteral("id")).toString();
+    queueCall(client, QStringLiteral("note.enqueue"), n1);
+
+    const QString token = resultOf(client.request(QStringLiteral("note.done"), {{QStringLiteral("noteId"), n1}}))
+                              .value(QStringLiteral("undoToken"))
+                              .toString();
+    const QJsonObject back = resultOf(client.request(QStringLiteral("note.undo"), {{QStringLiteral("undoToken"), token}}));
+    QCOMPARE(back.value(QStringLiteral("id")).toString(), n1);
+    QCOMPARE(back.value(QStringLiteral("queuePosition")).toInt(), 0);
+    QCOMPARE(queuePositions(client, space).value(n1), 0);
+}
+
+void TstServer::queueIsRefusedForAgents()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString space = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, space, QStringLiteral("a"));
+    const QString note = createNoteOn(control, space, QStringLiteral("nota")).value(QStringLiteral("id")).toString();
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.enqueue"), {{QStringLiteral("noteId"), note}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.reorder"),
+                                       {{QStringLiteral("noteId"), note}, {QStringLiteral("position"), 1}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("note.dequeue"),
+                                       {{QStringLiteral("noteId"), note}, {QStringLiteral("x"), 0}, {QStringLiteral("y"), 0}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(queuePositions(control, space).value(note), 0);
+}
+
+void TstServer::noteUpdateIgnoresQueuePosition()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    const QString n1 = createNoteOn(client, space, QStringLiteral("um")).value(QStringLiteral("id")).toString();
+    queueCall(client, QStringLiteral("note.enqueue"), n1);
+
+    const QJsonObject updated = resultOf(client.request(QStringLiteral("note.update"),
+                                                        {{QStringLiteral("noteId"), n1},
+                                                         {QStringLiteral("title"), QStringLiteral("novo")},
+                                                         {QStringLiteral("queuePosition"), 9}}));
+    QCOMPARE(updated.value(QStringLiteral("queuePosition")).toInt(), 1);
+    QCOMPARE(queuePositions(client, space).value(n1), 1);
 }
 
 QTEST_GUILESS_MAIN(TstServer)

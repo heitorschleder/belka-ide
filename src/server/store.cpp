@@ -12,7 +12,8 @@ namespace belka::server {
 
 namespace {
 
-constexpr auto kSchemaVersion = "1";
+constexpr auto kSchemaVersion = "2";
+constexpr auto kPreviousSchemaVersion = "1";
 
 QString commandToJson(const QStringList& command)
 {
@@ -233,7 +234,7 @@ std::optional<protocol::Note> Store::loadNote(const QString& noteId) const
 {
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral("SELECT id, board_id, title, body, color, tags_json, author, assignee, links_json, "
-                                 "x, y, created_at, updated_at FROM notes WHERE id = ?"));
+                                 "x, y, created_at, updated_at, queue_position FROM notes WHERE id = ?"));
     query.addBindValue(noteId);
     if (!query.exec() || !query.next()) {
         return std::nullopt;
@@ -252,6 +253,7 @@ std::optional<protocol::Note> Store::loadNote(const QString& noteId) const
     note.y = query.value(10).toInt();
     note.createdAt = query.value(11).toString();
     note.updatedAt = query.value(12).toString();
+    note.queuePosition = query.value(13).toInt();
     return note;
 }
 
@@ -259,8 +261,8 @@ bool Store::saveNote(const protocol::Note& note)
 {
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral("INSERT OR REPLACE INTO notes (id, board_id, title, body, color, tags_json, author, "
-                                 "assignee, links_json, x, y, created_at, updated_at) "
-                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+                                 "assignee, links_json, x, y, created_at, updated_at, queue_position) "
+                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     query.addBindValue(note.id);
     query.addBindValue(note.boardId);
     query.addBindValue(nonNull(note.title));
@@ -274,6 +276,7 @@ bool Store::saveNote(const protocol::Note& note)
     query.addBindValue(note.y);
     query.addBindValue(nonNull(note.createdAt));
     query.addBindValue(nonNull(note.updatedAt));
+    query.addBindValue(note.queuePosition);
     return query.exec();
 }
 
@@ -291,6 +294,21 @@ bool Store::deleteNotesOfBoard(const QString& boardId)
     query.prepare(QStringLiteral("DELETE FROM notes WHERE board_id = ?"));
     query.addBindValue(boardId);
     return query.exec();
+}
+
+bool Store::beginTransaction()
+{
+    return QSqlDatabase::database(m_connectionName, false).transaction();
+}
+
+bool Store::commitTransaction()
+{
+    return QSqlDatabase::database(m_connectionName, false).commit();
+}
+
+void Store::rollbackTransaction()
+{
+    QSqlDatabase::database(m_connectionName, false).rollback();
 }
 
 QList<protocol::Activity> Store::loadActivities(const QString& spaceId) const
@@ -411,6 +429,9 @@ bool Store::createSchema()
     if (!addColumnIfMissing("terminals", "can_write_general", "INTEGER NOT NULL DEFAULT 0")) {
         return false;
     }
+    if (!addColumnIfMissing("notes", "queue_position", "INTEGER NOT NULL DEFAULT 0")) {
+        return false;
+    }
     query.prepare(QStringLiteral("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)"));
     query.addBindValue(QLatin1String(kSchemaVersion));
     if (!query.exec()) {
@@ -422,8 +443,18 @@ bool Store::createSchema()
         m_error = QStringLiteral("versão do esquema ausente");
         return false;
     }
-    if (query.value(0).toString() != QLatin1String(kSchemaVersion)) {
-        m_error = QStringLiteral("versão do esquema não suportada: %1").arg(query.value(0).toString());
+    const QString version = query.value(0).toString();
+    if (version == QLatin1String(kPreviousSchemaVersion)) {
+        query.prepare(QStringLiteral("UPDATE meta SET value = ? WHERE key = 'schema_version'"));
+        query.addBindValue(QLatin1String(kSchemaVersion));
+        if (!query.exec()) {
+            m_error = query.lastError().text();
+            return false;
+        }
+        return true;
+    }
+    if (version != QLatin1String(kSchemaVersion)) {
+        m_error = QStringLiteral("versão do esquema não suportada: %1").arg(version);
         return false;
     }
     return true;

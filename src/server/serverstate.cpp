@@ -116,6 +116,32 @@ QString noteProblem(const protocol::Note& note)
     return {};
 }
 
+QStringList queueOrder(const QList<protocol::Note>& board)
+{
+    QList<protocol::Note> queued;
+    for (const protocol::Note& note : board) {
+        if (note.queuePosition > 0) {
+            queued.append(note);
+        }
+    }
+    std::stable_sort(queued.begin(), queued.end(), [](const protocol::Note& left, const protocol::Note& right) {
+        return left.queuePosition < right.queuePosition;
+    });
+    QStringList order;
+    for (const protocol::Note& note : std::as_const(queued)) {
+        order.append(note.id);
+    }
+    return order;
+}
+
+void setQueueOrder(QList<protocol::Note>& board, const QStringList& order)
+{
+    for (protocol::Note& note : board) {
+        const qsizetype index = order.indexOf(note.id);
+        note.queuePosition = index < 0 ? 0 : static_cast<int>(index) + 1;
+    }
+}
+
 QStringList cleanList(const QStringList& values)
 {
     QStringList cleaned;
@@ -592,6 +618,103 @@ Result<protocol::Note> ServerState::moveNote(const QString& noteId, int x, int y
     return R::success(note);
 }
 
+Result<QList<protocol::Note>> ServerState::enqueueNote(const QString& noteId)
+{
+    using R = Result<QList<protocol::Note>>;
+    const std::optional<protocol::Note> note = m_store->loadNote(noteId);
+    if (!note) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
+    }
+    const QList<protocol::Note> before = m_store->loadNotes(note->boardId);
+    QStringList order = queueOrder(before);
+    if (!order.contains(noteId)) {
+        order.append(noteId);
+    }
+    QList<protocol::Note> after = before;
+    setQueueOrder(after, order);
+    return commitQueue(before, after, {});
+}
+
+Result<QList<protocol::Note>> ServerState::reorderNote(const QString& noteId, int position)
+{
+    using R = Result<QList<protocol::Note>>;
+    const std::optional<protocol::Note> note = m_store->loadNote(noteId);
+    if (!note) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
+    }
+    const QList<protocol::Note> before = m_store->loadNotes(note->boardId);
+    QStringList order = queueOrder(before);
+    if (!order.contains(noteId)) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("post-it não está na fila"));
+    }
+    order.removeAll(noteId);
+    const int index = std::clamp(position - 1, 0, static_cast<int>(order.size()));
+    order.insert(index, noteId);
+    QList<protocol::Note> after = before;
+    setQueueOrder(after, order);
+    return commitQueue(before, after, {});
+}
+
+Result<QList<protocol::Note>> ServerState::dequeueNote(const QString& noteId, int x, int y)
+{
+    using R = Result<QList<protocol::Note>>;
+    const std::optional<protocol::Note> note = m_store->loadNote(noteId);
+    if (!note) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
+    }
+    const QList<protocol::Note> before = m_store->loadNotes(note->boardId);
+    QStringList order = queueOrder(before);
+    order.removeAll(noteId);
+    QList<protocol::Note> after = before;
+    setQueueOrder(after, order);
+    for (protocol::Note& candidate : after) {
+        if (candidate.id == noteId) {
+            candidate.x = x;
+            candidate.y = y;
+        }
+    }
+    return commitQueue(before, after, {});
+}
+
+Result<QList<protocol::Note>> ServerState::commitQueue(const QList<protocol::Note>& before,
+                                                       const QList<protocol::Note>& after,
+                                                       const QString& removedNoteId)
+{
+    using R = Result<QList<protocol::Note>>;
+    const QString now = nowIso();
+    QList<protocol::Note> changed;
+    for (qsizetype i = 0; i < after.size(); ++i) {
+        const protocol::Note& note = after.at(i);
+        const protocol::Note& previous = before.at(i);
+        if (note.id == removedNoteId) {
+            continue;
+        }
+        if (note.queuePosition != previous.queuePosition || note.x != previous.x || note.y != previous.y) {
+            protocol::Note copy = note;
+            copy.updatedAt = now;
+            changed.append(copy);
+        }
+    }
+    if (changed.isEmpty() && removedNoteId.isEmpty()) {
+        return R::success({});
+    }
+    if (!m_store->beginTransaction()) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    bool saved = removedNoteId.isEmpty() || m_store->deleteNote(removedNoteId);
+    for (qsizetype i = 0; saved && i < changed.size(); ++i) {
+        saved = m_store->saveNote(changed.at(i));
+    }
+    if (!saved || !m_store->commitTransaction()) {
+        m_store->rollbackTransaction();
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    for (const protocol::Note& note : std::as_const(changed)) {
+        emit noteChanged(protocol::toJson(note));
+    }
+    return R::success(changed);
+}
+
 Result<QString> ServerState::doneNote(const QString& noteId, const QString& actorTerminalId)
 {
     using R = Result<QString>;
@@ -599,8 +722,14 @@ Result<QString> ServerState::doneNote(const QString& noteId, const QString& acto
     if (!current) {
         return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
     }
-    if (!m_store->deleteNote(noteId)) {
-        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    const QList<protocol::Note> before = m_store->loadNotes(current->boardId);
+    QStringList order = queueOrder(before);
+    order.removeAll(noteId);
+    QList<protocol::Note> after = before;
+    setQueueOrder(after, order);
+    const Result<QList<protocol::Note>> compacted = commitQueue(before, after, noteId);
+    if (!compacted.ok()) {
+        return R::failure(compacted.code, compacted.message);
     }
     forgetExpiredUndos();
     const QString token = QString::fromLatin1(newToken());
@@ -620,7 +749,8 @@ Result<protocol::Note> ServerState::undoNote(const QString& undoToken)
     if (it == m_undos.constEnd()) {
         return R::failure(QStringLiteral("not_found"), QStringLiteral("desfazer vencido ou inexistente"));
     }
-    const protocol::Note note = it->note;
+    protocol::Note note = it->note;
+    note.queuePosition = 0;
     m_undos.remove(undoToken);
     if (!m_store->saveNote(note)) {
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));

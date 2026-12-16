@@ -76,7 +76,10 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `note.update` | `{ "noteId", ...campos presentes }` | `Note` |
 | `note.move` | `{ "noteId", "x", "y" }` | `Note` |
 | `note.done` | `{ "noteId" }` | `{ "undoToken" }`; remove o post-it |
-| `note.undo` | `{ "undoToken" }` | `Note`; recria com o mesmo id, até 10 s depois do `note.done` |
+| `note.undo` | `{ "undoToken" }` | `Note`; recria com o mesmo id, até 10 s depois do `note.done`, fora da fila |
+| `note.enqueue` | `{ "noteId" }` | `{ "notes": [Note] }`; só a janela; ver *Fila* |
+| `note.reorder` | `{ "noteId", "position" }` | `{ "notes": [Note] }`; só a janela; ver *Fila* |
+| `note.dequeue` | `{ "noteId", "x", "y" }` | `{ "notes": [Note] }`; só a janela; ver *Fila* |
 
 ## Eventos
 
@@ -89,6 +92,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `terminal.status_changed` | `{ "terminalId", "status", "agent" }` |
 | `note.created`, `note.updated` | `Note` (também o `note.created` do desfazer) |
 | `note.done` | `{ "noteId", "boardId", "title", "byTerminalId" }`; `byTerminalId` vazio quando foi a janela |
+| `note.changed` | `Note`; um por post-it cuja posição na fila mudou (ver *Fila*) |
 
 O cliente faz um `state.snapshot` ao conectar e depois aplica os eventos.
 
@@ -138,6 +142,22 @@ Note { "id": "n1", "boardId": "s1" | "general", "title": "texto", "body": "",
 - Reinício mantém os post-its (tabela `notes`).
 
 Escopo, para conexão identificada: `note.list`, `note.create`, `note.update`, `note.move`, `note.done` e `note.undo` só valem para o próprio space. O `general` só vale com `canWriteGeneral` do terminal. Outro quadro → `forbidden`. Eventos `note.*` seguem a mesma regra pelo `boardId`. `terminal.setPermissions` é só da janela (identificada → `forbidden`).
+
+## Fila
+
+Decidido em 16/12/2026 (ver `plano-fila.md`). Cada quadro tem a fila de implantação em `Note.queuePosition`: 0 fora da fila, 1..N na fila, sem buracos. Coluna `queue_position` (padrão 0) na tabela `notes`; o esquema foi para a versão 2, e a migração de uma base na versão 1 deixa os post-its antigos com 0.
+
+| Método | Parâmetros | Resposta |
+|---|---|---|
+| `note.enqueue` | `{ "noteId" }` | `{ "notes": [Note] }`: coloca no fim (N+1); já na fila: nada muda, `notes` vazio |
+| `note.reorder` | `{ "noteId", "position" }` | `{ "notes": [Note] }`: move para `position` (1..N, limitado), deslocando os outros; post-it fora da fila → `bad_request` |
+| `note.dequeue` | `{ "noteId", "x", "y" }` | `{ "notes": [Note] }`: `queuePosition` 0, nova posição no mural, os seguintes sobem |
+
+- `notes` traz só os post-its do quadro cujas posições mudaram. Cada um também sai como `note.changed`.
+- `note.done` de um priorizado compacta a fila (os seguintes sobem) e emite `note.changed` para cada um que mudou. `note.undo` devolve o post-it às Ideias (`queuePosition` 0).
+- Os três métodos rodam numa transação: a fila fica sempre 1..N.
+- Conexão identificada (agente): `note.enqueue`, `note.reorder` e `note.dequeue` → `forbidden`. `note.update` ignora `queuePosition`.
+- `note.list` devolve todos os post-its com `queuePosition`.
 
 ## Atividades
 
