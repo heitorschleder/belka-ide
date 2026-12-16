@@ -10,45 +10,10 @@ class TstNewAgentDialog : public QObject {
     Q_OBJECT
 
 private slots:
-    void tabCreateArgsUseNoFocusAndLabel();
-    void agentStartArgsPointAtPane();
-    void paneIdFromTabCreateOutput();
-    void paneIdFromTabCreateRejectsOtherOutput();
     void defaultFolderUsesFirstAgentCwd();
     void defaultFolderFallsBackToHome();
     void agentKindsIncludeClaudeFirst();
 };
-
-void TstNewAgentDialog::tabCreateArgsUseNoFocusAndLabel()
-{
-    const QStringList args = newagent::tabCreateArgs(QStringLiteral("w13"), QStringLiteral("/work/app"), QStringLiteral("Revisão"));
-    QCOMPARE(args, (QStringList{QStringLiteral("tab"), QStringLiteral("create"), QStringLiteral("--workspace"),
-                                QStringLiteral("w13"), QStringLiteral("--cwd"), QStringLiteral("/work/app"),
-                                QStringLiteral("--label"), QStringLiteral("Revisão"), QStringLiteral("--no-focus")}));
-}
-
-void TstNewAgentDialog::agentStartArgsPointAtPane()
-{
-    const QStringList args = newagent::agentStartArgs(QStringLiteral("Ana"), QStringLiteral("codex"), QStringLiteral("w13-2"));
-    QCOMPARE(args, (QStringList{QStringLiteral("agent"), QStringLiteral("start"), QStringLiteral("Ana"),
-                                QStringLiteral("--kind"), QStringLiteral("codex"), QStringLiteral("--pane"),
-                                QStringLiteral("w13-2")}));
-}
-
-void TstNewAgentDialog::paneIdFromTabCreateOutput()
-{
-    const QByteArray output =
-        R"({"type":"tab_created","tab":{"tab_id":"w13:t3","workspace_id":"w13","number":3,"label":"Ana",)"
-        R"("focused":false,"pane_count":1,"agent_status":"unknown"},"root_pane":{"pane_id":"w13:p7","tab_id":"w13:t3"}})";
-    QCOMPARE(newagent::paneIdFromTabCreate(output), QStringLiteral("w13:p7"));
-}
-
-void TstNewAgentDialog::paneIdFromTabCreateRejectsOtherOutput()
-{
-    QVERIFY(newagent::paneIdFromTabCreate("").isEmpty());
-    QVERIFY(newagent::paneIdFromTabCreate("aba criada").isEmpty());
-    QVERIFY(newagent::paneIdFromTabCreate(R"({"type":"tab_created","tab":{}})").isEmpty());
-}
 
 void TstNewAgentDialog::defaultFolderUsesFirstAgentCwd()
 {
@@ -81,5 +46,5 @@ void TstNewAgentDialog::agentKindsIncludeClaudeFirst()
     QVERIFY(kinds.contains(QStringLiteral("amp")));
 }
 
-QTEST_MAIN(TstNewAgentDialog)
+QTEST_GUILESS_MAIN(TstNewAgentDialog)
 #include "tst_newagentdialog.moc"

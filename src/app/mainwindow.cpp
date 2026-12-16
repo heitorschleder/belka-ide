@@ -10,7 +10,7 @@
 #include "newagentdialog.h"
 #include "theme.h"
 
-#include "herdr/herdrclient.h"
+#include "backend/herdrbackend.h"
 #include "review/commentpopover.h"
 #include "review/reviewsender.h"
 #include "review/reviewsession.h"
@@ -25,7 +25,6 @@
 #include <QFormLayout>
 #include <QInputDialog>
 #include <QLineEdit>
-#include <QProcess>
 #include <QPushButton>
 #include <QEvent>
 #include <QMenu>
@@ -66,12 +65,6 @@ bool askName(QWidget* parent, const QString& title, const QString& current, QStr
         return false;
     name = dialog.textValue().trimmed();
     return true;
-}
-
-QString firstLine(const QByteArray& text)
-{
-    const QStringList lines = QString::fromUtf8(text).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    return lines.isEmpty() ? QString() : lines.first().trimmed();
 }
 
 QString hex(const QColor& color)
@@ -151,10 +144,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     qApp->setStyleSheet(QStringLiteral("QToolTip { background: #2B2D30; color: %1; border: 1px solid #43454A; padding: 4px 8px; }")
                             .arg(hex(theme::text)));
 
-    m_herdr = new herdr::HerdrClient(this);
+    m_backend = new backend::HerdrBackend(this);
     m_scanner = new git::WorktreeScanner(this);
     m_review = new review::ReviewSession(this);
     m_sender = new review::ReviewSender(this);
+    m_sender->setBackend(m_backend);
 
     auto* central = new QWidget;
     central->setObjectName(QStringLiteral("central"));
@@ -172,6 +166,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     m_console = new ConsoleView;
     m_console->setAttachEnabled(qEnvironmentVariableIsEmpty("BELKA_NO_ATTACH"));
+    m_console->setAttachCommand([this](const QString& pane) { return m_backend->attachCommand(pane); });
     m_git = new GitToolView;
     m_tools = new QStackedWidget;
     m_tools->addWidget(m_console);
@@ -195,7 +190,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_scanTimer->setInterval(kScanIntervalMs);
     connect(m_scanTimer, &QTimer::timeout, this, &MainWindow::requestScan);
     m_scanTimer->start();
-    m_herdr->start();
+    m_backend->start();
 }
 
 MainWindow::~MainWindow() = default;
@@ -218,19 +213,19 @@ void MainWindow::connectHerdr()
         m_console->setHerdrState(installed ? ConsoleView::HerdrState::NotRunning
                                            : ConsoleView::HerdrState::NotInstalled);
     };
-    connect(m_herdr, &herdr::HerdrClient::connectedChanged, this, [this, applyHerdrState](bool connected) {
+    connect(m_backend, &backend::AgentBackend::connectedChanged, this, [this, applyHerdrState](bool connected) {
         m_connectionLabel->setText(connected ? QStringLiteral("herdr · socket conectado")
                                              : QStringLiteral("herdr · desconectado"));
         applyHerdrState(connected);
     });
     applyHerdrState(false);
-    connect(m_herdr, &herdr::HerdrClient::snapshotChanged, this, &MainWindow::onSnapshotChanged);
-    connect(m_herdr, &herdr::HerdrClient::agentStatusChanged, this,
+    connect(m_backend, &backend::AgentBackend::snapshotChanged, this, &MainWindow::onSnapshotChanged);
+    connect(m_backend, &backend::AgentBackend::agentStatusChanged, this,
             [this](const QString& paneId, herdr::AgentStatus status) {
                 m_console->setAgentStatus(paneId, status);
                 updateTopBar();
             });
-    connect(m_herdr, &herdr::HerdrClient::errorOccurred, this,
+    connect(m_backend, &backend::AgentBackend::errorOccurred, this,
             [this](const QString& message) { statusBar()->showMessage(QStringLiteral("herdr: ") + message, kStatusMessageMs); });
 
     connect(m_scanner, &git::WorktreeScanner::finished, this, &MainWindow::onScanFinished);
@@ -269,10 +264,10 @@ void MainWindow::connectReview()
 
 void MainWindow::onSnapshotChanged()
 {
-    m_console->setSnapshot(m_herdr->snapshot());
+    m_console->setSnapshot(m_backend->snapshot());
     updateTopBar();
     requestScan();
-    if (!m_pendingAgentPane.isEmpty() && m_herdr->snapshot().findAgent(m_pendingAgentPane)) {
+    if (!m_pendingAgentPane.isEmpty() && m_backend->snapshot().findAgent(m_pendingAgentPane)) {
         m_console->selectAgent(m_pendingAgentPane);
         m_pendingAgentPane.clear();
     }
@@ -281,7 +276,7 @@ void MainWindow::onSnapshotChanged()
 void MainWindow::requestScan()
 {
     QList<git::ScanRequest> requests;
-    for (const herdr::Agent& agent : m_herdr->snapshot().agents)
+    for (const herdr::Agent& agent : m_backend->snapshot().agents)
         requests.append({agent.paneId, agent.cwd});
     if (!requests.isEmpty())
         m_scanner->scan(requests);
@@ -310,7 +305,7 @@ void MainWindow::updateGitTargets()
     const QString workspaceId = m_console->currentWorkspaceId();
     QList<ReviewTarget> targets;
     QHash<QString, int> filesByWorktree;
-    for (const herdr::Agent& agent : m_herdr->snapshot().agents) {
+    for (const herdr::Agent& agent : m_backend->snapshot().agents) {
         if (agent.workspaceId != workspaceId)
             continue;
         const auto it = m_worktrees.constFind(agent.paneId);
@@ -333,7 +328,7 @@ void MainWindow::updatePendingCount()
 
 void MainWindow::updateTopBar()
 {
-    const herdr::Snapshot& snapshot = m_herdr->snapshot();
+    const herdr::Snapshot& snapshot = m_backend->snapshot();
     int working = 0;
     int blocked = 0;
     int done = 0;
@@ -372,7 +367,7 @@ void MainWindow::showCounterMenu(herdr::AgentStatus status)
         QString paneId;
         QString title;
     };
-    const herdr::Snapshot& snapshot = m_herdr->snapshot();
+    const herdr::Snapshot& snapshot = m_backend->snapshot();
     QList<Entry> entries;
     for (const herdr::Agent& agent : snapshot.agents) {
         if (agent.status == status)
@@ -411,7 +406,7 @@ void MainWindow::sendReview(const QString& paneId)
 {
     if (m_review->count(paneId) == 0)
         return;
-    const herdr::Agent* agent = m_herdr->snapshot().findAgent(paneId);
+    const herdr::Agent* agent = m_backend->snapshot().findAgent(paneId);
     const bool blocked = agent && agent->status == herdr::AgentStatus::Blocked;
     review::SendReviewDialog dialog(*m_review, paneId, agentName(paneId), blocked, this);
     if (dialog.exec() != QDialog::Accepted || !dialog.canSend())
@@ -436,18 +431,8 @@ void MainWindow::sendReview(const QString& paneId)
 
 QString MainWindow::agentName(const QString& paneId) const
 {
-    const herdr::Agent* agent = m_herdr->snapshot().findAgent(paneId);
+    const herdr::Agent* agent = m_backend->snapshot().findAgent(paneId);
     return agent ? agent->title : paneId;
-}
-
-QStringList renameSpaceArgs(const QString& workspaceId, const QString& name)
-{
-    return {QStringLiteral("workspace"), QStringLiteral("rename"), workspaceId, name};
-}
-
-QStringList renameAgentArgs(const QString& paneId, const QString& name)
-{
-    return {QStringLiteral("agent"), QStringLiteral("rename"), paneId, name};
 }
 
 void MainWindow::connectChrome()
@@ -479,7 +464,7 @@ void MainWindow::connectChrome()
 void MainWindow::renameSpace(const QString& workspaceId)
 {
     QString current;
-    for (const herdr::Workspace& workspace : m_herdr->snapshot().workspaces) {
+    for (const herdr::Workspace& workspace : m_backend->snapshot().workspaces) {
         if (workspace.id == workspaceId) {
             current = workspace.label;
             break;
@@ -488,29 +473,25 @@ void MainWindow::renameSpace(const QString& workspaceId)
     QString name;
     if (!askName(this, QStringLiteral("Renomear space"), current, name) || name.isEmpty() || name == current)
         return;
-    runHerdrRename(renameSpaceArgs(workspaceId, name), QStringLiteral("Space renomeado"));
+    m_backend->renameSpace(workspaceId, name, [this](bool ok, const QString&, const QString& error) {
+        statusBar()->showMessage(ok ? QStringLiteral("Space renomeado")
+                                    : QStringLiteral("Falha ao renomear: %1").arg(error),
+                                 kStatusMessageMs);
+    });
 }
 
 void MainWindow::renameAgent(const QString& paneId)
 {
-    const herdr::Agent* agent = m_herdr->snapshot().findAgent(paneId);
+    const herdr::Agent* agent = m_backend->snapshot().findAgent(paneId);
     const QString current = agent ? agent->title : QString();
     QString name;
     if (!askName(this, QStringLiteral("Renomear agente"), current, name) || name.isEmpty() || name == current)
         return;
-    runHerdrRename(renameAgentArgs(paneId, name), QStringLiteral("Agente renomeado"));
-}
-
-void MainWindow::runHerdrRename(const QStringList& args, const QString& doneMessage)
-{
-    auto* process = new QProcess(this);
-    connect(process, &QProcess::finished, this, [this, process, doneMessage](int exitCode) {
-        const QString message = exitCode == 0 ? doneMessage
-                                              : QStringLiteral("Falha ao renomear: %1").arg(firstLine(process->readAllStandardError()));
-        statusBar()->showMessage(message, kStatusMessageMs);
-        process->deleteLater();
+    m_backend->renameTerminal(paneId, name, [this](bool ok, const QString&, const QString& error) {
+        statusBar()->showMessage(ok ? QStringLiteral("Agente renomeado")
+                                    : QStringLiteral("Falha ao renomear: %1").arg(error),
+                                 kStatusMessageMs);
     });
-    process->start(QStringLiteral("herdr"), args);
 }
 
 void MainWindow::createSpace()
@@ -542,68 +523,34 @@ void MainWindow::createSpace()
     if (dialog.exec() != QDialog::Accepted || label->text().trimmed().isEmpty())
         return;
 
-    auto* process = new QProcess(this);
-    connect(process, &QProcess::finished, this, [this, process](int exitCode) {
-        const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed();
-        statusBar()->showMessage(exitCode == 0 ? QStringLiteral("Space criado")
-                                               : QStringLiteral("Falha ao criar o space: %1").arg(error),
+    m_backend->createSpace(label->text().trimmed(), folder->text(), [this](bool ok, const QString&, const QString& error) {
+        statusBar()->showMessage(ok ? QStringLiteral("Space criado")
+                                    : QStringLiteral("Falha ao criar o space: %1").arg(error),
                                  kStatusMessageMs);
-        process->deleteLater();
     });
-    process->start(QStringLiteral("herdr"), {QStringLiteral("workspace"), QStringLiteral("create"), QStringLiteral("--label"),
-                                             label->text().trimmed(), QStringLiteral("--cwd"), folder->text(),
-                                             QStringLiteral("--no-focus")});
 }
 
 void MainWindow::createAgent(const QString& workspaceId)
 {
-    const herdr::Snapshot snapshot = m_herdr->snapshot();
+    const herdr::Snapshot snapshot = m_backend->snapshot();
     NewAgentDialog dialog(newagent::defaultFolder(snapshot, workspaceId), this);
     if (dialog.exec() != QDialog::Accepted || dialog.agentName().isEmpty() || dialog.folder().isEmpty())
         return;
 
     const QString name = dialog.agentName();
-    const QString kind = dialog.agentKind();
     statusBar()->showMessage(QStringLiteral("Criando agente %1…").arg(name));
-    runHerdr(newagent::tabCreateArgs(workspaceId, dialog.folder(), name),
-             [this, name, kind](bool ok, const QByteArray& out, const QString& error) {
-                 const QString paneId = ok ? newagent::paneIdFromTabCreate(out) : QString();
-                 if (paneId.isEmpty()) {
-                     statusBar()->showMessage(QStringLiteral("Falha ao criar agente: %1")
-                                                  .arg(ok ? QStringLiteral("saída inesperada do herdr") : error),
-                                              kStatusMessageMs);
-                     return;
-                 }
-                 runHerdr(newagent::agentStartArgs(name, kind, paneId),
-                          [this, name, paneId](bool started, const QByteArray&, const QString& startError) {
-                              if (started) {
-                                  m_pendingAgentPane = paneId;
-                                  statusBar()->showMessage(QStringLiteral("Agente %1 criado").arg(name), kStatusMessageMs);
-                              } else {
-                                  statusBar()->showMessage(QStringLiteral("Aba criada, mas falha ao iniciar o agente %1: %2")
-                                                               .arg(name, startError),
-                                                           kStatusMessageMs);
-                              }
-                          });
-             });
-}
-
-void MainWindow::runHerdr(const QStringList& args,
-                          const std::function<void(bool, const QByteArray&, const QString&)>& done)
-{
-    auto* process = new QProcess(this);
-    connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
-        if (error != QProcess::FailedToStart)
-            return;
-        done(false, {}, process->errorString());
-        process->deleteLater();
-    });
-    connect(process, &QProcess::finished, this, [process, done](int exitCode, QProcess::ExitStatus status) {
-        const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed().section(QLatin1Char('\n'), 0, 0);
-        done(status == QProcess::NormalExit && exitCode == 0, process->readAllStandardOutput(), error);
-        process->deleteLater();
-    });
-    process->start(QStringLiteral("herdr"), args);
+    m_backend->createTerminal(workspaceId, name, dialog.folder(), dialog.agentKind(),
+                              [this, name](bool ok, const QString& paneId, const QString& error) {
+                                  if (ok) {
+                                      m_pendingAgentPane = paneId;
+                                      statusBar()->showMessage(QStringLiteral("Agente %1 criado").arg(name), kStatusMessageMs);
+                                  } else if (paneId.isEmpty()) {
+                                      statusBar()->showMessage(QStringLiteral("Falha ao criar agente: %1").arg(error),
+                                                               kStatusMessageMs);
+                                  } else {
+                                      statusBar()->showMessage(error, kStatusMessageMs);
+                                  }
+                              });
 }
 
 void MainWindow::changeEvent(QEvent* event)
@@ -617,7 +564,7 @@ void MainWindow::showSpaceMenu(const QPoint& globalPos)
 {
     QMenu menu(this);
     const QString current = m_console->currentWorkspaceId();
-    for (const herdr::Workspace& workspace : m_herdr->snapshot().workspaces) {
+    for (const herdr::Workspace& workspace : m_backend->snapshot().workspaces) {
         QAction* action = menu.addAction(workspace.label);
         action->setCheckable(true);
         action->setChecked(workspace.id == current);

@@ -3,8 +3,10 @@
 #include "herdr/herdrtypes.h"
 
 #include <QHash>
+#include <QStringList>
 #include <QWidget>
 
+#include <functional>
 #include <memory>
 
 namespace belka::app {
@@ -17,6 +19,7 @@ public:
     ~ConsoleView() override;
 
     void setAttachEnabled(bool enabled);
+    void setAttachCommand(std::function<QStringList(const QString& paneId)> command);
     void setSnapshot(const herdr::Snapshot& snapshot);
     void setAgentStatus(const QString& paneId, herdr::AgentStatus status);
     void setChangeCounts(const QHash<QString, int>& changedFilesByPane);

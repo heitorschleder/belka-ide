@@ -6,8 +6,6 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QLineEdit>
 #include <QPushButton>
 
@@ -19,30 +17,6 @@ QStringList agentKinds()
 {
     return {QStringLiteral("claude"), QStringLiteral("codex"), QStringLiteral("gemini"), QStringLiteral("opencode"),
             QStringLiteral("cursor"), QStringLiteral("amp")};
-}
-
-QStringList tabCreateArgs(const QString& workspaceId, const QString& cwd, const QString& label)
-{
-    return {QStringLiteral("tab"), QStringLiteral("create"), QStringLiteral("--workspace"), workspaceId,
-            QStringLiteral("--cwd"), cwd, QStringLiteral("--label"), label, QStringLiteral("--no-focus")};
-}
-
-QStringList agentStartArgs(const QString& name, const QString& kind, const QString& paneId)
-{
-    return {QStringLiteral("agent"), QStringLiteral("start"), name, QStringLiteral("--kind"), kind,
-            QStringLiteral("--pane"), paneId};
-}
-
-QString paneIdFromTabCreate(const QByteArray& stdoutJson)
-{
-    const QJsonDocument document = QJsonDocument::fromJson(stdoutJson);
-    if (!document.isObject())
-        return {};
-    const QJsonObject root = document.object();
-    const QJsonObject rootPane = root.value(QStringLiteral("root_pane")).toObject();
-    if (rootPane.contains(QStringLiteral("pane_id")))
-        return rootPane.value(QStringLiteral("pane_id")).toString();
-    return root.value(QStringLiteral("pane_id")).toString();
 }
 
 QString defaultFolder(const herdr::Snapshot& snapshot, const QString& workspaceId)
