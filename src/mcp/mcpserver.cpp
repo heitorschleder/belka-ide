@@ -4,6 +4,7 @@
 #include "protocol/protocol.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QHash>
 #include <QJsonDocument>
 #include <QStringList>
@@ -108,6 +109,11 @@ void copyOptional(const QJsonObject& args, const QString& key, QJsonObject* para
     if (args.contains(key)) {
         params->insert(key, args.value(key));
     }
+}
+
+QString absoluteWorktreePath(const QString& path)
+{
+    return QDir::cleanPath(QDir::current().absoluteFilePath(path));
 }
 
 QString ageText(const QString& createdAt)
@@ -218,7 +224,9 @@ QJsonObject McpServer::initialize(const QJsonValue& id, const QJsonObject& param
             "assuma um post-it (assign_to_me) ao começar a "
             "trabalhar nele e marque-o como feito (done_note) ao entregar: ele some do quadro. Atividades: "
             "mantenha a sua lista em dia, com uma atividade por tarefa que vai fazer; marque-a com "
-            "start_activity ao começar e conclua com done_activity ao terminar.")},
+            "start_activity ao começar e conclua com done_activity ao terminar. Worktrees: ao criar ou entrar "
+            "numa worktree para trabalhar, chame `set_worktree` com o caminho dela; ao terminar ou abandonar, "
+            "`clear_worktree`. É assim que a Belka sabe o que revisar.")},
     });
 }
 
@@ -243,6 +251,9 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
     QJsonObject activityAddProps {{QStringLiteral("text"), stringProp(QStringLiteral("Texto curto da tarefa que você vai fazer."))},
                                   {QStringLiteral("current"), boolProp(QStringLiteral("Marca a atividade como atual já ao criar."))}};
     QJsonObject activityIdProps {{QStringLiteral("id"), stringProp(QStringLiteral("Id da atividade, como a3."))}};
+    QJsonObject worktreeSetProps {{QStringLiteral("path"), stringProp(QStringLiteral("Pasta da worktree. Caminho relativo é resolvido pela pasta atual do seu terminal."))},
+                                  {QStringLiteral("base"), stringProp(QStringLiteral("Branch base da revisão, como main. Vazio: a Belka descobre a base sozinha."))}};
+    QJsonObject worktreePathProps {{QStringLiteral("path"), stringProp(QStringLiteral("Pasta da worktree a tirar da revisão."))}};
 
     QJsonArray tools;
     tools.append(tool(QStringLiteral("list_notes"),
@@ -272,6 +283,15 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
     tools.append(tool(QStringLiteral("done_activity"),
         QStringLiteral("Conclui a atividade e a remove da lista. Use ao terminar a tarefa."),
         activityIdProps, QJsonArray {QStringLiteral("id")}));
+    tools.append(tool(QStringLiteral("set_worktree"),
+        QStringLiteral("Informa à Belka a worktree em que você está trabalhando, para ela mostrar as alterações dela na revisão. Use ao criar ou entrar numa worktree para trabalhar. Pode haver mais de uma."),
+        worktreeSetProps, QJsonArray {QStringLiteral("path")}));
+    tools.append(tool(QStringLiteral("clear_worktree"),
+        QStringLiteral("Tira uma worktree da revisão. Use ao terminar ou abandonar a worktree."),
+        worktreePathProps, QJsonArray {QStringLiteral("path")}));
+    tools.append(tool(QStringLiteral("list_worktrees"),
+        QStringLiteral("Lista as worktrees informadas pelo seu terminal, uma por linha: caminho · base: <base ou automática>."),
+        {}, {}));
     return response(id, {{QStringLiteral("tools"), tools}});
 }
 
@@ -314,6 +334,12 @@ void McpServer::dispatchTool(const QString& name, const QJsonObject& args, const
         startActivity(args, text, isError);
     } else if (name == QLatin1String("done_activity")) {
         doneActivity(args, text, isError);
+    } else if (name == QLatin1String("set_worktree")) {
+        setWorktree(args, text, isError);
+    } else if (name == QLatin1String("clear_worktree")) {
+        clearWorktree(args, text, isError);
+    } else if (name == QLatin1String("list_worktrees")) {
+        listWorktrees(text, isError);
     } else {
         fail(text, isError, QStringLiteral("ferramenta desconhecida: %1").arg(name));
     }
@@ -496,6 +522,62 @@ void McpServer::doneActivity(const QJsonObject& args, QString* text, bool* isErr
     *text = QStringLiteral("Atividade %1 concluída e removida da lista.").arg(activityId);
 }
 
+void McpServer::setWorktree(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString path = requiredString(args, QStringLiteral("path"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    const QString absolute = absoluteWorktreePath(path);
+    const QString base = args.value(QStringLiteral("base")).toString().trimmed();
+    const BoardClient::Reply reply = m_board->request(
+        QStringLiteral("worktree.set"),
+        {{QStringLiteral("terminalId"), m_board->terminalId()}, {QStringLiteral("path"), absolute}, {QStringLiteral("base"), base}});
+    if (!reply.ok) {
+        fail(text, isError, worktreeFailure(reply.errorCode, reply.errorMessage, absolute));
+        return;
+    }
+    *text = QStringLiteral("Worktree informada: %1 · base: %2")
+                .arg(absolute, base.isEmpty() ? QStringLiteral("automática") : base);
+}
+
+void McpServer::clearWorktree(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString path = requiredString(args, QStringLiteral("path"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    const QString absolute = absoluteWorktreePath(path);
+    const BoardClient::Reply reply = m_board->request(
+        QStringLiteral("worktree.clear"), {{QStringLiteral("terminalId"), m_board->terminalId()}, {QStringLiteral("path"), absolute}});
+    if (!reply.ok) {
+        fail(text, isError, worktreeFailure(reply.errorCode, reply.errorMessage, absolute));
+        return;
+    }
+    *text = QStringLiteral("Worktree tirada da revisão: %1.").arg(absolute);
+}
+
+void McpServer::listWorktrees(QString* text, bool* isError) const
+{
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("worktree.list"), {{QStringLiteral("spaceId"), m_board->spaceId()}});
+    if (!reply.ok) {
+        fail(text, isError, worktreeFailure(reply.errorCode, reply.errorMessage, {}));
+        return;
+    }
+    QStringList lines;
+    for (const QJsonValue& value : reply.result.value(QStringLiteral("worktrees")).toArray()) {
+        const std::optional<protocol::AgentWorktree> worktree = protocol::agentWorktreeFromJson(value.toObject());
+        if (worktree && worktree->terminalId == m_board->terminalId()) {
+            lines.append(worktreeLine(*worktree));
+        }
+    }
+    *text = lines.isEmpty() ? QStringLiteral("Nenhuma worktree informada.") : lines.join(QLatin1Char('\n'));
+}
+
 QString McpServer::activityLine(const protocol::Activity& activity) const
 {
     QStringList parts {activity.text};
@@ -513,6 +595,20 @@ QString McpServer::activityFailure(const QString& code, const QString& message)
 {
     if (code == QLatin1String("forbidden")) {
         return QStringLiteral("Essa atividade não é da sua lista: você só altera as atividades do próprio terminal.");
+    }
+    return message;
+}
+
+QString McpServer::worktreeLine(const protocol::AgentWorktree& worktree) const
+{
+    return QStringLiteral("%1 · base: %2")
+        .arg(worktree.path, worktree.base.isEmpty() ? QStringLiteral("automática") : worktree.base);
+}
+
+QString McpServer::worktreeFailure(const QString& code, const QString& message, const QString& path)
+{
+    if (code == QLatin1String("bad_request")) {
+        return QStringLiteral("Essa pasta não é um repositório git: %1").arg(path);
     }
     return message;
 }
