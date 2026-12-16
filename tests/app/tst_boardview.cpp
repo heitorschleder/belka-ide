@@ -18,6 +18,8 @@
 #include <QToolButton>
 
 #include <algorithm>
+#include <functional>
+#include <utility>
 
 using belka::app::BoardView;
 using belka::app::NoteItem;
@@ -131,6 +133,10 @@ public:
     void enqueueNote(const QString& noteId, belka::backend::NotesDone done) override
     {
         enqueued.append(noteId);
+        if (failQueue) {
+            answer(done, false, {}, QStringLiteral("falhou"));
+            return;
+        }
         int total = 0;
         for (const Note& note : notes) {
             if (note.queuePosition > 0)
@@ -143,12 +149,16 @@ public:
                 changed.append(note);
             }
         }
-        done(true, changed, {});
+        answer(done, true, changed, {});
     }
 
     void reorderNote(const QString& noteId, int position, belka::backend::NotesDone done) override
     {
         reordered.append({noteId, position});
+        if (failQueue) {
+            answer(done, false, {}, QStringLiteral("falhou"));
+            return;
+        }
         int from = 0;
         int total = 0;
         for (const Note& note : notes) {
@@ -158,7 +168,7 @@ public:
                 from = note.queuePosition;
         }
         if (from == 0) {
-            done(false, {}, QStringLiteral("fora da fila"));
+            answer(done, false, {}, QStringLiteral("fora da fila"));
             return;
         }
         const int to = std::clamp(position, 1, total);
@@ -178,12 +188,16 @@ public:
                 changed.append(note);
             }
         }
-        done(true, changed, {});
+        answer(done, true, changed, {});
     }
 
     void dequeueNote(const QString& noteId, int x, int y, belka::backend::NotesDone done) override
     {
         dequeued.append({noteId, QPoint(x, y)});
+        if (failQueue) {
+            answer(done, false, {}, QStringLiteral("falhou"));
+            return;
+        }
         for (Note& note : notes) {
             if (note.id != noteId || note.queuePosition == 0)
                 continue;
@@ -198,14 +212,22 @@ public:
                     changed.append(other);
                 }
             }
-            done(true, changed, {});
+            answer(done, true, changed, {});
             return;
         }
-        done(false, {}, QStringLiteral("fora da fila"));
+        answer(done, false, {}, QStringLiteral("fora da fila"));
     }
 
     void setSupportsNotes(bool supported) { m_supportsNotes = supported; }
     void setSnapshot(const belka::herdr::Snapshot& snapshot) { m_snapshot = snapshot; }
+
+    void flushReplies()
+    {
+        const auto replies = pendingReplies;
+        pendingReplies.clear();
+        for (const auto& reply : replies)
+            reply();
+    }
 
     QList<Note> notes;
     QStringList listed;
@@ -217,8 +239,20 @@ public:
     QStringList enqueued;
     QList<QPair<QString, int>> reordered;
     QList<QPair<QString, QPoint>> dequeued;
+    bool deferQueue = false;
+    bool failQueue = false;
+    QList<std::function<void()>> pendingReplies;
 
 private:
+    void answer(const belka::backend::NotesDone& done, bool ok, const QList<Note>& changed, const QString& error)
+    {
+        if (!deferQueue) {
+            done(ok, changed, error);
+            return;
+        }
+        pendingReplies.append([done, ok, changed, error] { done(ok, changed, error); });
+    }
+
     void replace(const Note& note)
     {
         for (Note& existing : notes) {
@@ -307,8 +341,14 @@ private slots:
     void dragOutOfStripDequeuesAtDropPoint();
     void tirarDaFilaButtonDequeuesToFreeSpot();
     void organizeLeavesQueuedNotesAlone();
+    void ideaDropOnStripShowsCardAtEndBeforeReply();
+    void dequeueShowsCardOnMuralBeforeReply();
+    void reorderUpdatesNumbersBeforeReply();
+    void queueErrorReloadsBoardAndShowsMessage();
+    void draggedCardIsNotMovedByBoardReload();
     void saveBrief95Shots();
     void saveBrief117Shots();
+    void saveBrief123Shots();
 
 private:
     QTemporaryDir m_settingsDir;
@@ -396,7 +436,7 @@ void tst_BoardView::snapshotDuringDragKeepsNoteUnderMouse()
 
     QTest::mouseRelease(item, Qt::LeftButton, Qt::NoModifier, item->mapFromGlobal(item->mapToGlobal(grip)));
     QCOMPARE(backend.moves.size(), 1);
-    QCOMPARE(backend.moves.first().second, dragged);
+    QCOMPARE(backend.moves.first().second, view.findChild<QWidget*>(QStringLiteral("boardMural"))->mapFrom(&view, dragged));
 }
 
 void tst_BoardView::doneRemovesNoteAndUndoRestoresIt()
@@ -910,6 +950,197 @@ void tst_BoardView::organizeLeavesQueuedNotesAlone()
     QCOMPARE(backend.moves.size(), 2);
     for (const auto& move : backend.moves)
         QVERIFY(move.first != QStringLiteral("q1"));
+}
+
+void tst_BoardView::ideaDropOnStripShowsCardAtEndBeforeReply()
+{
+    FakeNotesBackend backend;
+    backend.deferQueue = true;
+    backend.notes = {makeQueued(QStringLiteral("q1"), 1),
+                     makeNote(QStringLiteral("i1"), QStringLiteral("general"), QStringLiteral("Ideia"))};
+
+    BoardView view;
+    view.resize(1200, 800);
+    view.show();
+    view.setBackend(&backend);
+
+    QWidget* strip = view.findChild<QScrollArea*>(QStringLiteral("queueScroll"))->viewport();
+    const QPoint target = strip->mapToGlobal(QPoint(strip->width() - 120, strip->height() / 2));
+    NoteItem* idea = view.findChild<NoteItem*>(QStringLiteral("note-i1"));
+    dragNote(idea, QPoint(60, 60), target);
+
+    QCOMPARE(backend.enqueued, QStringList{QStringLiteral("i1")});
+    QVERIFY(backend.pendingReplies.size() == 1);
+    QCOMPARE(idea->parentWidget()->objectName(), QStringLiteral("queueRow"));
+    QCOMPARE(idea->note().queuePosition, 2);
+    QCOMPARE(idea->pos().x(), 12 + (NoteItem::kWidth + protocol::kNoteGap));
+
+    backend.flushReplies();
+    QCOMPARE(idea->note().queuePosition, 2);
+    QCOMPARE(idea->pos().x(), 12 + (NoteItem::kWidth + protocol::kNoteGap));
+}
+
+void tst_BoardView::dequeueShowsCardOnMuralBeforeReply()
+{
+    FakeNotesBackend backend;
+    backend.deferQueue = true;
+    backend.notes = {makeQueued(QStringLiteral("q1"), 1), makeQueued(QStringLiteral("q2"), 2)};
+
+    BoardView view;
+    view.resize(1200, 800);
+    view.show();
+    view.setBackend(&backend);
+
+    QWidget* mural = view.findChild<QWidget*>(QStringLiteral("boardMural"));
+    const QPoint drop = mural->mapToGlobal(QPoint(400, 300));
+    NoteItem* item = view.findChild<NoteItem*>(QStringLiteral("note-q1"));
+    dragNote(item, QPoint(30, 30), drop);
+
+    QCOMPARE(backend.dequeued.size(), 1);
+    QCOMPARE(item->parentWidget(), mural);
+    QCOMPARE(item->note().queuePosition, 0);
+    QCOMPARE(item->note().x, 370);
+    QCOMPARE(item->note().y, 270);
+    QCOMPARE(view.findChild<NoteItem*>(QStringLiteral("note-q2"))->note().queuePosition, 1);
+
+    backend.flushReplies();
+    QCOMPARE(item->note().queuePosition, 0);
+}
+
+void tst_BoardView::reorderUpdatesNumbersBeforeReply()
+{
+    FakeNotesBackend backend;
+    backend.deferQueue = true;
+    backend.notes = {makeQueued(QStringLiteral("q1"), 1), makeQueued(QStringLiteral("q2"), 2),
+                     makeQueued(QStringLiteral("q3"), 3), makeQueued(QStringLiteral("q4"), 4)};
+
+    BoardView view;
+    view.resize(1200, 800);
+    view.show();
+    view.setBackend(&backend);
+
+    NoteItem* first = view.findChild<NoteItem*>(QStringLiteral("note-q1"));
+    const int step = NoteItem::kWidth + protocol::kNoteGap;
+    const QPoint grab(NoteItem::kWidth / 2, NoteItem::kHeight / 2);
+    const QPoint target = first->parentWidget()->mapToGlobal(QPoint(12 + step + NoteItem::kWidth / 2 + 5, grab.y()));
+    dragNote(first, grab, target);
+
+    QCOMPARE(first->note().queuePosition, 3);
+    QCOMPARE(view.findChild<NoteItem*>(QStringLiteral("note-q2"))->note().queuePosition, 1);
+    QCOMPARE(view.findChild<NoteItem*>(QStringLiteral("note-q3"))->note().queuePosition, 2);
+    QCOMPARE(view.findChild<NoteItem*>(QStringLiteral("note-q4"))->note().queuePosition, 4);
+
+    backend.flushReplies();
+    QCOMPARE(first->note().queuePosition, 3);
+}
+
+void tst_BoardView::queueErrorReloadsBoardAndShowsMessage()
+{
+    FakeNotesBackend backend;
+    backend.failQueue = true;
+    backend.notes = {makeQueued(QStringLiteral("q1"), 1),
+                     makeNote(QStringLiteral("i1"), QStringLiteral("general"), QStringLiteral("Ideia"))};
+
+    BoardView view;
+    view.resize(1200, 800);
+    view.show();
+    view.setBackend(&backend);
+    QSignalSpy status(&view, &BoardView::statusMessage);
+    const int listedBefore = backend.listed.size();
+
+    QWidget* strip = view.findChild<QScrollArea*>(QStringLiteral("queueScroll"))->viewport();
+    const QPoint target = strip->mapToGlobal(QPoint(strip->width() - 120, strip->height() / 2));
+    dragNote(view.findChild<NoteItem*>(QStringLiteral("note-i1")), QPoint(60, 60), target);
+
+    QCOMPARE(backend.enqueued, QStringList{QStringLiteral("i1")});
+    QVERIFY(backend.listed.size() > listedBefore);
+    bool messaged = false;
+    for (const QList<QVariant>& call : std::as_const(status)) {
+        if (call.first().toString() == QStringLiteral("falhou"))
+            messaged = true;
+    }
+    QVERIFY(messaged);
+    QCOMPARE(view.findChild<NoteItem*>(QStringLiteral("note-i1"))->note().queuePosition, 0);
+    QCOMPARE(view.findChild<NoteItem*>(QStringLiteral("note-i1"))->parentWidget()->objectName(),
+             QStringLiteral("boardMural"));
+}
+
+void tst_BoardView::draggedCardIsNotMovedByBoardReload()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeQueued(QStringLiteral("q1"), 1),
+                     makeNote(QStringLiteral("i1"), QStringLiteral("general"), QStringLiteral("Ideia"))};
+
+    BoardView view;
+    view.resize(1200, 800);
+    view.show();
+    view.setBackend(&backend);
+
+    NoteItem* idea = view.findChild<NoteItem*>(QStringLiteral("note-i1"));
+    QWidget* strip = view.findChild<QScrollArea*>(QStringLiteral("queueScroll"))->viewport();
+    const QPoint target = strip->mapToGlobal(QPoint(strip->width() - 120, strip->height() / 2));
+    const QPoint start = idea->mapToGlobal(QPoint(60, 60));
+    sendMouse(idea, QEvent::MouseButtonPress, QPoint(60, 60), start, Qt::LeftButton, Qt::LeftButton);
+    sendMouse(idea, QEvent::MouseMove, idea->mapFromGlobal(start + QPoint(12, 12)), start + QPoint(12, 12),
+              Qt::NoButton, Qt::LeftButton);
+    sendMouse(idea, QEvent::MouseMove, idea->mapFromGlobal(target), target, Qt::NoButton, Qt::LeftButton);
+    QCOMPARE(idea->parentWidget(), static_cast<QWidget*>(&view));
+    const QPoint midDrag = idea->pos();
+
+    view.setSnapshot(backend.snapshot());
+    QCOMPARE(idea->parentWidget(), static_cast<QWidget*>(&view));
+    QCOMPARE(idea->pos(), midDrag);
+
+    sendMouse(idea, QEvent::MouseButtonRelease, idea->mapFromGlobal(target), target, Qt::LeftButton, Qt::NoButton);
+    QCOMPARE(backend.enqueued, QStringList{QStringLiteral("i1")});
+}
+
+void tst_BoardView::saveBrief123Shots()
+{
+    const QString dir = qEnvironmentVariable("BELKA_BOARD_SHOTS");
+    if (dir.isEmpty())
+        QSKIP("BELKA_BOARD_SHOTS nao definido");
+
+    FakeNotesBackend backend;
+    const QStringList colors{QStringLiteral("green"), QStringLiteral("blue"), QStringLiteral("yellow")};
+    const QStringList titles{QStringLiteral("Exportar relatório em CSV"), QStringLiteral("Login com e-mail e senha"),
+                             QStringLiteral("Paginar a consulta")};
+    for (int i = 0; i < titles.size(); ++i) {
+        Note note = makeQueued(QStringLiteral("q%1").arg(i + 1), i + 1);
+        note.title = titles.at(i);
+        note.color = colors.at(i);
+        backend.notes.append(note);
+    }
+    const QStringList ideas{QStringLiteral("Atalhos de teclado"), QStringLiteral("Busca global")};
+    for (int i = 0; i < ideas.size(); ++i) {
+        Note note = makeNote(QStringLiteral("i%1").arg(i + 1), QStringLiteral("general"), ideas.at(i));
+        note.x = protocol::kBoardMargin + i * (NoteItem::kWidth + protocol::kNoteGap);
+        note.y = protocol::kBoardMargin + 120;
+        backend.notes.append(note);
+    }
+
+    BoardView view;
+    view.resize(1200, 800);
+    view.show();
+    view.setBackend(&backend);
+    view.setActive(true);
+    QTest::qWait(50);
+
+    NoteItem* idea = view.findChild<NoteItem*>(QStringLiteral("note-i1"));
+    QWidget* strip = view.findChild<QScrollArea*>(QStringLiteral("queueScroll"))->viewport();
+    const QPoint target = strip->mapToGlobal(QPoint(strip->width() / 2, strip->height() / 2));
+    const QPoint start = idea->mapToGlobal(QPoint(60, 60));
+    sendMouse(idea, QEvent::MouseButtonPress, QPoint(60, 60), start, Qt::LeftButton, Qt::LeftButton);
+    sendMouse(idea, QEvent::MouseMove, idea->mapFromGlobal(start + QPoint(12, 12)), start + QPoint(12, 12),
+              Qt::NoButton, Qt::LeftButton);
+    sendMouse(idea, QEvent::MouseMove, idea->mapFromGlobal(target + QPoint(0, 10)), target + QPoint(0, 10),
+              Qt::NoButton, Qt::LeftButton);
+    QTest::qWait(20);
+    QVERIFY(view.grab().save(dir + QStringLiteral("/123-arraste-meio.png")));
+    sendMouse(idea, QEvent::MouseButtonRelease, idea->mapFromGlobal(target), target, Qt::LeftButton, Qt::NoButton);
+
+    QTest::qWait(20);
+    QVERIFY(view.findChild<QScrollArea*>(QStringLiteral("queueScroll"))->grab().save(dir + QStringLiteral("/123-selo-faixa.png")));
 }
 
 void tst_BoardView::saveBrief117Shots()

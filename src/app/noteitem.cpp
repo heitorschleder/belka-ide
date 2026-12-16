@@ -26,8 +26,7 @@ constexpr int kTitleLines = 2;
 constexpr int kBodyGap = 6;
 constexpr int kFooterGap = 4;
 constexpr int kQueueShift = 24;
-constexpr int kBadgeSize = 20;
-constexpr int kBadgeInset = 4;
+constexpr int kBadgeSize = 16;
 
 struct NamedColor {
     const char* name;
@@ -163,7 +162,8 @@ void NoteItem::paintEvent(QPaintEvent*)
     }
 
     if (m_note.queuePosition > 0) {
-        const QRectF badge(kBadgeInset, kBadgeInset, kBadgeSize, kBadgeSize);
+        painter.resetTransform();
+        const QRectF badge(0, 0, kBadgeSize, kBadgeSize);
         painter.setPen(Qt::NoPen);
         painter.setBrush(theme::accent);
         painter.drawEllipse(badge);
@@ -258,13 +258,16 @@ void NoteItem::mouseMoveEvent(QMouseEvent* event)
 {
     if (!(event->buttons() & Qt::LeftButton) || m_pressedOnBox)
         return;
-    const QPoint delta = event->globalPosition().toPoint() - m_pressGlobal;
-    if (!m_dragging && delta.manhattanLength() < kDragThreshold)
-        return;
-    m_dragging = true;
-    setCursor(Qt::ClosedHandCursor);
+    if (!m_dragging) {
+        if ((event->globalPosition().toPoint() - m_pressGlobal).manhattanLength() < kDragThreshold)
+            return;
+        m_dragging = true;
+        setCursor(Qt::ClosedHandCursor);
+        emit dragStarted(m_note.id);
+        m_startPos = pos();
+    }
     raise();
-    move(clampedTarget(m_startPos + delta));
+    move(clampedTarget(m_startPos + event->globalPosition().toPoint() - m_pressGlobal));
     event->accept();
 }
 
@@ -275,16 +278,18 @@ void NoteItem::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     setCursor(Qt::OpenHandCursor);
-    if (m_pressedOnBox) {
+    const bool wasDragging = m_dragging;
+    const bool pressedOnBox = m_pressedOnBox;
+    m_pressedOnBox = false;
+    m_dragging = false;
+    if (pressedOnBox) {
         if (checkRect().contains(event->pos()))
             emit doneRequested(m_note.id);
-    } else if (m_dragging) {
+    } else if (wasDragging) {
         emit dragFinished(m_note.id, pos());
     } else {
         emit selected(m_note.id);
     }
-    m_pressedOnBox = false;
-    m_dragging = false;
     event->accept();
 }
 
