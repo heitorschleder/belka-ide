@@ -53,6 +53,7 @@ QJsonObject toJson(const Space& space)
     return {{QStringLiteral("id"), space.id},
             {QStringLiteral("name"), space.name},
             {QStringLiteral("cwd"), space.cwd},
+            {QStringLiteral("worktreePatterns"), QJsonArray::fromStringList(space.worktreePatterns)},
             {QStringLiteral("order"), space.order}};
 }
 
@@ -95,6 +96,9 @@ std::optional<Space> spaceFromJson(const QJsonObject& object)
     space.id = id;
     space.name = object.value(QStringLiteral("name")).toString();
     space.cwd = object.value(QStringLiteral("cwd")).toString();
+    for (const QJsonValue& v : object.value(QStringLiteral("worktreePatterns")).toArray()) {
+        space.worktreePatterns.append(v.toString());
+    }
     space.order = object.value(QStringLiteral("order")).toInt();
     return space;
 }

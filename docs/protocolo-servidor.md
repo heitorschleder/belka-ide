@@ -58,6 +58,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `events.subscribe` | — | `{}`; a partir daí a conexão recebe eventos |
 | `space.create` | `{ "name", "cwd" }` | `Space` |
 | `space.rename` | `{ "spaceId", "name" }` | `Space` |
+| `space.configure` | `{ "spaceId", "worktreePatterns": [string] }` | `Space` |
 | `space.close` | `{ "spaceId" }` | `{}`; encerra os terminais dele |
 | `terminal.create` | `{ "spaceId", "name"?, "cwd"?, "command"?: ["claude"], "cols", "rows" }` | `Terminal`; sem `command`, abre o shell do usuário (`$SHELL`); sem `cwd`, a do space |
 | `terminal.rename` | `{ "terminalId", "name" }` | `Terminal` |
@@ -89,6 +90,10 @@ Ao anexar, o servidor manda bytes que, aplicados num terminal limpo do mesmo tam
 2. As últimas até 1000 linhas do scrollback, depois as linhas da tela, cada célula com SGR de cor (256 cores ou RGB) e atributos (negrito, itálico, sublinhado, inverso) só quando mudam; `\r\n` entre linhas.
 3. Posição do cursor (`ESC[<row>;<col>H`), visibilidade (`ESC[?25h`/`l`) e modos que o programa ativou e que importam para a janela: teclado de aplicação (`ESC[?1h`), colar entre colchetes (`ESC[?2004h`), relato de mouse (`ESC[?1000h`/`1002h`/`1006h`).
 
+## Pastas de worktree do space
+
+Decidido em 16/12/2026. `Space.worktreePatterns` é uma lista de padrões glob relativos ao `cwd` do space (ex.: `.worktrees/*/*`, `../belka-ide-wt/*`) que dizem onde ficam as worktrees dos agentes daquele space. A aba Git lista essas worktrees. Lista vazia: a janela procura sozinha (`.worktrees/*/*`, `.worktrees/*`, `../<nome-da-pasta>-wt/*` e o `git worktree list` de cada repositório achado na pasta e nos padrões). Mudar pelo `space.configure` (só a janela; agente identificado recebe `forbidden`), que emite `space.updated`.
+
 ## Escopo por space
 
 Decidido em 16/12/2026: um agente só fala com agentes do próprio space. É uma barreira contra erro e contra instrução maliciosa lida pelo agente (um agente comprometido num projeto não alcança os de outro), não uma segurança contra processos do mesmo usuário.
@@ -112,4 +117,4 @@ Decidido em 16/12/2026: um agente só fala com agentes do próprio space. É uma
 
 ## Persistência
 
-SQLite em `~/.local/share/belka/belka.db` (macOS: `~/Library/Application Support/belka/belka.db`), modo WAL. `BELKA_DATA_DIR` sobrepõe (testes). Tabelas: `meta(key, value)` com `schema_version` e contadores de id; `spaces(id, name, cwd, ord)`; `terminals(id, space_id, name, cwd, command_json, agent, agent_session, ord)`. Ao subir, o servidor recria os spaces e lista os terminais do banco como `alive: false`; a janela oferece reabrir e, para agente com `agentSession`, retomar com `claude --resume <sessão>`.
+SQLite em `~/.local/share/belka/belka.db` (macOS: `~/Library/Application Support/belka/belka.db`), modo WAL. `BELKA_DATA_DIR` sobrepõe (testes). Tabelas: `meta(key, value)` com `schema_version` e contadores de id; `spaces(id, name, cwd, worktree_patterns_json, ord)`; `terminals(id, space_id, name, cwd, command_json, agent, agent_session, ord)`. Ao subir, o servidor recria os spaces e lista os terminais do banco como `alive: false`; a janela oferece reabrir e, para agente com `agentSession`, retomar com `claude --resume <sessão>`.

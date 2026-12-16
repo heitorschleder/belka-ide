@@ -20,6 +20,7 @@ struct Space {
     QString id;
     QString name;
     QString cwd;
+    QStringList worktreePatterns;
     int order = 0;
 };
 

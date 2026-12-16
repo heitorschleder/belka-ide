@@ -27,6 +27,12 @@ public:
 
     virtual void createSpace(const QString& name, const QString& cwd, Done done) = 0;
     virtual void renameSpace(const QString& workspaceId, const QString& name, Done done) = 0;
+    virtual bool supportsSpaceConfig() const { return false; }
+    virtual void configureSpace(const QString& workspaceId, const QStringList& worktreePatterns, Done done)
+    {
+        Q_UNUSED(worktreePatterns);
+        done(false, workspaceId, QStringLiteral("não suportado neste servidor"));
+    }
     virtual void createTerminal(const QString& workspaceId, const QString& name, const QString& cwd,
                                 const QString& agentKind, Done done) = 0;
     virtual void renameTerminal(const QString& paneId, const QString& name, Done done) = 0;

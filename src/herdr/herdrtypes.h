@@ -5,6 +5,7 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <QStringList>
 
 #include <optional>
 
@@ -19,6 +20,8 @@ struct Workspace {
     QString id;
     QString label;
     int number = 0;
+    QString cwd;
+    QStringList worktreePatterns;
     bool focused = false;
     AgentStatus status = AgentStatus::Unknown;
 };
