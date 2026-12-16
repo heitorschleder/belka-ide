@@ -1015,7 +1015,7 @@ struct ConsoleView::Private {
             QTreeWidgetItem* top = tree->topLevelItem(i);
             applyItem(top);
             const QString id = top->data(0, kIdRole).toString();
-            const bool open = panesOf(id).isEmpty() || expandedFor(id);
+            const bool open = expandedFor(id);
             if (top->isExpanded() != open)
                 top->setExpanded(open);
             for (int j = 0; j < top->childCount(); ++j)

@@ -762,6 +762,11 @@ void TestConsoleView::emptySpaceOffersCreateAgentRow()
     QTreeWidgetItem* create = idle->child(0);
     QCOMPARE(create->text(0), QStringLiteral("Criar agente"));
 
+    tree->collapseItem(idle);
+    view.setSnapshot(makeSnapshotWithIdleSpace());
+    QVERIFY(!idle->isExpanded());
+    tree->expandItem(idle);
+
     QSignalSpy requested(&view, &ConsoleView::newAgentRequested);
     QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(create).center());
     QCOMPARE(requested.count(), 1);
