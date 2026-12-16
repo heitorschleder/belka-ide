@@ -258,12 +258,20 @@ Result<Empty> ServerState::closeSpace(const QString& spaceId)
     for (const QString& terminalId : owned) {
         closeTerminal(terminalId);
     }
-    if (!m_store->deleteNotesOfBoard(spaceId) || !m_store->deleteSpace(spaceId)) {
+    if (!m_store->deleteNotesOfBoard(spaceId) || !m_store->deleteActivitiesOfSpace(spaceId)
+        || !m_store->deleteSpace(spaceId)) {
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
     }
     for (auto it = m_undos.begin(); it != m_undos.end();) {
         if (it->note.boardId == spaceId) {
             it = m_undos.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = m_activityUndos.begin(); it != m_activityUndos.end();) {
+        if (it->activity.spaceId == spaceId) {
+            it = m_activityUndos.erase(it);
         } else {
             ++it;
         }
@@ -351,8 +359,15 @@ Result<Empty> ServerState::closeTerminal(const QString& terminalId)
     if (it == m_terminals.constEnd()) {
         return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
     }
-    if (!m_store->deleteTerminal(terminalId)) {
+    if (!m_store->deleteTerminal(terminalId) || !m_store->deleteActivitiesOfTerminal(terminalId)) {
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    for (auto undo = m_activityUndos.begin(); undo != m_activityUndos.end();) {
+        if (undo->activity.terminalId == terminalId) {
+            undo = m_activityUndos.erase(undo);
+        } else {
+            ++undo;
+        }
     }
     TerminalSession* session = it->session;
     const QString spaceId = it->terminal.spaceId;
@@ -636,6 +651,164 @@ void ServerState::forgetExpiredUndos()
             it = m_undos.erase(it);
         } else {
             ++it;
+        }
+    }
+}
+
+Result<QList<protocol::Activity>> ServerState::listActivities(const QString& spaceId) const
+{
+    using R = Result<QList<protocol::Activity>>;
+    if (!m_spaces.contains(spaceId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("space não encontrado"));
+    }
+    return R::success(m_store->loadActivities(spaceId));
+}
+
+Result<protocol::Activity> ServerState::createActivity(const QString& terminalId, const QString& text, bool current,
+                                                       const QString& author)
+{
+    using R = Result<protocol::Activity>;
+    const auto it = m_terminals.constFind(terminalId);
+    if (it == m_terminals.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("texto da atividade vazio"));
+    }
+    protocol::Activity activity;
+    activity.id = m_store->nextId(QStringLiteral("a"));
+    if (activity.id.isEmpty()) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gerar id"));
+    }
+    activity.terminalId = terminalId;
+    activity.spaceId = it->terminal.spaceId;
+    activity.text = trimmed;
+    activity.author = author;
+    activity.current = current;
+    activity.createdAt = nowIso();
+    activity.updatedAt = activity.createdAt;
+    if (current) {
+        unmarkCurrentActivities(activity.spaceId, terminalId, QString());
+    }
+    if (!m_store->saveActivity(activity)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit activityChanged(protocol::toJson(activity));
+    return R::success(activity);
+}
+
+Result<protocol::Activity> ServerState::startActivity(const QString& activityId)
+{
+    using R = Result<protocol::Activity>;
+    const std::optional<protocol::Activity> current = m_store->loadActivity(activityId);
+    if (!current) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("atividade não encontrada"));
+    }
+    protocol::Activity activity = *current;
+    unmarkCurrentActivities(activity.spaceId, activity.terminalId, activity.id);
+    activity.current = true;
+    activity.updatedAt = nowIso();
+    if (!m_store->saveActivity(activity)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit activityChanged(protocol::toJson(activity));
+    return R::success(activity);
+}
+
+Result<QString> ServerState::doneActivity(const QString& activityId, const QString& actorTerminalId)
+{
+    using R = Result<QString>;
+    const std::optional<protocol::Activity> current = m_store->loadActivity(activityId);
+    if (!current) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("atividade não encontrada"));
+    }
+    if (!m_store->deleteActivity(activityId)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    forgetExpiredActivityUndos();
+    const QString token = QString::fromLatin1(newToken());
+    m_activityUndos.insert(token, PendingActivityUndo {*current, QDeadlineTimer(m_undoWindowMs)});
+    emit activityRemoved(QJsonObject {{QStringLiteral("activityId"), current->id},
+                                      {QStringLiteral("terminalId"), current->terminalId},
+                                      {QStringLiteral("text"), current->text},
+                                      {QStringLiteral("byTerminalId"), actorTerminalId}});
+    return R::success(token);
+}
+
+Result<protocol::Activity> ServerState::undoActivity(const QString& undoToken)
+{
+    using R = Result<protocol::Activity>;
+    forgetExpiredActivityUndos();
+    const auto it = m_activityUndos.constFind(undoToken);
+    if (it == m_activityUndos.constEnd() || !m_terminals.contains(it->activity.terminalId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("desfazer vencido ou inexistente"));
+    }
+    const protocol::Activity activity = it->activity;
+    m_activityUndos.remove(undoToken);
+    if (activity.current) {
+        unmarkCurrentActivities(activity.spaceId, activity.terminalId, activity.id);
+    }
+    if (!m_store->saveActivity(activity)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit activityChanged(protocol::toJson(activity));
+    return R::success(activity);
+}
+
+Result<Empty> ServerState::deleteActivity(const QString& activityId, const QString& actorTerminalId)
+{
+    using R = Result<Empty>;
+    const std::optional<protocol::Activity> current = m_store->loadActivity(activityId);
+    if (!current) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("atividade não encontrada"));
+    }
+    if (!m_store->deleteActivity(activityId)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit activityRemoved(QJsonObject {{QStringLiteral("activityId"), current->id},
+                                      {QStringLiteral("terminalId"), current->terminalId},
+                                      {QStringLiteral("text"), current->text},
+                                      {QStringLiteral("byTerminalId"), actorTerminalId}});
+    return R::success(Empty {});
+}
+
+QString ServerState::activityTerminal(const QString& activityId) const
+{
+    const std::optional<protocol::Activity> activity = m_store->loadActivity(activityId);
+    return activity ? activity->terminalId : QString();
+}
+
+QString ServerState::activityUndoTerminal(const QString& undoToken) const
+{
+    const auto it = m_activityUndos.constFind(undoToken);
+    if (it == m_activityUndos.constEnd() || it->deadline.hasExpired()) {
+        return {};
+    }
+    return it->activity.terminalId;
+}
+
+void ServerState::forgetExpiredActivityUndos()
+{
+    for (auto it = m_activityUndos.begin(); it != m_activityUndos.end();) {
+        if (it->deadline.hasExpired()) {
+            it = m_activityUndos.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void ServerState::unmarkCurrentActivities(const QString& spaceId, const QString& terminalId, const QString& exceptId)
+{
+    for (protocol::Activity activity : m_store->loadActivities(spaceId)) {
+        if (!activity.current || activity.terminalId != terminalId || activity.id == exceptId) {
+            continue;
+        }
+        activity.current = false;
+        activity.updatedAt = nowIso();
+        if (m_store->saveActivity(activity)) {
+            emit activityChanged(protocol::toJson(activity));
         }
     }
 }

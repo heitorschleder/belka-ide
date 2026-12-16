@@ -16,6 +16,7 @@ private slots:
     void nextIdNeverRepeatsAfterReopen();
     void keepsWorktreePatternsAcrossReopen();
     void keepsNotesAndWriteGeneralPermissionAcrossReopen();
+    void keepsActivitiesAcrossReopen();
 };
 
 void TstStore::savesAndLoadsSpacesAndTerminals()
@@ -145,6 +146,50 @@ void TstStore::keepsNotesAndWriteGeneralPermissionAcrossReopen()
 
     QVERIFY(reopened.deleteNote(QStringLiteral("n1")));
     QVERIFY(!reopened.loadNote(QStringLiteral("n1")).has_value());
+}
+
+void TstStore::keepsActivitiesAcrossReopen()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    {
+        Store store(dir.path());
+        QVERIFY(store.isOpen());
+        belka::protocol::Activity first;
+        first.id = QStringLiteral("a1");
+        first.terminalId = QStringLiteral("t1");
+        first.spaceId = QStringLiteral("s1");
+        first.text = QStringLiteral("primeira");
+        first.author = QStringLiteral("t1");
+        first.current = true;
+        first.createdAt = QStringLiteral("2026-12-16T10:00:00.000Z");
+        first.updatedAt = first.createdAt;
+        QVERIFY(store.saveActivity(first));
+
+        belka::protocol::Activity second = first;
+        second.id = QStringLiteral("a10");
+        second.text = QStringLiteral("segunda");
+        second.current = false;
+        QVERIFY(store.saveActivity(second));
+
+        second.id = QStringLiteral("a2");
+        second.text = QStringLiteral("terceira");
+        QVERIFY(store.saveActivity(second));
+    }
+    Store reopened(dir.path());
+    QVERIFY(reopened.isOpen());
+
+    const QList<belka::protocol::Activity> activities = reopened.loadActivities(QStringLiteral("s1"));
+    QCOMPARE(activities.size(), 3);
+    QCOMPARE(activities.at(0).id, QStringLiteral("a1"));
+    QVERIFY(activities.at(0).current);
+    QCOMPARE(activities.at(1).id, QStringLiteral("a2"));
+    QCOMPARE(activities.at(2).id, QStringLiteral("a10"));
+    QVERIFY(reopened.loadActivities(QStringLiteral("s2")).isEmpty());
+
+    QVERIFY(reopened.deleteActivitiesOfTerminal(QStringLiteral("t1")));
+    QVERIFY(reopened.loadActivities(QStringLiteral("s1")).isEmpty());
+    QVERIFY(!reopened.loadActivity(QStringLiteral("a1")).has_value());
 }
 
 QTEST_GUILESS_MAIN(TstStore)

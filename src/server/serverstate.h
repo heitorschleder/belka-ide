@@ -86,6 +86,16 @@ public:
     QString undoBoard(const QString& undoToken) const;
     void setUndoWindowMs(int milliseconds);
 
+    Result<QList<protocol::Activity>> listActivities(const QString& spaceId) const;
+    Result<protocol::Activity> createActivity(const QString& terminalId, const QString& text, bool current,
+                                              const QString& author);
+    Result<protocol::Activity> startActivity(const QString& activityId);
+    Result<QString> doneActivity(const QString& activityId, const QString& actorTerminalId);
+    Result<protocol::Activity> undoActivity(const QString& undoToken);
+    Result<Empty> deleteActivity(const QString& activityId, const QString& actorTerminalId);
+    QString activityTerminal(const QString& activityId) const;
+    QString activityUndoTerminal(const QString& undoToken) const;
+
     Result<protocol::Terminal> findTerminal(const QString& terminalId) const;
     Result<protocol::Terminal> terminalByToken(const QString& token) const;
     TerminalSession* liveSession(const QString& terminalId) const;
@@ -103,6 +113,8 @@ signals:
     void noteCreated(const QJsonObject& data);
     void noteUpdated(const QJsonObject& data);
     void noteDone(const QJsonObject& data);
+    void activityChanged(const QJsonObject& data);
+    void activityRemoved(const QJsonObject& data);
 
 private:
     struct Entry {
@@ -117,8 +129,15 @@ private:
         QDeadlineTimer deadline;
     };
 
+    struct PendingActivityUndo {
+        protocol::Activity activity;
+        QDeadlineTimer deadline;
+    };
+
     bool boardExists(const QString& boardId) const;
     void forgetExpiredUndos();
+    void forgetExpiredActivityUndos();
+    void unmarkCurrentActivities(const QString& spaceId, const QString& terminalId, const QString& exceptId);
     TerminalSession* launch(const protocol::Terminal& terminal, const QStringList& command, const QByteArray& token);
     void retire(TerminalSession* session);
     bool persist(const Entry& entry);
@@ -135,6 +154,7 @@ private:
     QHash<QString, protocol::Space> m_spaces;
     QHash<QString, Entry> m_terminals;
     QHash<QString, PendingUndo> m_undos;
+    QHash<QString, PendingActivityUndo> m_activityUndos;
     int m_undoWindowMs = 10000;
     bool m_ready = false;
     QString m_error;

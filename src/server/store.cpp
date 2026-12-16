@@ -47,6 +47,22 @@ QStringList patternsFromJson(const QString& json)
     return commandFromJson(json);
 }
 
+constexpr auto kActivityColumns = "id, terminal_id, space_id, text, author, current, created_at, updated_at";
+
+protocol::Activity activityFromQuery(const QSqlQuery& query)
+{
+    protocol::Activity activity;
+    activity.id = query.value(0).toString();
+    activity.terminalId = query.value(1).toString();
+    activity.spaceId = query.value(2).toString();
+    activity.text = query.value(3).toString();
+    activity.author = query.value(4).toString();
+    activity.current = query.value(5).toInt() != 0;
+    activity.createdAt = query.value(6).toString();
+    activity.updatedAt = query.value(7).toString();
+    return activity;
+}
+
 }
 
 Store::Store(const QString& dataDir)
@@ -277,6 +293,74 @@ bool Store::deleteNotesOfBoard(const QString& boardId)
     return query.exec();
 }
 
+QList<protocol::Activity> Store::loadActivities(const QString& spaceId) const
+{
+    QList<protocol::Activity> activities;
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT %1 FROM activities WHERE space_id = ? "
+                                 "ORDER BY created_at, length(id), id")
+                      .arg(QLatin1String(kActivityColumns)));
+    query.addBindValue(spaceId);
+    if (!query.exec()) {
+        return activities;
+    }
+    while (query.next()) {
+        activities.append(activityFromQuery(query));
+    }
+    return activities;
+}
+
+std::optional<protocol::Activity> Store::loadActivity(const QString& activityId) const
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT %1 FROM activities WHERE id = ?").arg(QLatin1String(kActivityColumns)));
+    query.addBindValue(activityId);
+    if (!query.exec() || !query.next()) {
+        return std::nullopt;
+    }
+    return activityFromQuery(query);
+}
+
+bool Store::saveActivity(const protocol::Activity& activity)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("INSERT OR REPLACE INTO activities (id, terminal_id, space_id, text, author, current, "
+                                 "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"));
+    query.addBindValue(activity.id);
+    query.addBindValue(activity.terminalId);
+    query.addBindValue(activity.spaceId);
+    query.addBindValue(nonNull(activity.text));
+    query.addBindValue(nonNull(activity.author));
+    query.addBindValue(activity.current ? 1 : 0);
+    query.addBindValue(nonNull(activity.createdAt));
+    query.addBindValue(nonNull(activity.updatedAt));
+    return query.exec();
+}
+
+bool Store::deleteActivity(const QString& activityId)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM activities WHERE id = ?"));
+    query.addBindValue(activityId);
+    return query.exec();
+}
+
+bool Store::deleteActivitiesOfTerminal(const QString& terminalId)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM activities WHERE terminal_id = ?"));
+    query.addBindValue(terminalId);
+    return query.exec();
+}
+
+bool Store::deleteActivitiesOfSpace(const QString& spaceId)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM activities WHERE space_id = ?"));
+    query.addBindValue(spaceId);
+    return query.exec();
+}
+
 bool Store::open(const QString& path)
 {
     QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
@@ -309,6 +393,11 @@ bool Store::createSchema()
                        "author TEXT NOT NULL, assignee TEXT NOT NULL, links_json TEXT NOT NULL, x INTEGER NOT NULL, "
                        "y INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS notes_board ON notes (board_id)"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS activities (id TEXT PRIMARY KEY, terminal_id TEXT NOT NULL, "
+                       "space_id TEXT NOT NULL, text TEXT NOT NULL, author TEXT NOT NULL, "
+                       "current INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS activities_space ON activities (space_id)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS activities_terminal ON activities (terminal_id)"),
     };
     for (const QString& statement : statements) {
         if (!query.exec(statement)) {
