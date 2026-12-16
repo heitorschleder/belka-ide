@@ -1,0 +1,340 @@
+#include "backend/belkabackend.h"
+
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QProcess>
+
+#include <utility>
+
+namespace belka::backend {
+
+namespace {
+
+constexpr int kFastRetryMs = 100;
+constexpr int kReconnectMs = 2000;
+constexpr qint64 kStartupWindowMs = 3000;
+constexpr qint64 kLaunchGapMs = 5000;
+constexpr int kColumns = 80;
+constexpr int kRows = 24;
+
+QString serverExecutable()
+{
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/belka-server");
+}
+
+QJsonObject failure(const QString& code, const QString& message)
+{
+    return {{QStringLiteral("error"), QJsonObject {{QStringLiteral("code"), code}, {QStringLiteral("message"), message}}}};
+}
+
+QString describe(const QJsonObject& error)
+{
+    if (error.value(QStringLiteral("code")).toString() == QLatin1String("agent_blocked")) {
+        return QStringLiteral("agente bloqueado");
+    }
+    return error.value(QStringLiteral("message")).toString();
+}
+
+void finish(const QJsonObject& response, const Done& done, const QString& id)
+{
+    if (response.contains(QStringLiteral("error"))) {
+        done(false, id, describe(response.value(QStringLiteral("error")).toObject()));
+        return;
+    }
+    done(true, id, {});
+}
+
+QString resultId(const QJsonObject& response)
+{
+    return response.value(QStringLiteral("result")).toObject().value(QStringLiteral("id")).toString();
+}
+
+template <typename Item>
+void upsert(QList<Item>& items, const Item& item)
+{
+    for (Item& existing : items) {
+        if (existing.id == item.id) {
+            existing = item;
+            return;
+        }
+    }
+    items.append(item);
+}
+
+template <typename Item>
+void removeById(QList<Item>& items, const QString& id)
+{
+    items.removeIf([&id](const Item& item) { return item.id == id; });
+}
+
+herdr::Snapshot toHerdr(const protocol::Snapshot& state)
+{
+    herdr::Snapshot snapshot;
+    for (const protocol::Space& space : state.spaces) {
+        herdr::Workspace workspace;
+        workspace.id = space.id;
+        workspace.label = space.name;
+        workspace.number = space.order + 1;
+        snapshot.workspaces.append(workspace);
+    }
+    for (const protocol::Terminal& terminal : state.terminals) {
+        herdr::Agent agent;
+        agent.paneId = terminal.id;
+        agent.workspaceId = terminal.spaceId;
+        agent.agent = terminal.agent;
+        agent.title = terminal.name;
+        agent.cwd = terminal.cwd;
+        agent.status = herdr::agentStatusFromString(protocol::statusToString(terminal.status));
+        snapshot.agents.append(agent);
+    }
+    return snapshot;
+}
+
+}
+
+BelkaBackend::BelkaBackend(QObject* parent) : AgentBackend(parent), m_socket(new QLocalSocket(this))
+{
+    m_retryTimer.setSingleShot(true);
+    connect(&m_retryTimer, &QTimer::timeout, this, &BelkaBackend::connectSocket);
+    connect(m_socket, &QLocalSocket::connected, this, &BelkaBackend::handleConnected);
+    connect(m_socket, &QLocalSocket::disconnected, this, &BelkaBackend::handleDisconnected);
+    connect(m_socket, &QLocalSocket::readyRead, this, &BelkaBackend::handleReadyRead);
+    connect(m_socket, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError) { handleSocketError(); });
+}
+
+BelkaBackend::~BelkaBackend() = default;
+
+QString BelkaBackend::name() const
+{
+    return QStringLiteral("belka");
+}
+
+void BelkaBackend::start()
+{
+    connectSocket();
+}
+
+bool BelkaBackend::isConnected() const
+{
+    return m_connected;
+}
+
+const herdr::Snapshot& BelkaBackend::snapshot() const
+{
+    return m_snapshot;
+}
+
+QStringList BelkaBackend::attachCommand(const QString& paneId) const
+{
+    return {serverExecutable(), QStringLiteral("attach"), paneId};
+}
+
+void BelkaBackend::createSpace(const QString& name, const QString& cwd, Done done)
+{
+    request(QStringLiteral("space.create"),
+            {{QStringLiteral("name"), name}, {QStringLiteral("cwd"), cwd}},
+            [done](const QJsonObject& response) { finish(response, done, resultId(response)); });
+}
+
+void BelkaBackend::renameSpace(const QString& workspaceId, const QString& name, Done done)
+{
+    request(QStringLiteral("space.rename"),
+            {{QStringLiteral("spaceId"), workspaceId}, {QStringLiteral("name"), name}},
+            [done, workspaceId](const QJsonObject& response) { finish(response, done, workspaceId); });
+}
+
+void BelkaBackend::createTerminal(const QString& workspaceId, const QString& name, const QString& cwd,
+                                  const QString& agentKind, Done done)
+{
+    QJsonObject params {{QStringLiteral("spaceId"), workspaceId},
+                        {QStringLiteral("cols"), kColumns},
+                        {QStringLiteral("rows"), kRows}};
+    if (!name.isEmpty()) {
+        params.insert(QStringLiteral("name"), name);
+    }
+    if (!cwd.isEmpty()) {
+        params.insert(QStringLiteral("cwd"), cwd);
+    }
+    if (!agentKind.isEmpty()) {
+        params.insert(QStringLiteral("command"), QJsonArray {agentKind});
+    }
+    request(QStringLiteral("terminal.create"), params,
+            [done](const QJsonObject& response) { finish(response, done, resultId(response)); });
+}
+
+void BelkaBackend::renameTerminal(const QString& paneId, const QString& name, Done done)
+{
+    request(QStringLiteral("terminal.rename"),
+            {{QStringLiteral("terminalId"), paneId}, {QStringLiteral("name"), name}},
+            [done, paneId](const QJsonObject& response) { finish(response, done, paneId); });
+}
+
+void BelkaBackend::prompt(const QString& paneId, const QString& text, Done done)
+{
+    request(QStringLiteral("agent.prompt"),
+            {{QStringLiteral("terminalId"), paneId}, {QStringLiteral("text"), text}},
+            [done, paneId](const QJsonObject& response) { finish(response, done, paneId); });
+}
+
+void BelkaBackend::connectSocket()
+{
+    if (m_socket->state() != QLocalSocket::UnconnectedState) {
+        return;
+    }
+    m_socket->connectToServer(protocol::defaultSocketPath());
+}
+
+void BelkaBackend::handleConnected()
+{
+    m_connected = true;
+    m_warned = false;
+    emit connectedChanged(true);
+    request(QStringLiteral("events.subscribe"), {}, [](const QJsonObject&) {});
+    request(QStringLiteral("state.snapshot"), {}, [this](const QJsonObject& response) {
+        if (response.contains(QStringLiteral("error"))) {
+            emit errorOccurred(describe(response.value(QStringLiteral("error")).toObject()));
+            return;
+        }
+        applySnapshot(response.value(QStringLiteral("result")).toObject());
+    });
+}
+
+void BelkaBackend::handleDisconnected()
+{
+    if (!m_connected) {
+        return;
+    }
+    m_connected = false;
+    m_pending.clear();
+    failPending();
+    emit connectedChanged(false);
+    m_retryTimer.start(kReconnectMs);
+}
+
+void BelkaBackend::handleSocketError()
+{
+    if (!m_connected) {
+        handleConnectFailed();
+    }
+}
+
+void BelkaBackend::handleConnectFailed()
+{
+    if (!m_lastLaunch.isValid() || m_lastLaunch.elapsed() >= kLaunchGapMs) {
+        m_lastLaunch.start();
+        if (!QProcess::startDetached(serverExecutable(), {})) {
+            emit errorOccurred(QStringLiteral("não foi possível iniciar o belka-server"));
+        }
+    }
+    const bool inWindow = m_lastLaunch.elapsed() < kStartupWindowMs;
+    if (!inWindow && !m_warned) {
+        m_warned = true;
+        emit errorOccurred(QStringLiteral("belka-server não responde; tentando de novo"));
+    }
+    m_retryTimer.start(inWindow ? kFastRetryMs : kReconnectMs);
+}
+
+void BelkaBackend::handleReadyRead()
+{
+    m_pending.append(m_socket->readAll());
+    for (qsizetype newline = m_pending.indexOf('\n'); newline >= 0; newline = m_pending.indexOf('\n')) {
+        const QByteArray line = m_pending.left(newline);
+        m_pending.remove(0, newline + 1);
+        handleLine(line);
+    }
+}
+
+void BelkaBackend::handleLine(const QByteArray& line)
+{
+    const QJsonObject message = QJsonDocument::fromJson(line).object();
+    if (message.contains(QStringLiteral("event"))) {
+        handleEvent(message.value(QStringLiteral("event")).toString(),
+                    message.value(QStringLiteral("data")).toObject());
+        return;
+    }
+    const auto it = m_replies.find(message.value(QStringLiteral("id")).toInt());
+    if (it == m_replies.end()) {
+        return;
+    }
+    const Reply reply = it.value();
+    m_replies.erase(it);
+    reply(message);
+}
+
+void BelkaBackend::handleEvent(const QString& name, const QJsonObject& data)
+{
+    if (name == QLatin1String("space.created") || name == QLatin1String("space.updated")) {
+        const auto space = protocol::spaceFromJson(data);
+        if (!space) {
+            return;
+        }
+        upsert(m_state.spaces, *space);
+    } else if (name == QLatin1String("space.closed")) {
+        const QString spaceId = data.value(QStringLiteral("spaceId")).toString();
+        removeById(m_state.spaces, spaceId);
+        m_state.terminals.removeIf([&spaceId](const protocol::Terminal& terminal) { return terminal.spaceId == spaceId; });
+    } else if (name == QLatin1String("terminal.created") || name == QLatin1String("terminal.updated")) {
+        const auto terminal = protocol::terminalFromJson(data);
+        if (!terminal) {
+            return;
+        }
+        upsert(m_state.terminals, *terminal);
+    } else if (name == QLatin1String("terminal.closed")) {
+        removeById(m_state.terminals, data.value(QStringLiteral("terminalId")).toString());
+    } else if (name == QLatin1String("terminal.status_changed")) {
+        const QString terminalId = data.value(QStringLiteral("terminalId")).toString();
+        const QString status = data.value(QStringLiteral("status")).toString();
+        for (protocol::Terminal& terminal : m_state.terminals) {
+            if (terminal.id != terminalId) {
+                continue;
+            }
+            terminal.status = protocol::statusFromString(status);
+            terminal.agent = data.value(QStringLiteral("agent")).toString();
+            emit agentStatusChanged(terminalId, herdr::agentStatusFromString(status));
+            break;
+        }
+    } else {
+        return;
+    }
+    rebuildSnapshot();
+    emit snapshotChanged();
+}
+
+void BelkaBackend::applySnapshot(const QJsonObject& state)
+{
+    if (const auto snapshot = protocol::snapshotFromJson(state)) {
+        m_state = *snapshot;
+    }
+    rebuildSnapshot();
+    emit snapshotChanged();
+}
+
+void BelkaBackend::rebuildSnapshot()
+{
+    m_snapshot = toHerdr(m_state);
+}
+
+void BelkaBackend::request(const QString& method, const QJsonObject& params, Reply reply)
+{
+    if (!m_connected) {
+        reply(failure(QStringLiteral("not_connected"), QStringLiteral("belka-server não está conectado")));
+        return;
+    }
+    const int id = ++m_nextId;
+    m_replies.insert(id, std::move(reply));
+    m_socket->write(protocol::encodeLine({{QStringLiteral("id"), id},
+                                          {QStringLiteral("method"), method},
+                                          {QStringLiteral("params"), params}}));
+}
+
+void BelkaBackend::failPending()
+{
+    const QHash<int, Reply> replies = std::exchange(m_replies, {});
+    for (const Reply& reply : replies) {
+        reply(failure(QStringLiteral("disconnected"), QStringLiteral("conexão com o belka-server caiu")));
+    }
+}
+
+}

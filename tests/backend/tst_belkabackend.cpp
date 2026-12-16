@@ -1,0 +1,193 @@
+#include "backend/belkabackend.h"
+#include "server/controlserver.h"
+#include "server/serverstate.h"
+#include "terminal/pty.h"
+
+#include <QDir>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <memory>
+
+#define BELKA_STRINGIFY_(value) #value
+#define BELKA_STRINGIFY(value) BELKA_STRINGIFY_(value)
+
+using namespace belka;
+
+namespace {
+
+struct Fixture {
+    Fixture()
+        : socketPath(dir.path() + QStringLiteral("/run/belka.sock")),
+          dataDir(dir.path() + QStringLiteral("/data")),
+          workDir(dir.path() + QStringLiteral("/work"))
+    {
+        QDir().mkpath(workDir);
+        qputenv("BELKA_SOCKET_PATH", socketPath.toLocal8Bit());
+        qputenv("BELKA_DATA_DIR", dataDir.toLocal8Bit());
+        qputenv("SHELL", "/bin/sh");
+        state = std::make_unique<server::ServerState>(dataDir, socketPath);
+        server = std::make_unique<server::ControlServer>(state.get());
+        QString error;
+        started = state->isReady() && server->start(socketPath, &error);
+        agentBackend = std::make_unique<backend::BelkaBackend>();
+        agentBackend->start();
+    }
+
+    QTemporaryDir dir;
+    QString socketPath;
+    QString dataDir;
+    QString workDir;
+    std::unique_ptr<server::ServerState> state;
+    std::unique_ptr<server::ControlServer> server;
+    std::unique_ptr<backend::BelkaBackend> agentBackend;
+    bool started = false;
+};
+
+void createSpaceThrough(backend::BelkaBackend& agentBackend, const QString& cwd, QString& spaceId)
+{
+    agentBackend.createSpace(QStringLiteral("demo"), cwd, [&spaceId](bool ok, const QString& id, const QString&) {
+        if (ok) {
+            spaceId = id;
+        }
+    });
+    QVERIFY(QTest::qWaitFor([&spaceId] { return !spaceId.isEmpty(); }, 5000));
+}
+
+void createShellThrough(backend::BelkaBackend& agentBackend, const QString& spaceId, QString& paneId)
+{
+    agentBackend.createTerminal(spaceId, QStringLiteral("sh"), QString(), QString(),
+                                [&paneId](bool ok, const QString& id, const QString&) {
+                                    if (ok) {
+                                        paneId = id;
+                                    }
+                                });
+    QVERIFY(QTest::qWaitFor([&paneId] { return !paneId.isEmpty(); }, 5000));
+}
+
+}
+
+class TstBelkaBackend : public QObject {
+    Q_OBJECT
+
+private slots:
+    void connectsWithEmptySnapshot();
+    void createSpaceAppearsInSnapshot();
+    void shellTerminalHasNoAgent();
+    void renameTerminalUpdatesTitle();
+    void promptIsRefusedWhenAgentBlocked();
+    void attachCommandConnectsTerminalToServer();
+};
+
+void TstBelkaBackend::connectsWithEmptySnapshot()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QSignalSpy snapshots(fixture.agentBackend.get(), &backend::AgentBackend::snapshotChanged);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QTRY_VERIFY(snapshots.count() >= 1);
+    QVERIFY(fixture.agentBackend->snapshot().workspaces.isEmpty());
+    QVERIFY(fixture.agentBackend->snapshot().agents.isEmpty());
+}
+
+void TstBelkaBackend::createSpaceAppearsInSnapshot()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+    QTRY_COMPARE(fixture.agentBackend->snapshot().workspaces.size(), 1);
+    const herdr::Workspace& workspace = fixture.agentBackend->snapshot().workspaces.first();
+    QCOMPARE(workspace.id, spaceId);
+    QCOMPARE(workspace.label, QStringLiteral("demo"));
+}
+
+void TstBelkaBackend::shellTerminalHasNoAgent()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+    QString paneId;
+    createShellThrough(*fixture.agentBackend, spaceId, paneId);
+    QTRY_COMPARE(fixture.agentBackend->snapshot().agents.size(), 1);
+    const herdr::Agent& agent = fixture.agentBackend->snapshot().agents.first();
+    QCOMPARE(agent.paneId, paneId);
+    QCOMPARE(agent.workspaceId, spaceId);
+    QVERIFY(agent.agent.isEmpty());
+    QCOMPARE(agent.title, QStringLiteral("sh"));
+}
+
+void TstBelkaBackend::renameTerminalUpdatesTitle()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QString spaceId;
+    createSpaceThrough(*fixture.agentBackend, fixture.workDir, spaceId);
+    QString paneId;
+    createShellThrough(*fixture.agentBackend, spaceId, paneId);
+
+    bool renamed = false;
+    fixture.agentBackend->renameTerminal(paneId, QStringLiteral("novo nome"),
+                                         [&renamed](bool ok, const QString&, const QString&) { renamed = ok; });
+    QTRY_VERIFY(renamed);
+    QTRY_COMPARE(fixture.agentBackend->snapshot().agents.first().title, QStringLiteral("novo nome"));
+}
+
+void TstBelkaBackend::promptIsRefusedWhenAgentBlocked()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    QTRY_VERIFY(fixture.agentBackend->isConnected());
+    const auto space = fixture.state->createSpace(QStringLiteral("demo"), fixture.workDir);
+    QVERIFY(space.ok());
+    const auto terminal = fixture.state->createTerminal(space.value.id, QStringLiteral("blocked"), fixture.workDir,
+                                                        {QStringLiteral("cat")}, 80, 24);
+    QVERIFY(terminal.ok());
+    QVERIFY(fixture.state->report(terminal.value.id, QStringLiteral("blocked"), QString()).ok());
+
+    bool called = false;
+    bool ok = true;
+    QString error;
+    fixture.agentBackend->prompt(terminal.value.id, QStringLiteral("oi"),
+                                 [&](bool success, const QString&, const QString& message) {
+                                     called = true;
+                                     ok = success;
+                                     error = message;
+                                 });
+    QTRY_VERIFY(called);
+    QVERIFY(!ok);
+    QCOMPARE(error, QStringLiteral("agente bloqueado"));
+}
+
+void TstBelkaBackend::attachCommandConnectsTerminalToServer()
+{
+    Fixture fixture;
+    QVERIFY(fixture.started);
+    const auto space = fixture.state->createSpace(QStringLiteral("attach"), fixture.workDir);
+    QVERIFY(space.ok());
+    const auto terminal = fixture.state->createTerminal(space.value.id, QStringLiteral("cat"), fixture.workDir,
+                                                        {QStringLiteral("cat")}, 80, 24);
+    QVERIFY(terminal.ok());
+
+    QByteArray output;
+    terminal::Pty pty;
+    connect(&pty, &terminal::Pty::dataReceived, this, [&output](const QByteArray& data) { output.append(data); });
+    pty.setExtraEnvironment({QStringLiteral("BELKA_SOCKET_PATH=%1").arg(fixture.socketPath)});
+
+    QStringList command = backend::BelkaBackend().attachCommand(terminal.value.id);
+    QVERIFY(command.size() == 3);
+    command[0] = QStringLiteral(BELKA_STRINGIFY(BELKA_SERVER_BINARY));
+    QVERIFY(pty.start(command.at(0), command.mid(1), fixture.workDir, QSize(80, 24)));
+
+    QTRY_VERIFY(!output.isEmpty());
+    pty.write(QByteArrayLiteral("belka-attach\n"));
+    QTRY_VERIFY(output.count("belka-attach") >= 2);
+}
+
+QTEST_MAIN(TstBelkaBackend)
+#include "tst_belkabackend.moc"
