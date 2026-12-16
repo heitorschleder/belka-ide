@@ -3,11 +3,63 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QSettings>
 #include <QTimer>
 
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#ifdef Q_OS_MACOS
+#include <mach-o/dyld.h>
+#endif
+
+namespace {
+
+QString executablePath(const char* argv0)
+{
+#ifdef Q_OS_MACOS
+    char buffer[4096];
+    uint32_t size = sizeof buffer;
+    if (_NSGetExecutablePath(buffer, &size) == 0) {
+        return QFileInfo(QString::fromLocal8Bit(buffer)).canonicalFilePath();
+    }
+#else
+    const QString linked = QFile::symLinkTarget(QStringLiteral("/proc/self/exe"));
+    if (!linked.isEmpty()) {
+        return linked;
+    }
+#endif
+    return QFileInfo(QString::fromLocal8Bit(argv0)).canonicalFilePath();
+}
+
+int runMcp(int argc, char** argv)
+{
+    const QString mcpPath = QFileInfo(executablePath(argv[0])).absolutePath() + QStringLiteral("/belka-mcp");
+    const QByteArray mcpPathBytes = QFile::encodeName(mcpPath);
+    std::vector<char*> arguments {const_cast<char*>(mcpPathBytes.constData())};
+    for (int i = 2; i < argc; ++i) {
+        arguments.push_back(argv[i]);
+    }
+    arguments.push_back(nullptr);
+    execv(mcpPathBytes.constData(), arguments.data());
+    std::perror("belka-mcp");
+    return 1;
+}
+
+}
+
 int main(int argc, char** argv)
 {
+    if (argc > 1 && std::strcmp(argv[1], "mcp") == 0) {
+        return runMcp(argc, argv);
+    }
+
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("Belka IDE"));
     QApplication::setApplicationVersion(QStringLiteral(BELKA_VERSION));
