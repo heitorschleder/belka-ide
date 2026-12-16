@@ -1,6 +1,6 @@
 # Plano da V2: servidor próprio no lugar do herdr
 
-Rascunho de 16/12/2026, para revisão. Objetivo: a Belka funcionar sem o herdr, para a pessoa abandonar o herdr no terminal. A ideia está em `proximas-features.md` (V2); aqui fica o desenho e a ordem de construção.
+Aprovado em 16/12/2026. Objetivo: a Belka funcionar sem o herdr, para a pessoa abandonar o herdr no terminal. A ideia está em `proximas-features.md` (V2); aqui fica o desenho e a ordem de construção.
 
 ## O que o servidor substitui
 
@@ -71,9 +71,9 @@ Rascunho de 16/12/2026, para revisão. Objetivo: a Belka funcionar sem o herdr, 
 
 **D. Saída do herdr.** Padrão Belka; uso real por alguns dias; depois remover `HerdrBackend`, o texto de dependência do README e o passo do herdr nos scripts.
 
-## Dúvidas para decidir
+## Decisões (16/12/2026)
 
-1. **Reinício da máquina:** basta recriar spaces e oferecer `--resume`, ou os agentes devem reabrir sozinhos?
-2. **Agentes além do Claude Code na primeira versão:** só Claude, ou Claude e Codex?
-3. **Transição:** manter o `HerdrBackend` atrás da configuração até a fase D (recomendado), ou cortar o herdr de uma vez na fase C?
-4. **Windows** segue fora (pty exigiria ConPTY); o protocolo já nasce sem depender de Unix além do socket.
+1. **Reinício da máquina:** o servidor recria spaces e abas e **oferece** retomar cada agente (`claude --resume <sessão>`); não reabre sozinho.
+2. **Agentes na primeira versão:** só o Claude Code. A tabela de regras de detecção fica pronta para somar outros depois.
+3. **Transição:** o `HerdrBackend` fica atrás da configuração até a fase D.
+4. **Windows** continua fora.
