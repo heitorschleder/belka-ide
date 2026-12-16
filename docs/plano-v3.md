@@ -19,21 +19,21 @@ Proposto em 16/12/2026, para revisão. A ideia nasceu em `proximas-features.md` 
 | `title` | uma linha |
 | `body` | texto curto (markdown simples: negrito, lista, link) |
 | `color` | amarelo, azul, verde, rosa, cinza (paleta fixa, legível no tema escuro) |
-| `done` | aberto ou feito (caixa de marcar); quem está mexendo aparece pelo `assignee` |
 | `tags` | lista livre (`feature`, `bug`, `decisão`, `v4`…) |
 | `author` | `user` ou o id do terminal do agente que criou |
 | `assignee` | opcional: id do terminal responsável |
 | `links` | opcional: caminho de doc, worktree, URL de PR |
 | `x`, `y` | posição no mural |
-| `createdAt`, `updatedAt`, `doneAt` | datas |
+| `createdAt`, `updatedAt` | datas |
 
-Feito fica riscado e vai para o rodapé "Feitos" (recolhido). Só sai de vez quando a pessoa arquiva, à mão; nada é arquivado sozinho.
+Sem histórico: marcar como feito **remove** o post-it. Na janela aparece "Post-it removido · Desfazer" por alguns segundos (o servidor guarda o removido em memória só por esse tempo). Quem está mexendo num post-it aparece pelo `assignee`.
 
 ## Tela
 
 - **Barra de cima:** seletor do quadro (Geral, ou um space), filtro por tag e por autor (pessoa, agente), busca, botão **+ Post-it**.
-- **Mural:** post-its soltos, arrastáveis, num fundo com grade leve; tamanho fixo (cerca de 220 × 160) com caixa de feito, título, as primeiras linhas do texto, as tags e um selo do responsável ou do autor (pessoa, ou o nome do agente com a bolinha de estado dele). A tela abre sempre no mural.
+- **Mural:** post-its soltos, arrastáveis, num fundo com grade leve; tamanho fixo (cerca de 220 × 160) com caixa de feito (marcar remove), título, as primeiras linhas do texto, as tags e um selo do responsável ou do autor (pessoa, ou o nome do agente com a bolinha de estado dele). A tela abre sempre no mural.
 - **Abrir um post-it:** painel lateral à direita para editar título, texto, cor, tags, responsável e links; link de worktree leva à ferramenta Git, link de terminal leva ao Console.
+- **Concluído por agente:** aviso rápido na janela ("worker1 concluiu: <título>"), já que o post-it some.
 - **Atividade:** post-it criado ou concluído por agente acende um ponto no ícone do Quadro, como o contador de bloqueados no Console.
 
 O desenho navegável fica no canvas do protótipo (ver *Referências* no contexto), ao lado da tela principal, antes da implementação.
@@ -48,15 +48,16 @@ Métodos novos, no mesmo socket de controle:
 | `note.create` | `{ "boardId", "title", "body"?, "color"?, "tags"?, "assignee"?, "links"? }` | `Note` |
 | `note.update` | `{ "noteId", ...campos }` | `Note` |
 | `note.move` | `{ "noteId", "x", "y" }` | `Note` |
-| `note.archive` | `{ "noteId" }` | `{}` |
+| `note.done` | `{ "noteId" }` | `{ "undoToken" }` (remove; o token desfaz por 10 s) |
+| `note.undo` | `{ "undoToken" }` | `Note` |
 
-Eventos: `note.created`, `note.updated`, `note.archived`. Escopo: conexão identificada (agente) só vê e mexe no quadro do próprio space; no Geral, só se o terminal tiver a permissão `canWriteGeneral` (dada pela janela com `terminal.setPermissions`); outro space, nunca (`forbidden`). Tabela `notes` no SQLite da V2.
+Eventos: `note.created`, `note.updated`, `note.done` (com `title` e quem concluiu). Escopo: conexão identificada (agente) só vê e mexe no quadro do próprio space; no Geral, só se o terminal tiver a permissão `canWriteGeneral` (dada pela janela com `terminal.setPermissions`); outro space, nunca (`forbidden`). Tabela `notes` no SQLite da V2.
 
 ## MCP local
 
 - Executável `belka-mcp` (stdio), que fala com o socket do servidor. Configurado uma vez no agente (`claude mcp add belka -- belka-mcp`, ou o equivalente de cada ferramenta). Agnóstico: Claude Code, Codex, Gemini e outros falam MCP.
 - Identidade pelo `BELKA_TERMINAL_TOKEN` do ambiente (o mesmo do escopo por space): o MCP só funciona dentro de um terminal da Belka e só enxerga o quadro do próprio space.
-- Ferramentas: `list_notes` (filtro por feito e tag), `add_note`, `update_note`, `set_done`, `assign_to_me` (parâmetro `board`: `space` ou `general`). Sem apagar nem arquivar: isso é da pessoa.
+- Ferramentas: `list_notes` (filtro por tag), `add_note`, `update_note`, `done_note` (remove), `assign_to_me` (parâmetro `board`: `space` ou `general`).
 - O texto de cada ferramenta diz ao agente para que serve: anotar pendências em vez de listar no chat, assumir o post-it ao começar e marcar como feito ao entregar.
 
 ## Fora da V3
@@ -76,5 +77,5 @@ Eventos: `note.created`, `note.updated`, `note.archived`. Escopo: conexão ident
 ## Decidido na revisão (16/12/2026)
 
 1. Um agente manager pode escrever no Geral, com permissão explícita por terminal.
-2. Post-it feito só sai à mão (arquivar).
+2. Sem histórico: marcar como feito remove o post-it, com desfazer por alguns segundos (mudou na mesma revisão; antes era "só sai à mão").
 3. Só mural: sem visão por estado, sem "fazendo".
