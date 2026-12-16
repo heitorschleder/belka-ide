@@ -94,6 +94,13 @@ Ideia anotada em 16/12/2026, ainda sem versão. Acompanhar e responder os agente
 - **Cliente:** uma página web servida pelo próprio `belka-server` (abre no navegador do celular, sem loja de aplicativo) antes de um app nativo.
 - Refinar quando chegar a vez.
 
+## Futuro, fim da fila: agente local para uso offline
+
+Ideia anotada em 16/12/2026, a discutir depois; complexa e longe de sair do papel. Um agente de código que roda na própria máquina, sem internet, para quando não houver conexão ou para trabalho que não pode sair da máquina.
+
+- Caminho provável: não escrever o agente do zero, e sim rodar um modelo aberto local (por exemplo via Ollama ou llama.cpp) com uma ferramenta de agente que já aceita modelo local (opencode, aider e similares). A Belka já reconhece esses agentes no terminal; o trabalho seria instalar, configurar e escolher o modelo pela janela.
+- Pontos a discutir: hardware (GPU, memória), qualidade dos modelos locais para código, tamanho do download, e se a Belka só orquestra uma ferramenta existente ou empacota algo próprio.
+
 ## Próximo passo
 
 Desenhar as duas telas no protótipo (`Main.dc.html`), seguindo a referência do design-draft, e só depois escrever os contratos e os briefs.
