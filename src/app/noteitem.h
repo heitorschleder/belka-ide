@@ -27,6 +27,7 @@ public:
     void setNote(const protocol::Note& note);
     void setOwner(const QString& text, const QColor& dot);
     void setSelected(bool selected);
+    bool isDragging() const { return m_dragging; }
 
 signals:
     void selected(const QString& noteId);

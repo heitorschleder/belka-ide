@@ -179,6 +179,7 @@ private slots:
     void opensGeneralBoardAndListsItsNotes();
     void addNoteCreatesAndOpensPanel();
     void draggedNoteCallsMoveNote();
+    void snapshotDuringDragKeepsNoteUnderMouse();
     void doneRemovesNoteAndUndoRestoresIt();
     void agentDoneShowsToastAndAttention();
     void agentDoneWhileHiddenWaitsForBoard();
@@ -252,6 +253,34 @@ void tst_BoardView::draggedNoteCallsMoveNote()
     QCOMPARE(backend.moves.size(), 1);
     QCOMPARE(backend.moves.first().first, QStringLiteral("g1"));
     QCOMPARE(backend.moves.first().second, QPoint(300, 200));
+}
+
+void tst_BoardView::snapshotDuringDragKeepsNoteUnderMouse()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Arrastar"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+
+    auto* item = view.findChild<NoteItem*>(QStringLiteral("note-g1"));
+    QVERIFY(item);
+    const QPoint start = item->pos();
+    const QPoint grip(20, 40);
+    QTest::mousePress(item, Qt::LeftButton, Qt::NoModifier, grip);
+    QMouseEvent move(QEvent::MouseMove, QPointF(grip + QPoint(120, 80)),
+                     QPointF(item->mapToGlobal(grip + QPoint(120, 80))), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(item, &move);
+    const QPoint dragged = item->pos();
+    QVERIFY(dragged != start);
+
+    view.setSnapshot(belka::herdr::Snapshot{});
+    QCOMPARE(item->pos(), dragged);
+
+    QTest::mouseRelease(item, Qt::LeftButton, Qt::NoModifier, item->mapFromGlobal(item->mapToGlobal(grip)));
+    QCOMPARE(backend.moves.size(), 1);
+    QCOMPARE(backend.moves.first().second, dragged);
 }
 
 void tst_BoardView::doneRemovesNoteAndUndoRestoresIt()

@@ -777,7 +777,8 @@ void BoardView::rebuildItems()
             d->items.insert(note.id, item);
         }
         item->setNote(note);
-        item->move(note.x, note.y);
+        if (!item->isDragging())
+            item->move(note.x, note.y);
         item->setSelected(note.id == d->selectedId);
         QColor dot;
         item->setOwner(ownerText(note, &dot), dot);
