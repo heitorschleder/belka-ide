@@ -139,9 +139,10 @@ void NoteItem::paintEvent(QPaintEvent*)
     const qreal bodyWidth = kWidth - 2 * kInset;
     const qreal bodyHeight = kHeight - 2 * kInset;
     const int seed = static_cast<int>(qHash(m_note.id) % 31) - 15;
+    const qreal tilt = m_note.queuePosition > 0 ? 0.0 : seed / 10.0;
 
     painter.translate(width() / 2.0, height() / 2.0);
-    painter.rotate(seed / 10.0);
+    painter.rotate(tilt);
     painter.translate(-bodyWidth / 2.0, -bodyHeight / 2.0);
 
     const QRectF body(0, 0, bodyWidth, bodyHeight);
