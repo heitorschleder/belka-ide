@@ -27,11 +27,13 @@ jobs:
         env:
           QMAKE: /usr/lib/qt6/bin/qmake
           EXTRA_QT_MODULES: svg
+          EXTRA_QT_PLUGINS: sqldrivers
           LDAI_OUTPUT: Belka_IDE-x86_64.AppImage
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
           ./linuxdeploy-x86_64.AppImage --appdir AppDir \
             --executable AppDir/usr/bin/belka-ide \
+            --executable AppDir/usr/bin/belka-server \
             --desktop-file AppDir/usr/share/applications/belka-ide.desktop \
             --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/belka-ide.svg \
             --plugin qt --output appimage
@@ -62,7 +64,7 @@ jobs:
         run: scripts/build.sh --release
       - name: Build DMG
         run: |
-          "$(brew --prefix qt)/bin/macdeployqt" build/src/app/belka-ide.app -dmg
+          "$(brew --prefix qt)/bin/macdeployqt" build/src/app/belka-ide.app -dmg -extra-plugins=sqldrivers
           dmg="$(find build -name '*.dmg' -print -quit)"
           mv "$dmg" Belka_IDE-macos-arm64.dmg
       - name: Upload artifact
