@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "activityview.h"
 #include "closespacedialog.h"
 #include "boardview.h"
 #include "consoleview.h"
@@ -172,7 +173,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_tools = new QStackedWidget;
     m_tools->addWidget(m_console);
     m_tools->addWidget(m_git);
-    m_tools->addWidget(buildPlaceholder(QStringLiteral("Canal"), QStringLiteral("Mensagens entre os agentes")));
+    m_activity = new ActivityView;
+    m_activity->setBackend(m_backend);
+    m_activity->setSnapshot(m_backend->snapshot());
+    m_tools->addWidget(m_activity);
     m_board = new BoardView;
     m_board->setBackend(m_backend);
     m_board->setSnapshot(m_backend->snapshot());
@@ -210,6 +214,7 @@ void MainWindow::showTool(Tool tool)
     const int index = static_cast<int>(tool);
     m_tools->setCurrentIndex(index);
     m_rail->setCurrent(static_cast<ToolRail::Tool>(index));
+    m_activity->setActive(tool == Tool::Activity);
     m_board->setActive(tool == Tool::Board);
 }
 
@@ -278,6 +283,28 @@ void MainWindow::connectHerdr()
     connect(m_console, &ConsoleView::currentAgentChanged, this, [this] { updateTopBar(); });
     connect(m_console, &ConsoleView::currentWorkspaceChanged, this, [this] {
         m_board->selectSpace(m_console->currentWorkspaceId());
+        m_activity->selectSpace(m_console->currentWorkspaceId());
+    });
+    connect(m_activity, &ActivityView::attentionChanged, this, [this](bool attention) {
+        m_rail->setDot(ToolRail::Tool::Activity, attention, theme::statusDone);
+    });
+    connect(m_activity, &ActivityView::countChanged, this, [this](int count) {
+        m_rail->setBadge(ToolRail::Tool::Activity, count, theme::accent);
+    });
+    connect(m_activity, &ActivityView::statusMessage, this, [this](const QString& message) {
+        showStatus(message);
+    });
+    connect(m_activity, &ActivityView::agentActivityDone, this, [this](const QString& message) {
+        showStatus(message, kStatusMessageMs);
+    });
+    connect(m_activity, &ActivityView::terminalRequested, this, [this](const QString& paneId) {
+        m_console->selectAgent(paneId);
+        showTool(Tool::Console);
+    });
+    connect(m_activity, &ActivityView::reviewRequested, this, [this](const QString& paneId) {
+        updateGitTargets();
+        showTool(Tool::Git);
+        m_git->showTarget(paneId);
     });
     connect(m_board, &BoardView::attentionChanged, this, [this](bool attention) {
         m_rail->setDot(ToolRail::Tool::Board, attention, theme::statusDone);
@@ -324,6 +351,8 @@ void MainWindow::onSnapshotChanged()
 {
     m_console->setSnapshot(m_backend->snapshot());
     m_board->setSnapshot(m_backend->snapshot());
+    m_activity->setSnapshot(m_backend->snapshot());
+    m_activity->selectSpace(m_console->currentWorkspaceId());
     updateTopBar();
     requestScan();
     if (!m_pendingAgentPane.isEmpty() && m_backend->snapshot().findAgent(m_pendingAgentPane)) {
@@ -421,6 +450,12 @@ void MainWindow::onScanFinished(const QList<git::WorktreeInfo>& results)
     }
     m_console->setChangeCounts(counts);
     m_console->setBranches(branches);
+    QHash<QString, WorktreeState> worktrees;
+    for (const git::WorktreeInfo& info : results) {
+        if (info.error.isEmpty())
+            worktrees.insert(info.paneId, WorktreeState{info.worktree, info.branch, info.changedFiles});
+    }
+    m_activity->setWorktrees(worktrees);
     updateTopBar();
     updateGitTargets();
 }
@@ -806,24 +841,6 @@ void MainWindow::showAbout()
     layout->addWidget(text);
     applyDialogFrame(&dialog, DialogSizing::Content);
     dialog.exec();
-}
-
-QWidget* MainWindow::buildPlaceholder(const QString& title, const QString& subtitle)
-{
-    auto* page = new QWidget;
-    auto* layout = new QVBoxLayout(page);
-    layout->addStretch(1);
-    auto* heading = makeLabel(title);
-    heading->setAlignment(Qt::AlignCenter);
-    QFont font = heading->font();
-    font.setPointSize(16);
-    heading->setFont(font);
-    layout->addWidget(heading);
-    auto* sub = makeLabel(subtitle, true);
-    sub->setAlignment(Qt::AlignCenter);
-    layout->addWidget(sub);
-    layout->addStretch(1);
-    return page;
 }
 
 void MainWindow::buildStatusBar()

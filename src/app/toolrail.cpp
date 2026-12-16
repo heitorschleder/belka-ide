@@ -36,7 +36,7 @@ icons::Icon iconFor(ToolRail::Tool tool)
     switch (tool) {
     case ToolRail::Tool::Console: return icons::Icon::Terminal;
     case ToolRail::Tool::Git: return icons::Icon::GitCompare;
-    case ToolRail::Tool::Channel: return icons::Icon::Message;
+    case ToolRail::Tool::Activity: return icons::Icon::List;
     case ToolRail::Tool::Board: return icons::Icon::Board;
     case ToolRail::Tool::Settings: return icons::Icon::Settings;
     }
@@ -48,7 +48,7 @@ QString labelFor(ToolRail::Tool tool)
     switch (tool) {
     case ToolRail::Tool::Console: return QStringLiteral("Spaces e terminais");
     case ToolRail::Tool::Git: return QStringLiteral("Git");
-    case ToolRail::Tool::Channel: return QStringLiteral("Canal");
+    case ToolRail::Tool::Activity: return QStringLiteral("Atividade");
     case ToolRail::Tool::Board: return QStringLiteral("Quadro");
     case ToolRail::Tool::Settings: return QStringLiteral("Configurações");
     }
@@ -136,7 +136,7 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent), d(std::make_unique<Privat
     layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
     layout->setSpacing(kSpacing);
 
-    const std::array<Tool, 5> tools{Tool::Console, Tool::Git, Tool::Channel, Tool::Board, Tool::Settings};
+    const std::array<Tool, 5> tools{Tool::Console, Tool::Git, Tool::Activity, Tool::Board, Tool::Settings};
     for (const Tool tool : tools) {
         const int index = static_cast<int>(tool);
         if (tool == Tool::Settings) {
