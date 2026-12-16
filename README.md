@@ -2,7 +2,7 @@
 
 # Belka IDE
 
-IDE leve em Qt 6/C++ para acompanhar agentes de código no herdr e revisar o diff de cada um.
+IDE leve em Qt 6/C++ para acompanhar agentes de código e revisar o diff de cada um.
 
 ## Status
 
@@ -12,19 +12,19 @@ Projeto em fase inicial. A V1 está em construção: Console, Git e revisão já
 
 Quem trabalha com agentes de código costuma usar o [herdr](https://herdr.dev) para acompanhar vários deles ao mesmo tempo: cada agente roda num pane, e o herdr mostra se está trabalhando, bloqueado, concluído ou ocioso. Esse acompanhamento funciona bem, mas revisar o que cada agente produziu obriga a sair para outra ferramenta, como o VS Code ou a página do pull request no GitHub.
 
-A Belka IDE junta as duas coisas na mesma janela: o estado dos agentes, vindo do herdr, e a revisão de código no estilo do IntelliJ, com a lista de alterações e o diff lado a lado.
+A Belka IDE junta as duas coisas na mesma janela: o estado dos agentes, vindo do próprio servidor da Belka (ou do herdr), e a revisão de código no estilo do IntelliJ, com a lista de alterações e o diff lado a lado.
 
 O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A metáfora é a mesma: os agentes saem para trabalhar e voltam com o resultado para revisão.
 
 ## O que a V1 vai ter
 
-- **Console:** a tela do herdr, com lista de spaces e agentes, abas por agente e um terminal ocupando a área principal.
+- **Console:** lista de spaces e agentes, abas por agente e um terminal ocupando a área principal.
 - **Git:** alterações de cada worktree do agente, com diff lado a lado, conectores entre os dois lados e comentários de revisão.
 - **Canal:** linha do tempo das mensagens trocadas entre os agentes.
 
 ## Princípios
 
-- O herdr é a fonte da verdade: a IDE não cria spaces nem agentes, e fechá-la não encerra nenhum agente.
+- Os terminais vivem no servidor da Belka (ou no herdr, se você preferir): fechar a janela não encerra nenhum agente.
 - A IDE nunca aprova um diálogo de permissão de agente. Quem responde é a pessoa, no próprio terminal.
 - A revisão é feita por worktree do agente, não pelo checkout principal.
 - Comentário de revisão fica pendente até ser enviado, para o agente ou para o PR.
@@ -32,6 +32,7 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 ## Stack
 
 - Qt 6 Widgets, C++20 e CMake.
+- `belka-server`, o servidor de terminais, em Qt Core, com SQLite (driver `QSQLITE`) para guardar spaces e terminais.
 - libgit2 para ler as alterações.
 - realce de sintaxe próprio para as cores do código.
 - CLI `gh` para falar com o GitHub.
@@ -39,8 +40,8 @@ O nome vem da cachorrinha Belka, que foi à órbita em 1960 e voltou viva. A met
 
 ## Requisitos
 
-- herdr 0.9.5 ou superior, disponível em https://herdr.dev. A Belka não traz o herdr: instale-o à parte.
 - Linux (Ubuntu 24.04 e derivados primeiro) e macOS (Apple Silicon).
+- Opcional: herdr 0.9.5 ou superior, disponível em https://herdr.dev, se você quiser usar o herdr no lugar do servidor da Belka.
 
 ## Instalar
 
@@ -54,7 +55,7 @@ chmod +x Belka_IDE-x86_64.AppImage
 ./Belka_IDE-x86_64.AppImage
 ```
 
-Lembre que o [herdr](https://herdr.dev) é obrigatório para ver os agentes. Sem ele, a IDE abre, mas as listas ficam vazias.
+O `belka-server` vem junto, no mesmo pacote, e sobe sozinho quando a IDE abre.
 
 ## macOS
 
@@ -66,7 +67,7 @@ O app não é assinado (o projeto não tem conta de desenvolvedor Apple). Na pri
 xattr -dr com.apple.quarantine "/Applications/Belka IDE.app"
 ```
 
-O herdr também é obrigatório no macOS: instale-o em https://herdr.dev.
+O `belka-server` já vem dentro do app, em `Contents/MacOS`, e sobe sozinho quando a IDE abre. O herdr é opcional: instale-o em https://herdr.dev se quiser usá-lo.
 
 Para compilar no macOS, use os mesmos scripts (dependências pelo Homebrew):
 
@@ -93,11 +94,41 @@ scripts/run.sh              # compila se preciso e abre a IDE
 
 Os testes ficam em `ctest --test-dir build --output-on-failure`.
 
-Com o herdr rodando, a IDE se conecta sozinha ao socket dele.
+## Servidor de terminais
 
-## Sem o herdr
+A Belka traz o próprio servidor, o `belka-server`. Ele mantém os terminais vivos mesmo com a janela fechada: ao abrir a IDE de novo, os agentes continuam onde estavam. A janela inicia o servidor quando ele não responde, e a trava de instância única garante que só exista um.
 
-Se o herdr não estiver instalado ou não estiver rodando, a Belka abre normalmente, sem agentes: a barra de status mostra "herdr · desconectado", o seletor de space mostra "sem space" e as listas do console ficam vazias. `scripts/run.sh` avisa no terminal que falta o herdr, sem bloquear a execução.
+- Socket: `$XDG_RUNTIME_DIR/belka/belka.sock` (no macOS, `~/Library/Application Support/belka/belka.sock`). A variável `BELKA_SOCKET_PATH` troca o caminho.
+- Banco e log: `~/.local/share/belka/belka.db` e `~/.local/share/belka/server.log` (no macOS, `~/Library/Application Support/belka/`). A variável `BELKA_DATA_DIR` troca a pasta.
+- Para encerrar o servidor, use Configurações → Encerrar servidor. Isso encerra todos os terminais e, com eles, os agentes, então a janela pede confirmação.
+
+### Importar do herdr
+
+O herdr é opcional. Em Configurações → Servidor de terminais, escolha o herdr no lugar da Belka, ou use "Importar do herdr…" para criar na Belka os spaces que já existem no herdr.
+
+`BELKA_BACKEND=herdr` força o uso do herdr na linha de comando. `scripts/run.sh` só avisa quando esse backend está escolhido e o herdr não está instalado.
+
+### Hooks do Claude Code (opcional)
+
+Sem hooks, a Belka descobre o estado do agente lendo a tela do terminal. Com os hooks abaixo, o próprio Claude Code avisa a Belka quando o agente pede permissão, termina ou volta a trabalhar, e esse aviso é mais preciso. Adicione em `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "Notification": [
+      { "hooks": [ { "type": "command", "command": "belka-server report --status blocked" } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "belka-server report --status done" } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "belka-server report --status working" } ] }
+    ]
+  }
+}
+```
+
+Se o `belka-server` não estiver no `PATH`, use o caminho completo do executável no lugar de `belka-server`. Os hooks rodam dentro dos terminais da Belka, que já recebem `BELKA_TERMINAL_ID` e `BELKA_SOCKET_PATH`. Fora da Belka não há servidor para avisar.
 
 ## Documentação
 
