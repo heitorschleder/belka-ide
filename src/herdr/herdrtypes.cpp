@@ -154,6 +154,7 @@ std::optional<Snapshot> parseSnapshotResponse(const QJsonObject& response, QStri
         agent.cwd = foregroundCwd.isEmpty() ? item.value(QLatin1String("cwd")).toString() : foregroundCwd;
         agent.status = agentStatusFromString(item.value(QLatin1String("agent_status")).toString());
         agent.focused = item.value(QLatin1String("focused")).toBool();
+        agent.agentSession = item.value(QLatin1String("agent_session")).toString();
         snapshot.agents.append(agent);
     }
 
