@@ -719,6 +719,7 @@ struct ConsoleView::Private {
     QHash<QString, int> changeCounts;
     QHash<QString, int> activityCounts;
     QHash<QString, QString> branches;
+    QHash<QString, QString> worktreePaths;
     QHash<QString, bool> expandedBySpace;
     QString structure;
     QString workspaceId;
@@ -1294,7 +1295,7 @@ struct ConsoleView::Private {
         reviewLabel->setVisible(changes > 0);
         reviewButton->setVisible(changes > 0);
         if (changes > 0)
-            reviewLabel->setText(filesText(changes) + QStringLiteral(" em ") + current->cwd);
+            reviewLabel->setText(filesText(changes) + QStringLiteral(" em ") + worktreePaths.value(paneId));
         activityButton->setVisible(activitySupported);
         activityButton->setText(activities > 0 ? QStringLiteral("Ver atividades (%1)").arg(activities)
                                                : QStringLiteral("Ver atividades"));
@@ -1815,6 +1816,12 @@ void ConsoleView::setActivityCounts(const QHash<QString, int>& activitiesByPane)
 void ConsoleView::setBranches(const QHash<QString, QString>& branchByPane)
 {
     d->branches = branchByPane;
+    d->refresh();
+}
+
+void ConsoleView::setWorktreePaths(const QHash<QString, QString>& worktreeByPane)
+{
+    d->worktreePaths = worktreeByPane;
     d->refresh();
 }
 

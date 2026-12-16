@@ -29,6 +29,7 @@ public:
     void setAgentStatus(const QString& paneId, herdr::AgentStatus status);
     void setChangeCounts(const QHash<QString, int>& changedFilesByPane);
     void setBranches(const QHash<QString, QString>& branchByPane);
+    void setWorktreePaths(const QHash<QString, QString>& worktreeByPane);
     void setActivityCounts(const QHash<QString, int>& activitiesByPane);
 
     QString currentWorkspaceId() const;

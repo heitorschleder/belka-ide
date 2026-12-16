@@ -1,8 +1,8 @@
 #pragma once
 
-#include "git/worktreediscovery.h"
 #include "git/worktreescanner.h"
 #include "herdr/herdrtypes.h"
+#include "protocol/protocol.h"
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -43,6 +43,7 @@ public:
     enum class Tool { Console, Git, Activity, Board, Settings };
 
     explicit MainWindow(QWidget* parent = nullptr);
+    MainWindow(backend::AgentBackend* backend, QWidget* parent);
     ~MainWindow() override;
 
     void showTool(Tool tool);
@@ -68,13 +69,18 @@ private:
 
     void onSnapshotChanged();
     void onScanFinished(const QList<git::WorktreeInfo>& results);
-    void requestScan();
-    void requestDiscovery();
     void scanWorktrees();
     bool isScanDue(const QString& key, bool visible) const;
-    QString worktreeKey(const QString& path) const;
+    void syncAgentWorktrees();
+    void refreshAgentWorktrees(const QString& spaceId);
+    void publishWorktrees();
     void updateTopBar();
     void updateGitTargets();
+    QString primaryWorktree(const QString& terminalId) const;
+    QString terminalOfWorktree(const QString& worktree) const;
+    QString ownerName(const QString& worktree) const;
+    void addWorktree();
+    void clearWorktree(const QString& worktree);
     void updatePendingCount();
     void showCounterMenu(herdr::AgentStatus status);
     void sendReview(const QString& paneId);
@@ -86,14 +92,10 @@ private:
     bool m_outdatedAsked = false;
     git::WorktreeScanner* m_scanner = nullptr;
     QTimer* m_scanTimer = nullptr;
+    QHash<QString, QList<protocol::AgentWorktree>> m_agentWorktrees;
     QHash<QString, git::WorktreeInfo> m_worktrees;
     QHash<QString, QElapsedTimer> m_scannedAt;
     QSet<QString> m_scanKeys;
-    QList<git::DiscoveredWorktree> m_discovered;
-    QString m_discoveredWorkspace;
-    QElapsedTimer m_discoveredAt;
-    bool m_discovering = false;
-    bool m_discoveryStale = true;
     QString m_pendingAgentPane;
 
     review::ReviewSession* m_review = nullptr;
