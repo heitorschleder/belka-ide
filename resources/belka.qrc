@@ -20,5 +20,15 @@
         <file>icons/window-restore.svg</file>
         <file>icons/window-close.svg</file>
         <file>icons/settings.svg</file>
+        <file>fonts/JetBrainsMono-Regular.ttf</file>
+        <file>fonts/JetBrainsMono-Bold.ttf</file>
+        <file>fonts/JetBrainsMono-Italic.ttf</file>
+        <file>fonts/JetBrainsMono-BoldItalic.ttf</file>
+        <file>fonts/Inter-Regular.ttf</file>
+        <file>fonts/Inter-Medium.ttf</file>
+        <file>fonts/Inter-SemiBold.ttf</file>
+        <file>fonts/Inter-Bold.ttf</file>
+        <file>fonts/OFL-JetBrainsMono.txt</file>
+        <file>fonts/OFL-Inter.txt</file>
     </qresource>
 </RCC>

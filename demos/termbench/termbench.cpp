@@ -118,6 +118,7 @@ void pressEnter(TerminalWidget& terminal)
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
+    belka::theme::loadBundledFonts();
     const QString label = QStringLiteral("belka");
 
     QWidget window;
