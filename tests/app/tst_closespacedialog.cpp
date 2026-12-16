@@ -9,6 +9,7 @@
 
 namespace herdr = belka::herdr;
 using belka::app::CloseSpaceDialog;
+using belka::app::closeSpaceNotesText;
 using belka::app::closeSpaceTerminalsHtml;
 
 namespace {
@@ -42,6 +43,8 @@ private slots:
     void htmlLimitsListToEight();
     void dialogDefaultsToCancel();
     void dialogWithoutTerminalsHasOnlyFilesLine();
+    void notesTextCountsPostIts();
+    void dialogShowsNotesLineOnlyWithNotes();
     void confirmAccepts();
     void cancelRejects();
     void dialogSnapshot();
@@ -92,6 +95,24 @@ void TstCloseSpaceDialog::dialogWithoutTerminalsHasOnlyFilesLine()
     CloseSpaceDialog dialog(QStringLiteral("vazio"), {});
     QVERIFY(!dialog.findChild<QLabel*>(QStringLiteral("closeSpaceTerminals")));
     QVERIFY(dialog.findChild<QLabel*>(QStringLiteral("closeSpaceFiles")));
+}
+
+void TstCloseSpaceDialog::notesTextCountsPostIts()
+{
+    QVERIFY(closeSpaceNotesText(0).isEmpty());
+    QCOMPARE(closeSpaceNotesText(1), QStringLiteral("O post-it do quadro deste space também será apagado."));
+    QCOMPARE(closeSpaceNotesText(3), QStringLiteral("Os 3 post-its do quadro deste space também serão apagados."));
+}
+
+void TstCloseSpaceDialog::dialogShowsNotesLineOnlyWithNotes()
+{
+    CloseSpaceDialog withNotes(QStringLiteral("demo"), {}, 2);
+    auto* line = withNotes.findChild<QLabel*>(QStringLiteral("closeSpaceNotes"));
+    QVERIFY(line);
+    QCOMPARE(line->text(), QStringLiteral("Os 2 post-its do quadro deste space também serão apagados."));
+
+    CloseSpaceDialog without(QStringLiteral("demo"), {}, 0);
+    QVERIFY(!without.findChild<QLabel*>(QStringLiteral("closeSpaceNotes")));
 }
 
 void TstCloseSpaceDialog::confirmAccepts()

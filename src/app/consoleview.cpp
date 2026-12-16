@@ -1189,11 +1189,30 @@ struct ConsoleView::Private {
             QAction* close = menu->addAction(QStringLiteral("Fechar space…"));
             QObject::connect(close, &QAction::triggered, tree, [this, id] { emit q->closeSpaceRequested(id); });
         }
+        if (!space && agentBackend && agentBackend->supportsNotes()) {
+            const herdr::Agent* row = agent(id);
+            QAction* permission = menu->addAction(QStringLiteral("Pode escrever no quadro Geral"));
+            permission->setCheckable(true);
+            permission->setChecked(row && row->canWriteGeneral);
+            QObject::connect(permission, &QAction::triggered, tree,
+                             [this, id](bool checked) { setGeneralPermission(id, checked); });
+        }
         if (!space && plain()) {
             QAction* close = menu->addAction(QStringLiteral("Fechar terminal"));
             QObject::connect(close, &QAction::triggered, tree, [this, id] { closeTerminal(id); });
         }
         menu->popup(tree->viewport()->mapToGlobal(pos));
+    }
+
+    void setGeneralPermission(const QString& pane, bool canWrite)
+    {
+        if (!agentBackend)
+            return;
+        const QPointer<ConsoleView> owner(q);
+        agentBackend->setTerminalPermissions(pane, canWrite, [owner](bool ok, const QString&, const QString& error) {
+            if (!ok && owner)
+                QMessageBox::warning(owner, QStringLiteral("Quadro Geral"), error);
+        });
     }
 
     void rebuildTabs()

@@ -224,8 +224,15 @@ Result<Empty> ServerState::closeSpace(const QString& spaceId)
     for (const QString& terminalId : owned) {
         closeTerminal(terminalId);
     }
-    if (!m_store->deleteSpace(spaceId)) {
+    if (!m_store->deleteNotesOfBoard(spaceId) || !m_store->deleteSpace(spaceId)) {
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    for (auto it = m_undos.begin(); it != m_undos.end();) {
+        if (it->note.boardId == spaceId) {
+            it = m_undos.erase(it);
+        } else {
+            ++it;
+        }
     }
     m_spaces.remove(spaceId);
     emit spaceClosed(QJsonObject {{QStringLiteral("spaceId"), spaceId}});

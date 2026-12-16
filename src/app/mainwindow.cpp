@@ -17,6 +17,7 @@
 
 #include "backend/belkabackend.h"
 #include "backend/herdrbackend.h"
+#include "protocol/protocol.h"
 #include "review/commentpopover.h"
 #include "review/reviewsender.h"
 #include "review/reviewsession.h"
@@ -622,13 +623,19 @@ void MainWindow::closeSpace(const QString& workspaceId)
         if (agent.workspaceId == workspaceId)
             terminals.append(agent);
     }
-    CloseSpaceDialog dialog(name, terminals, this);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    m_backend->closeSpace(workspaceId, [this, name](bool ok, const QString&, const QString& error) {
-        statusBar()->showMessage(ok ? QStringLiteral("Space %1 fechado").arg(name)
-                                    : QStringLiteral("Falha ao fechar o space: %1").arg(error),
-                                 kStatusMessageMs);
+    m_backend->listNotes(workspaceId, [this, workspaceId, name, terminals](bool ok, const QList<protocol::Note>& notes,
+                                                                          const QString&) {
+        const int noteCount = ok ? notes.size() : 0;
+        QTimer::singleShot(0, this, [this, workspaceId, name, terminals, noteCount] {
+            CloseSpaceDialog dialog(name, terminals, noteCount, this);
+            if (dialog.exec() != QDialog::Accepted)
+                return;
+            m_backend->closeSpace(workspaceId, [this, name](bool closed, const QString&, const QString& error) {
+                statusBar()->showMessage(closed ? QStringLiteral("Space %1 fechado").arg(name)
+                                                : QStringLiteral("Falha ao fechar o space: %1").arg(error),
+                                         kStatusMessageMs);
+            });
+        });
     });
 }
 

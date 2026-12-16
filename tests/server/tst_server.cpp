@@ -254,6 +254,7 @@ private slots:
     void noteDoneThenUndoRestoresSameId();
     void noteUndoExpires();
     void notesSurviveRestart();
+    void closeSpaceDeletesItsNotes();
     void identifiedAgentWritesOnlyItsBoardAndGeneralWhenAllowed();
     void identifiedAgentReceivesOnlyItsBoardNoteEvents();
 };
@@ -690,6 +691,35 @@ void TstServer::notesSurviveRestart()
     QCOMPARE(notes.first().toObject().value(QStringLiteral("title")).toString(), QStringLiteral("guardado"));
     QCOMPARE(createNoteOn(client, space, QStringLiteral("depois")).value(QStringLiteral("id")).toString(),
              QStringLiteral("n2"));
+}
+
+void TstServer::closeSpaceDeletesItsNotes()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString spaceA = createSpace(client, harness);
+    const QString spaceB = createSpace(client, harness);
+    createNoteOn(client, spaceA, QStringLiteral("do A"));
+    createNoteOn(client, spaceA, QStringLiteral("apagar"));
+    const QString noteB = createNoteOn(client, spaceB, QStringLiteral("do B")).value(QStringLiteral("id")).toString();
+    const QString token = resultOf(client.request(QStringLiteral("note.done"),
+                                                  {{QStringLiteral("noteId"), QStringLiteral("n2")}}))
+                              .value(QStringLiteral("undoToken"))
+                              .toString();
+    QVERIFY(!token.isEmpty());
+
+    QVERIFY(client.request(QStringLiteral("space.close"), {{QStringLiteral("spaceId"), spaceA}})
+                .contains(QStringLiteral("result")));
+
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), spaceA}})),
+             QStringLiteral("not_found"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.undo"), {{QStringLiteral("undoToken"), token}})),
+             QStringLiteral("not_found"));
+    const QJsonArray kept = resultOf(client.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), spaceB}}))
+                                .value(QStringLiteral("notes"))
+                                .toArray();
+    QCOMPARE(kept.size(), 1);
+    QCOMPARE(kept.first().toObject().value(QStringLiteral("id")).toString(), noteB);
 }
 
 void TstServer::identifiedAgentWritesOnlyItsBoardAndGeneralWhenAllowed()

@@ -61,7 +61,22 @@ QString closeSpaceTerminalsHtml(const QList<herdr::Agent>& terminals)
     return html;
 }
 
+QString closeSpaceNotesText(int noteCount)
+{
+    if (noteCount <= 0)
+        return {};
+    if (noteCount == 1)
+        return QStringLiteral("O post-it do quadro deste space também será apagado.");
+    return QStringLiteral("Os %1 post-its do quadro deste space também serão apagados.").arg(noteCount);
+}
+
 CloseSpaceDialog::CloseSpaceDialog(const QString& spaceName, const QList<herdr::Agent>& terminals, QWidget* parent)
+    : CloseSpaceDialog(spaceName, terminals, 0, parent)
+{
+}
+
+CloseSpaceDialog::CloseSpaceDialog(const QString& spaceName, const QList<herdr::Agent>& terminals, int noteCount,
+                                   QWidget* parent)
     : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("Fechar o space %1?").arg(spaceName));
@@ -78,6 +93,14 @@ CloseSpaceDialog::CloseSpaceDialog(const QString& spaceName, const QList<herdr::
         body->setTextFormat(Qt::RichText);
         body->setWordWrap(true);
         layout->addWidget(body);
+    }
+
+    const QString notesText = closeSpaceNotesText(noteCount);
+    if (!notesText.isEmpty()) {
+        auto* notes = new QLabel(notesText);
+        notes->setObjectName(QStringLiteral("closeSpaceNotes"));
+        notes->setWordWrap(true);
+        layout->addWidget(notes);
     }
 
     auto* files = new QLabel(QStringLiteral("Os arquivos e worktrees no disco não são apagados."));

@@ -37,6 +37,7 @@ struct Agent {
     bool focused = false;
     bool alive = true;
     QString agentSession;
+    bool canWriteGeneral = false;
 };
 
 struct Snapshot {

@@ -269,6 +269,14 @@ bool Store::deleteNote(const QString& noteId)
     return query.exec();
 }
 
+bool Store::deleteNotesOfBoard(const QString& boardId)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM notes WHERE board_id = ?"));
+    query.addBindValue(boardId);
+    return query.exec();
+}
+
 bool Store::open(const QString& path)
 {
     QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
