@@ -112,7 +112,8 @@ QString consoleStyleSheet()
 {
     return QStringLiteral(R"(
         QWidget#console { background: %1; }
-        QWidget#sidebar, QWidget#collapsedStrip, QWidget#terminalFrame { background: %2; }
+        QWidget#sidebar, QWidget#collapsedStrip { background: %2; }
+        QWidget#terminalFrame { background: #1E2127; }
         QTreeWidget#consoleTree { background: %2; color: #C8CCD4; border: none; outline: 0; }
         QTreeWidget#consoleTree::branch { image: none; border-image: none; background: transparent; }
         QTreeWidget#consoleTree QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
@@ -311,7 +312,7 @@ QWidget* framed(QWidget* content)
 {
     auto* frame = styledWidget(QStringLiteral("terminalFrame"));
     auto* layout = new QVBoxLayout(frame);
-    layout->setContentsMargins(6, 4, 0, 0);
+    layout->setContentsMargins(8, 6, 8, 6);
     layout->setSpacing(0);
     layout->addWidget(content);
     return frame;
