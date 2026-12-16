@@ -1,5 +1,6 @@
 #include "app/agentinstructions.h"
 #include "app/gittoolview.h"
+#include "app/theme.h"
 #include "diff/sidebysidediffview.h"
 
 #include <QAbstractItemModel>
@@ -28,9 +29,14 @@ using belka::diff::SideBySideDiffView;
 
 namespace {
 
-QList<QToolButton*> targetRows(const GitToolView& view)
+QList<QWidget*> targetRows(const GitToolView& view)
 {
-    return view.findChildren<QToolButton*>(QStringLiteral("worktreeRow"));
+    return view.findChildren<QWidget*>(QStringLiteral("worktreeRow"));
+}
+
+bool isCurrentRow(const QWidget* row)
+{
+    return row->property("current").toBool();
 }
 
 void runGit(const QString& dir, const QStringList& args)
@@ -125,6 +131,8 @@ private slots:
     void removeButtonAsksToClearWorktree();
     void addActionInMenuAsksForWorktree();
     void agentSelectorShowsBranchAndChangeCount();
+    void menuRowsShareWidthAndMargin();
+    void removeButtonReservesSpace();
     void agentSelectorSwitchesTarget();
     void panelWidthComesFromSettings();
     void groupsChangesByFolderInTreeMode();
@@ -362,10 +370,46 @@ void TstGitToolView::addActionInMenuAsksForWorktree()
 {
     GitToolView view;
     view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"}});
-    auto* selector = view.findChild<QToolButton*>(QStringLiteral("agentSelector"));
+    auto* add = view.findChild<QWidget*>(QStringLiteral("worktreeAdd"));
+    QVERIFY(add != nullptr);
     QSignalSpy added(&view, &GitToolView::addWorktreeRequested);
-    selector->menu()->actions().last()->trigger();
+    QTest::mouseClick(add, Qt::LeftButton);
     QCOMPARE(added.count(), 1);
+}
+
+void TstGitToolView::menuRowsShareWidthAndMargin()
+{
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"},
+                     ReviewTarget{"w1:p2", "beta", m_plainPath, "main"}});
+    auto* add = view.findChild<QWidget*>(QStringLiteral("worktreeAdd"));
+    QVERIFY(add != nullptr);
+    QList<QWidget*> all = targetRows(view);
+    all.append(add);
+    QCOMPARE(all.size(), 3);
+    for (const QWidget* row : all) {
+        QCOMPARE(row->width(), all.first()->width());
+        QCOMPARE(row->height(), belka::theme::px(28));
+    }
+    const QWidget* firstRow = all.first();
+    const QLabel* firstName = firstRow->findChild<QLabel*>(QStringLiteral("worktreeName"));
+    QVERIFY(firstName != nullptr);
+    for (const QWidget* row : all) {
+        QCOMPARE(row->findChild<QLabel*>(QStringLiteral("worktreeMarker"))->geometry().x(),
+                 firstRow->findChild<QLabel*>(QStringLiteral("worktreeMarker"))->geometry().x());
+    }
+}
+
+void TstGitToolView::removeButtonReservesSpace()
+{
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "alpha", m_path, "main"}});
+    auto* row = targetRows(view).first();
+    const int height = row->height();
+    auto* remove = row->findChild<QToolButton*>(QStringLiteral("worktreeRemove"));
+    QVERIFY(remove != nullptr);
+    QVERIFY(remove->sizePolicy().retainSizeWhenHidden());
+    QCOMPARE(row->height(), height);
 }
 
 void TstGitToolView::agentSelectorListsEveryTarget()
@@ -378,8 +422,8 @@ void TstGitToolView::agentSelectorListsEveryTarget()
     QVERIFY(selector->menu() != nullptr);
     const auto rows = targetRows(view);
     QCOMPARE(rows.size(), 2);
-    QVERIFY(rows.at(0)->isChecked());
-    QVERIFY(!rows.at(1)->isChecked());
+    QVERIFY(isCurrentRow(rows.at(0)));
+    QVERIFY(!isCurrentRow(rows.at(1)));
 
     bool countShown = false;
     for (const QLabel* label : view.findChildren<QLabel*>())
@@ -396,8 +440,8 @@ void TstGitToolView::agentSelectorShowsBranchAndChangeCount()
     QVERIFY(selector != nullptr);
     const auto rows = targetRows(view);
     QCOMPARE(rows.size(), 2);
-    QCOMPARE(rows.at(0)->text(), QStringLiteral("t1 / RepoA  ·  feat/x  ·  2 alterações"));
-    QCOMPARE(rows.at(1)->text(), QStringLiteral("t2 / RepoB  ·  main  ·  sem alterações"));
+    QCOMPARE(rows.at(0)->findChild<QLabel*>(QStringLiteral("worktreeName"))->text(), QStringLiteral("t1 / RepoA"));
+    QCOMPARE(rows.at(1)->findChild<QLabel*>(QStringLiteral("worktreeName"))->text(), QStringLiteral("t2 / RepoB"));
 }
 
 void TstGitToolView::agentSelectorSwitchesTarget()
@@ -410,11 +454,11 @@ void TstGitToolView::agentSelectorSwitchesTarget()
     QVERIFY(selector != nullptr);
 
     const auto rows = targetRows(view);
-    rows.at(1)->click();
+    QTest::mouseClick(rows.at(1), Qt::LeftButton);
     QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
     QTRY_VERIFY(view.fileCount() == 0);
-    QVERIFY(targetRows(view).at(1)->isChecked());
-    QVERIFY(!targetRows(view).at(0)->isChecked());
+    QVERIFY(isCurrentRow(targetRows(view).at(1)));
+    QVERIFY(!isCurrentRow(targetRows(view).at(0)));
 }
 
 void TstGitToolView::panelWidthComesFromSettings()

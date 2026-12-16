@@ -14,6 +14,9 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QCursor>
+#include <QDir>
+#include <QRectF>
+#include <QPixmap>
 #include <QGuiApplication>
 #include <QElapsedTimer>
 #include <QEnterEvent>
@@ -50,6 +53,7 @@
 #include <QtConcurrent>
 
 #include <algorithm>
+#include <functional>
 #include <vector>
 
 #include "perf/perflog.h"
@@ -134,6 +138,12 @@ QString gitToolStyleSheet()
         QToolButton#agentSelector:hover { background: %11; }
         QToolButton#agentSelector:disabled { border-color: #393B40; }
         QToolButton#agentSelector::menu-indicator { image: none; width: 0px; }
+        QMenu#agentMenu { background: #2B2D30; border: 1px solid #43454A; border-radius: 6px; padding: 4px; }
+        QMenu#agentMenu::item { padding: 0px; background: transparent; }
+        QMenu#agentMenu::item:selected { background: transparent; }
+        QLabel#worktreeName { color: #C8CCD4; }
+        QToolButton#worktreeRemove { background: transparent; border: none; color: #7F8691; padding: 0px; }
+        QToolButton#worktreeRemove:hover { color: #C8CCD4; }
         QPushButton#footerButton { background: %10; color: white; border: none; border-radius: 4px; padding: 5px 12px; }
         QPushButton#footerButton:disabled { background: #393B40; color: %7; }
         QPushButton#approveButton { background: transparent; color: %8; border: 1px solid #4E5157; border-radius: 4px; padding: 5px 12px; }
@@ -547,6 +557,150 @@ private:
     QString fullText;
 };
 
+constexpr int kMenuRowHeight = 28;
+constexpr int kMenuMinWidth = 360;
+constexpr int kMenuRadius = 4;
+const QColor kMenuHoverColor{0x39, 0x3B, 0x40};
+const QColor kMenuDetailColor{0x7F, 0x86, 0x91};
+
+QString shortPath(const QString& path)
+{
+    const QString home = QDir::homePath();
+    return path.startsWith(home) ? QString(path).replace(0, home.size(), QStringLiteral("~")) : path;
+}
+
+class MenuRow : public QWidget {
+public:
+    explicit MenuRow(QWidget* parent) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("worktreeRow"));
+        setFixedHeight(theme::px(kMenuRowHeight));
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+        auto* layout = new QHBoxLayout(this);
+        layout->setContentsMargins(theme::px(10), 0, theme::px(6), 0);
+        layout->setSpacing(theme::px(8));
+        marker = new QLabel(this);
+        marker->setObjectName(QStringLiteral("worktreeMarker"));
+        marker->setFixedSize(theme::px(14), theme::px(14));
+        marker->setAlignment(Qt::AlignCenter);
+        marker->setAttribute(Qt::WA_TransparentForMouseEvents);
+        layout->addWidget(marker);
+        name = new QLabel(this);
+        name->setObjectName(QStringLiteral("worktreeName"));
+        QFont font = name->font();
+        font.setWeight(QFont::DemiBold);
+        name->setFont(font);
+        name->setAttribute(Qt::WA_TransparentForMouseEvents);
+        layout->addWidget(name);
+        detail = new ElidedLabel(this);
+        detail->setObjectName(QStringLiteral("worktreeDetail"));
+        detail->setProperty("dim", true);
+        detail->setAttribute(Qt::WA_TransparentForMouseEvents);
+        layout->addWidget(detail, 1);
+    }
+
+    void setDot(const QColor& color)
+    {
+        QPixmap pixmap(marker->size() * devicePixelRatioF());
+        pixmap.setDevicePixelRatio(devicePixelRatioF());
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(QRectF(marker->width() / 2.0 - 4, marker->height() / 2.0 - 4, 8, 8));
+        marker->setPixmap(pixmap);
+    }
+
+    void setPlus()
+    {
+        marker->setText(QStringLiteral("+"));
+        marker->setStyleSheet(QStringLiteral("color: %1;").arg(kIconColor.name()));
+    }
+
+    void setTitle(const QString& text, const QString& detailText)
+    {
+        name->setText(text);
+        detail->setFullText(detailText);
+    }
+
+    QToolButton* addRemoveButton()
+    {
+        remove = new QToolButton(this);
+        remove->setObjectName(QStringLiteral("worktreeRemove"));
+        remove->setText(QStringLiteral("×"));
+        remove->setToolTip(QStringLiteral("Tirar esta worktree"));
+        remove->setAutoRaise(true);
+        remove->setFixedSize(theme::px(20), theme::px(20));
+        QSizePolicy policy = remove->sizePolicy();
+        policy.setRetainSizeWhenHidden(true);
+        remove->setSizePolicy(policy);
+        remove->hide();
+        layout()->addWidget(remove);
+        return remove;
+    }
+
+    void setCurrent(bool current)
+    {
+        isCurrent = current;
+        setProperty("current", current);
+        update();
+    }
+
+    void setActivated(std::function<void()> callback)
+    {
+        activated = std::move(callback);
+    }
+
+protected:
+    void enterEvent(QEnterEvent*) override
+    {
+        setHovered(true);
+    }
+
+    void leaveEvent(QEvent*) override
+    {
+        if (!rect().contains(mapFromGlobal(QCursor::pos())))
+            setHovered(false);
+    }
+
+    void paintEvent(QPaintEvent*) override
+    {
+        const QColor fill = hovered ? kMenuHoverColor : isCurrent ? theme::sidebarSelection : QColor();
+        if (!fill.isValid())
+            return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(4, 1, -4, -1), kMenuRadius, kMenuRadius);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()) && activated)
+            activated();
+    }
+
+private:
+    void setHovered(bool value)
+    {
+        hovered = value;
+        if (remove)
+            remove->setVisible(value);
+        update();
+    }
+
+    QLabel* marker = nullptr;
+    QLabel* name = nullptr;
+    ElidedLabel* detail = nullptr;
+    QToolButton* remove = nullptr;
+    std::function<void()> activated;
+    bool hovered = false;
+    bool isCurrent = false;
+};
+
 class FileRowDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -814,7 +968,7 @@ struct GitToolView::Private {
     ElidedLabel* agentName = nullptr;
     QLabel* agentCountLabel = nullptr;
     QMenu* agentMenu = nullptr;
-    QHash<QString, QToolButton*> rowLabels;
+    QHash<QString, MenuRow*> rowLabels;
     bool unsupported = false;
     QWidget* emptyPage = nullptr;
     QLabel* emptyTitle = nullptr;
@@ -864,61 +1018,55 @@ struct GitToolView::Private {
         return findTarget(currentPane);
     }
 
-    static QString targetLabel(const ReviewTarget& target)
-    {
-        QStringList parts {target.name};
-        if (!target.branch.isEmpty())
-            parts.append(target.branch);
-        parts.append(target.changedFiles == 0 ? QStringLiteral("sem alterações")
-                     : target.changedFiles == 1 ? QStringLiteral("1 alteração")
-                                                : QStringLiteral("%1 alterações").arg(target.changedFiles));
-        return parts.join(QStringLiteral("  ·  "));
-    }
-
     void rebuildAgentMenu()
     {
         agentMenu->clear();
         rowLabels.clear();
+        agentMenu->setMinimumWidth(qMax(theme::px(kMenuMinWidth), agentSelector->width()));
         for (const auto& target : targets) {
-            auto* row = new QWidget(agentMenu);
-            auto* rowLayout = new QHBoxLayout(row);
-            rowLayout->setContentsMargins(4, 0, 2, 0);
-            rowLayout->setSpacing(2);
-            auto* label = new QToolButton(row);
-            label->setObjectName(QStringLiteral("worktreeRow"));
-            label->setText(targetLabel(target));
-            label->setCheckable(true);
-            label->setAutoRaise(true);
-            label->setToolButtonStyle(Qt::ToolButtonTextOnly);
-            rowLayout->addWidget(label, 1);
-            auto* remove = new QToolButton(row);
-            remove->setObjectName(QStringLiteral("worktreeRemove"));
-            remove->setText(QStringLiteral("×"));
-            remove->setToolTip(QStringLiteral("Tirar esta worktree"));
-            remove->setAutoRaise(true);
-            rowLayout->addWidget(remove);
-            auto* action = new QWidgetAction(agentMenu);
-            action->setDefaultWidget(row);
-            agentMenu->addAction(action);
-            rowLabels.insert(target.paneId, label);
             const QString paneId = target.paneId;
-            QObject::connect(label, &QToolButton::clicked, q, [this, paneId] {
+            auto* row = new MenuRow(agentMenu);
+            row->setDot(statusColor(paneId));
+            row->setTitle(target.name, QStringLiteral("%1  ·  %2").arg(shortPath(target.worktree), target.baseRef));
+            row->setActivated([this, paneId] {
                 agentMenu->close();
                 if (paneId != currentPane)
                     openTarget(paneId, false);
             });
+            QToolButton* remove = row->addRemoveButton();
             QObject::connect(remove, &QToolButton::clicked, q, [this, paneId] {
                 agentMenu->close();
                 emit q->clearWorktreeRequested(paneId);
             });
+            auto* action = new QWidgetAction(agentMenu);
+            action->setDefaultWidget(row);
+            agentMenu->addAction(action);
+            rowLabels.insert(paneId, row);
         }
         if (!unsupported) {
             if (!targets.isEmpty())
                 agentMenu->addSeparator();
-            QAction* add = agentMenu->addAction(QStringLiteral("Adicionar worktree…"));
-            QObject::connect(add, &QAction::triggered, q, [this] { emit q->addWorktreeRequested(); });
+            auto* row = new MenuRow(agentMenu);
+            row->setObjectName(QStringLiteral("worktreeAdd"));
+            row->setPlus();
+            row->setTitle(QStringLiteral("Adicionar worktree…"), QString());
+            row->setActivated([this] {
+                agentMenu->close();
+                emit q->addWorktreeRequested();
+            });
+            auto* action = new QWidgetAction(agentMenu);
+            action->setDefaultWidget(row);
+            agentMenu->addAction(action);
         }
         updateAgentSelector();
+    }
+
+    QColor statusColor(const QString& paneId) const
+    {
+        for (const PromptAgent& agent : promptAgents)
+            if (agent.paneId == paneId && agent.blocked)
+                return theme::statusBlocked;
+        return theme::statusIdle;
     }
 
     void updateAgentSelector()
@@ -930,7 +1078,7 @@ struct GitToolView::Private {
         agentCountLabel->setText(targets.size() == 1 ? QStringLiteral("1 agente")
                                                      : QStringLiteral("%1 agentes").arg(targets.size()));
         for (auto it = rowLabels.constBegin(); it != rowLabels.constEnd(); ++it)
-            it.value()->setChecked(it.key() == currentPane);
+            it.value()->setCurrent(it.key() == currentPane);
     }
 
     void updateBranch()
@@ -1528,14 +1676,15 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     headerLayout->addLayout(viewRow);
 
     d->agentMenu = new QMenu(header);
+    d->agentMenu->setObjectName(QStringLiteral("agentMenu"));
     d->agentSelector = new QToolButton(header);
     d->agentSelector->setObjectName(QStringLiteral("agentSelector"));
     d->agentSelector->setPopupMode(QToolButton::InstantPopup);
     d->agentSelector->setMenu(d->agentMenu);
     d->agentSelector->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    d->agentSelector->setFixedHeight(28);
+    d->agentSelector->setFixedHeight(theme::px(kViewButtonSize));
     auto* selectorLayout = new QHBoxLayout(d->agentSelector);
-    selectorLayout->setContentsMargins(8, 4, 8, 4);
+    selectorLayout->setContentsMargins(theme::px(8), 0, theme::px(8), 0);
     selectorLayout->setSpacing(6);
     d->agentName = new ElidedLabel(d->agentSelector);
     d->agentName->setAttribute(Qt::WA_TransparentForMouseEvents);
