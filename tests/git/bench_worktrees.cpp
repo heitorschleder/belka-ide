@@ -15,7 +15,11 @@ namespace {
 double threadCpuMs()
 {
     rusage usage{};
+#ifdef RUSAGE_THREAD
     getrusage(RUSAGE_THREAD, &usage);
+#else
+    getrusage(RUSAGE_SELF, &usage);
+#endif
     return usage.ru_utime.tv_sec * 1000.0 + usage.ru_utime.tv_usec / 1000.0
         + usage.ru_stime.tv_sec * 1000.0 + usage.ru_stime.tv_usec / 1000.0;
 }

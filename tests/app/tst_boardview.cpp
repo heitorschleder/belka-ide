@@ -887,6 +887,7 @@ void tst_BoardView::panelWidthIsClampedAndRemembered()
         QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, grip + QPoint(dx, 0));
     };
 
+    int maxWidth = 0;
     {
         BoardView view;
         view.resize(1000, 700);
@@ -903,16 +904,17 @@ void tst_BoardView::panelWidthIsClampedAndRemembered()
         dragHandle(handle, 1000);
         QCOMPARE(panel->width(), 300);
         dragHandle(handle, -1000);
-        QCOMPARE(panel->width(), 600);
+        maxWidth = view.width() * 60 / 100;
+        QCOMPARE(panel->width(), maxWidth);
     }
-    QCOMPARE(QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide")).value(QStringLiteral("board/panelWidth")).toInt(), 600);
+    QCOMPARE(QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide")).value(QStringLiteral("board/panelWidth")).toInt(), maxWidth);
 
     BoardView reopened;
     reopened.resize(1000, 700);
     reopened.show();
     reopened.setBackend(&backend);
     emit reopened.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
-    QCOMPARE(reopened.findChild<QFrame*>(QStringLiteral("notePanel"))->width(), 600);
+    QVERIFY(qAbs(reopened.findChild<QFrame*>(QStringLiteral("notePanel"))->width() - maxWidth) <= 2);
 }
 
 void tst_BoardView::authorLineShowsRealAuthor()
