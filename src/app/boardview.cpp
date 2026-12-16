@@ -1,0 +1,1129 @@
+#include "boardview.h"
+
+#include "backend/agentbackend.h"
+#include "noteitem.h"
+#include "theme.h"
+
+#include <QAbstractButton>
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QEvent>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QHash>
+#include <QPointer>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSet>
+#include <QTimer>
+#include <QToolButton>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+namespace belka::app {
+
+namespace {
+
+constexpr int kMuralMargin = 24;
+constexpr int kStepX = NoteItem::kWidth + 20;
+constexpr int kStepY = NoteItem::kHeight + 20;
+constexpr int kColumns = 6;
+constexpr int kRows = 50;
+constexpr int kPanelWidth = 340;
+constexpr int kUndoMs = 10000;
+constexpr int kToastMs = 6000;
+constexpr int kDotSpacing = 24;
+constexpr int kChipsHeight = 30;
+constexpr const char* kUserAuthor = "user";
+constexpr auto kNeedsServer = "O quadro precisa do servidor da Belka (Configurações → Servidor de terminais).";
+
+QString generalBoardId()
+{
+    return QString::fromLatin1(protocol::kGeneralBoard);
+}
+
+QColor statusColor(herdr::AgentStatus status)
+{
+    switch (status) {
+    case herdr::AgentStatus::Working: return theme::statusWorking;
+    case herdr::AgentStatus::Blocked: return theme::statusBlocked;
+    case herdr::AgentStatus::Done: return theme::statusDone;
+    case herdr::AgentStatus::Idle:
+    case herdr::AgentStatus::Unknown: return theme::statusIdle;
+    }
+    return theme::statusIdle;
+}
+
+QString postItCount(int count)
+{
+    return count == 1 ? QStringLiteral("1 post-it") : QStringLiteral("%1 post-its").arg(count);
+}
+
+bool sameContent(const protocol::Note& a, const protocol::Note& b)
+{
+    return a.title == b.title && a.body == b.body && a.color == b.color && a.tags == b.tags && a.links == b.links
+        && a.assignee == b.assignee;
+}
+
+void clearLayout(QLayout* layout)
+{
+    while (QLayoutItem* item = layout->takeAt(0)) {
+        if (QWidget* widget = item->widget())
+            widget->deleteLater();
+        delete item;
+    }
+}
+
+QToolButton* makeChip(const QString& text, const QString& objectName, QWidget* parent)
+{
+    auto* chip = new QToolButton(parent);
+    chip->setText(text);
+    chip->setObjectName(objectName);
+    chip->setCheckable(true);
+    chip->setStyleSheet(QStringLiteral(
+        "QToolButton { border: 1px solid #4A5466; border-radius: 10px; padding: 2px 8px; color: #C8CCD4; }"
+        "QToolButton:checked { background: #3574F0; border-color: #3574F0; color: #FFFFFF; }"
+        "QToolButton:hover:!checked { background: #393B40; }"));
+    return chip;
+}
+
+QToolButton* makeTextButton(const QString& text, const QString& objectName, QWidget* parent)
+{
+    auto* button = new QToolButton(parent);
+    button->setText(text);
+    button->setObjectName(objectName);
+    button->setStyleSheet(QStringLiteral(
+        "QToolButton { border: none; background: transparent; color: #C8CCD4; padding: 4px 6px; text-align: left; }"
+        "QToolButton:hover { background: #393B40; border-radius: 4px; }"));
+    return button;
+}
+
+}
+
+struct BoardView::Private {
+    backend::AgentBackend* backend = nullptr;
+    herdr::Snapshot snapshot;
+    bool active = false;
+    bool attention = false;
+    QString boardId = generalBoardId();
+    QList<protocol::Note> notes;
+    QHash<QString, NoteItem*> items;
+    QString selectedId;
+    QString filterTag;
+    QString filterAuthor;
+    QString filterText;
+    QString undoToken;
+    QString undoTitle;
+
+    QComboBox* boardBox = nullptr;
+    QWidget* chips = nullptr;
+    QButtonGroup* chipGroup = nullptr;
+    QComboBox* authorBox = nullptr;
+    QLineEdit* search = nullptr;
+    QPushButton* addButton = nullptr;
+    QScrollArea* chipsScroll = nullptr;
+    QScrollArea* scroll = nullptr;
+    QWidget* mural = nullptr;
+    QLabel* unsupported = nullptr;
+    QFrame* footer = nullptr;
+    QLabel* undoLabel = nullptr;
+    QPushButton* undoButton = nullptr;
+    QLabel* toast = nullptr;
+    QTimer* undoTimer = nullptr;
+    QTimer* toastTimer = nullptr;
+
+    QFrame* panel = nullptr;
+    QLineEdit* titleEdit = nullptr;
+    QPlainTextEdit* bodyEdit = nullptr;
+    QButtonGroup* colorGroup = nullptr;
+    QCheckBox* doneBox = nullptr;
+    QWidget* tagChips = nullptr;
+    QLineEdit* tagInput = nullptr;
+    QWidget* linkRows = nullptr;
+    QLineEdit* linkInput = nullptr;
+    QComboBox* assigneeBox = nullptr;
+    QLabel* authorLabel = nullptr;
+};
+
+BoardView::BoardView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
+{
+    buildUi();
+
+    d->undoTimer = new QTimer(this);
+    d->undoTimer->setSingleShot(true);
+    d->undoTimer->setInterval(kUndoMs);
+    connect(d->undoTimer, &QTimer::timeout, this, [this] { hideUndo(); });
+
+    d->toastTimer = new QTimer(this);
+    d->toastTimer->setSingleShot(true);
+    d->toastTimer->setInterval(kToastMs);
+    connect(d->toastTimer, &QTimer::timeout, this, [this] {
+        d->toast->setVisible(false);
+        updateFooter();
+    });
+
+    setUnsupported(false);
+    closePanel();
+}
+
+BoardView::~BoardView() = default;
+
+void BoardView::buildUi()
+{
+    setObjectName(QStringLiteral("boardView"));
+    setFocusPolicy(Qt::StrongFocus);
+
+    auto* root = new QHBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    auto* column = new QWidget;
+    auto* columnLayout = new QVBoxLayout(column);
+    columnLayout->setContentsMargins(0, 0, 0, 0);
+    columnLayout->setSpacing(0);
+
+    auto* bar = new QWidget;
+    bar->setObjectName(QStringLiteral("boardBar"));
+    bar->setStyleSheet(QStringLiteral("#boardBar { background: #26282C; }"));
+    auto* barLayout = new QHBoxLayout(bar);
+    barLayout->setContentsMargins(10, 6, 10, 6);
+    barLayout->setSpacing(8);
+
+    d->boardBox = new QComboBox;
+    d->boardBox->setObjectName(QStringLiteral("boardSelect"));
+    d->boardBox->setMinimumWidth(140);
+    barLayout->addWidget(d->boardBox);
+    connect(d->boardBox, &QComboBox::currentIndexChanged, this, [this](int) {
+        const QString id = d->boardBox->currentData().toString();
+        if (id.isEmpty() || id == d->boardId)
+            return;
+        d->boardId = id;
+        d->selectedId.clear();
+        closePanel();
+        loadBoard();
+    });
+
+    d->chipsScroll = new QScrollArea;
+    d->chipsScroll->setWidgetResizable(true);
+    d->chipsScroll->setFrameShape(QFrame::NoFrame);
+    d->chipsScroll->setFixedHeight(kChipsHeight);
+    d->chipsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    d->chipsScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    d->chips = new QWidget;
+    auto* chipsLayout = new QHBoxLayout(d->chips);
+    chipsLayout->setContentsMargins(0, 0, 0, 0);
+    chipsLayout->setSpacing(4);
+    d->chipGroup = new QButtonGroup(this);
+    d->chipGroup->setExclusive(true);
+    d->chipsScroll->setWidget(d->chips);
+    barLayout->addWidget(d->chipsScroll, 1);
+
+    d->authorBox = new QComboBox;
+    d->authorBox->setObjectName(QStringLiteral("authorFilter"));
+    d->authorBox->addItem(QStringLiteral("autor: todos"), QString());
+    d->authorBox->addItem(QStringLiteral("autor: pessoa"), QString::fromLatin1(kUserAuthor));
+    d->authorBox->addItem(QStringLiteral("autor: agentes"), QStringLiteral("agents"));
+    barLayout->addWidget(d->authorBox);
+    connect(d->authorBox, &QComboBox::currentIndexChanged, this, [this](int) {
+        d->filterAuthor = d->authorBox->currentData().toString();
+        applyFilters();
+    });
+
+    d->search = new QLineEdit;
+    d->search->setObjectName(QStringLiteral("boardSearch"));
+    d->search->setPlaceholderText(QStringLiteral("Buscar"));
+    d->search->setClearButtonEnabled(true);
+    d->search->setMinimumWidth(140);
+    barLayout->addWidget(d->search);
+    connect(d->search, &QLineEdit::textChanged, this, [this](const QString& text) {
+        d->filterText = text.trimmed();
+        applyFilters();
+    });
+
+    d->addButton = new QPushButton(QStringLiteral("+ Post-it"));
+    d->addButton->setObjectName(QStringLiteral("addNote"));
+    d->addButton->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #3574F0; color: #FFFFFF; border: none; border-radius: 4px; padding: 5px 12px; }"
+        "QPushButton:disabled { background: #343B47; color: #7F8691; }"));
+    barLayout->addWidget(d->addButton);
+    connect(d->addButton, &QPushButton::clicked, this, [this] { addNote(); });
+    columnLayout->addWidget(bar);
+
+    d->mural = new QWidget;
+    d->mural->setObjectName(QStringLiteral("boardMural"));
+    d->mural->installEventFilter(this);
+    d->mural->resize(900, 600);
+    d->scroll = new QScrollArea;
+    d->scroll->setObjectName(QStringLiteral("boardScroll"));
+    d->scroll->setWidgetResizable(false);
+    d->scroll->setFrameShape(QFrame::NoFrame);
+    d->scroll->setWidget(d->mural);
+    d->scroll->setStyleSheet(QStringLiteral("QScrollArea { background: #1E1F22; }"));
+    columnLayout->addWidget(d->scroll, 1);
+
+    d->unsupported = new QLabel(QStringLiteral("O quadro precisa do servidor da Belka (Configurações → Servidor de terminais)."));
+    d->unsupported->setObjectName(QStringLiteral("boardUnsupported"));
+    d->unsupported->setAlignment(Qt::AlignCenter);
+    d->unsupported->setWordWrap(true);
+    d->unsupported->setStyleSheet(QStringLiteral("color: #7F8691; background: #1E1F22; padding: 24px;"));
+    columnLayout->addWidget(d->unsupported, 1);
+
+    d->footer = new QFrame;
+    d->footer->setObjectName(QStringLiteral("boardFooter"));
+    d->footer->setStyleSheet(QStringLiteral("#boardFooter { background: #26282C; }"));
+    auto* footerLayout = new QHBoxLayout(d->footer);
+    footerLayout->setContentsMargins(12, 6, 12, 6);
+    footerLayout->setSpacing(10);
+    d->undoLabel = new QLabel;
+    d->undoLabel->setObjectName(QStringLiteral("undoLabel"));
+    d->undoButton = new QPushButton(QStringLiteral("Desfazer"));
+    d->undoButton->setObjectName(QStringLiteral("undoButton"));
+    d->undoButton->setFlat(true);
+    d->undoButton->setStyleSheet(QStringLiteral("QPushButton { color: #3574F0; border: none; }"));
+    connect(d->undoButton, &QPushButton::clicked, this, [this] { undoDone(); });
+    d->toast = new QLabel;
+    d->toast->setObjectName(QStringLiteral("agentToast"));
+    d->toast->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
+    footerLayout->addWidget(d->undoLabel);
+    footerLayout->addWidget(d->undoButton);
+    footerLayout->addStretch(1);
+    footerLayout->addWidget(d->toast);
+    d->undoLabel->hide();
+    d->undoButton->hide();
+    d->toast->hide();
+    d->footer->hide();
+    columnLayout->addWidget(d->footer);
+
+    root->addWidget(column, 1);
+
+    buildPanel();
+    root->addWidget(d->panel);
+}
+
+void BoardView::buildPanel()
+{
+    d->panel = new QFrame;
+    d->panel->setObjectName(QStringLiteral("notePanel"));
+    d->panel->setFixedWidth(kPanelWidth);
+    d->panel->setStyleSheet(QStringLiteral("#notePanel { background: #2B2D30; border-left: 1px solid #393B40; }"));
+
+    auto* layout = new QVBoxLayout(d->panel);
+    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setSpacing(8);
+
+    const QString labelStyle = QStringLiteral("color: #7F8691;");
+    auto addLabel = [&](const QString& text) {
+        auto* label = new QLabel(text);
+        label->setStyleSheet(labelStyle);
+        layout->addWidget(label);
+    };
+
+    d->titleEdit = new QLineEdit;
+    d->titleEdit->setObjectName(QStringLiteral("noteTitle"));
+    d->titleEdit->setStyleSheet(QStringLiteral("QLineEdit { font-weight: bold; font-size: 14px; }"));
+    layout->addWidget(d->titleEdit);
+    connect(d->titleEdit, &QLineEdit::editingFinished, this, [this] { commitPanel(); });
+
+    addLabel(QStringLiteral("Texto"));
+    d->bodyEdit = new QPlainTextEdit;
+    d->bodyEdit->setObjectName(QStringLiteral("noteBody"));
+    d->bodyEdit->setMinimumHeight(110);
+    d->bodyEdit->installEventFilter(this);
+    layout->addWidget(d->bodyEdit);
+
+    addLabel(QStringLiteral("Cor"));
+    auto* colorRow = new QHBoxLayout;
+    colorRow->setSpacing(6);
+    d->colorGroup = new QButtonGroup(this);
+    d->colorGroup->setExclusive(true);
+    for (const QString& name : noteColorNames()) {
+        auto* swatch = new QToolButton;
+        swatch->setObjectName(QStringLiteral("color-%1").arg(name));
+        swatch->setCheckable(true);
+        swatch->setFixedSize(22, 22);
+        swatch->setStyleSheet(QStringLiteral(
+            "QToolButton { background: %1; border: 1px solid #1E1F22; border-radius: 4px; }"
+            "QToolButton:checked { border: 2px solid #FFFFFF; }")
+                                  .arg(noteColorFor(name).name()));
+        d->colorGroup->addButton(swatch);
+        colorRow->addWidget(swatch);
+        connect(swatch, &QToolButton::clicked, this, [this, name] {
+            const protocol::Note* note = findNote(d->selectedId);
+            if (!note)
+                return;
+            protocol::Note edited = *note;
+            edited.color = name;
+            saveNote(edited);
+        });
+    }
+    colorRow->addStretch(1);
+    layout->addLayout(colorRow);
+
+    d->doneBox = new QCheckBox(QStringLiteral("Concluir (remove o post-it)"));
+    d->doneBox->setObjectName(QStringLiteral("noteDone"));
+    layout->addWidget(d->doneBox);
+    connect(d->doneBox, &QCheckBox::clicked, this, [this](bool) {
+        const QString id = d->selectedId;
+        d->doneBox->setChecked(false);
+        if (!id.isEmpty())
+            doneNote(id);
+    });
+
+    addLabel(QStringLiteral("Tags"));
+    auto* tagScroll = new QScrollArea;
+    tagScroll->setWidgetResizable(true);
+    tagScroll->setFrameShape(QFrame::NoFrame);
+    tagScroll->setFixedHeight(kChipsHeight);
+    tagScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    d->tagChips = new QWidget;
+    auto* tagChipsLayout = new QHBoxLayout(d->tagChips);
+    tagChipsLayout->setContentsMargins(0, 0, 0, 0);
+    tagChipsLayout->setSpacing(4);
+    tagScroll->setWidget(d->tagChips);
+    layout->addWidget(tagScroll);
+    d->tagInput = new QLineEdit;
+    d->tagInput->setObjectName(QStringLiteral("tagInput"));
+    d->tagInput->setPlaceholderText(QStringLiteral("+ tag"));
+    layout->addWidget(d->tagInput);
+    connect(d->tagInput, &QLineEdit::returnPressed, this, [this] {
+        const QString text = d->tagInput->text().trimmed();
+        d->tagInput->clear();
+        const protocol::Note* note = findNote(d->selectedId);
+        if (!note || text.isEmpty() || note->tags.contains(text))
+            return;
+        setTags(note->tags + QStringList{text});
+    });
+
+    addLabel(QStringLiteral("Responsável"));
+    d->assigneeBox = new QComboBox;
+    d->assigneeBox->setObjectName(QStringLiteral("assigneeBox"));
+    layout->addWidget(d->assigneeBox);
+    connect(d->assigneeBox, &QComboBox::activated, this, [this](int index) {
+        const protocol::Note* note = findNote(d->selectedId);
+        if (!note)
+            return;
+        protocol::Note edited = *note;
+        edited.assignee = d->assigneeBox->itemData(index).toString();
+        saveNote(edited);
+    });
+
+    addLabel(QStringLiteral("Links"));
+    d->linkRows = new QWidget;
+    auto* linkLayout = new QVBoxLayout(d->linkRows);
+    linkLayout->setContentsMargins(0, 0, 0, 0);
+    linkLayout->setSpacing(2);
+    layout->addWidget(d->linkRows);
+    d->linkInput = new QLineEdit;
+    d->linkInput->setObjectName(QStringLiteral("linkInput"));
+    d->linkInput->setPlaceholderText(QStringLiteral("+ link (worktree:<caminho>, terminal:<id> ou URL)"));
+    layout->addWidget(d->linkInput);
+    connect(d->linkInput, &QLineEdit::returnPressed, this, [this] {
+        const QString text = d->linkInput->text().trimmed();
+        d->linkInput->clear();
+        const protocol::Note* note = findNote(d->selectedId);
+        if (!note || text.isEmpty())
+            return;
+        setLinks(note->links + QStringList{text});
+    });
+
+    d->authorLabel = new QLabel;
+    d->authorLabel->setObjectName(QStringLiteral("noteAuthor"));
+    d->authorLabel->setStyleSheet(labelStyle);
+    layout->addWidget(d->authorLabel);
+    layout->addStretch(1);
+
+    d->panel->hide();
+}
+
+void BoardView::setBackend(backend::AgentBackend* agentBackend)
+{
+    if (d->backend)
+        disconnect(d->backend, nullptr, this, nullptr);
+    d->backend = agentBackend;
+    if (!d->backend)
+        return;
+    connectBackend();
+    loadBoard();
+}
+
+void BoardView::connectBackend()
+{
+    connect(d->backend, &backend::AgentBackend::noteChanged, this, &BoardView::onNoteChanged);
+    connect(d->backend, &backend::AgentBackend::noteDone, this, &BoardView::onNoteDone);
+}
+
+void BoardView::setSnapshot(const herdr::Snapshot& snapshot)
+{
+    d->snapshot = snapshot;
+    rebuildBoardBox();
+    rebuildItems();
+    if (!d->selectedId.isEmpty())
+        refreshPanel();
+}
+
+void BoardView::rebuildBoardBox()
+{
+    QSignalBlocker blocker(d->boardBox);
+    const QString previous = d->boardId;
+    d->boardBox->clear();
+    d->boardBox->addItem(QStringLiteral("Geral"), generalBoardId());
+    for (const herdr::Workspace& workspace : d->snapshot.workspaces)
+        d->boardBox->addItem(workspace.label.isEmpty() ? workspace.id : workspace.label, workspace.id);
+    const int index = d->boardBox->findData(previous);
+    d->boardBox->setCurrentIndex(index < 0 ? 0 : index);
+    const QString current = d->boardBox->currentData().toString();
+    if (current != previous) {
+        d->boardId = current;
+        d->selectedId.clear();
+        closePanel();
+        blocker.unblock();
+        loadBoard();
+    }
+}
+
+void BoardView::selectSpace(const QString& workspaceId)
+{
+    const int index = d->boardBox->findData(workspaceId);
+    if (index >= 0)
+        d->boardBox->setCurrentIndex(index);
+}
+
+void BoardView::setActive(bool active)
+{
+    d->active = active;
+    if (!active)
+        return;
+    if (d->attention) {
+        d->attention = false;
+        emit attentionChanged(false);
+    }
+    loadBoard();
+}
+
+bool BoardView::hasAttention() const
+{
+    return d->attention;
+}
+
+void BoardView::markAttention()
+{
+    if (d->active || d->attention)
+        return;
+    d->attention = true;
+    emit attentionChanged(true);
+}
+
+void BoardView::loadBoard()
+{
+    if (!d->backend)
+        return;
+    if (!d->backend->supportsNotes()) {
+        setUnsupported(true);
+        return;
+    }
+    setUnsupported(false);
+
+    const QString board = d->boardId;
+    QPointer<BoardView> self(this);
+    d->backend->listNotes(board, [self, board](bool ok, const QList<protocol::Note>& notes, const QString& error) {
+        if (!self || self->d->boardId != board)
+            return;
+        if (!ok) {
+            emit self->statusMessage(error);
+            return;
+        }
+        self->applyNotes(notes);
+    });
+}
+
+void BoardView::applyNotes(const QList<protocol::Note>& notes)
+{
+    d->notes = notes;
+    if (!d->selectedId.isEmpty() && !findNote(d->selectedId))
+        closePanel();
+    rebuildItems();
+    updateStatus();
+}
+
+void BoardView::setUnsupported(bool unsupported)
+{
+    d->unsupported->setVisible(unsupported);
+    d->scroll->setVisible(!unsupported);
+    d->addButton->setEnabled(!unsupported);
+    d->boardBox->setEnabled(!unsupported);
+    d->search->setEnabled(!unsupported);
+    d->authorBox->setEnabled(!unsupported);
+    d->chipsScroll->setEnabled(!unsupported);
+    if (unsupported) {
+        d->footer->hide();
+        closePanel();
+        d->notes.clear();
+        rebuildItems();
+        emit statusMessage(QString::fromUtf8(kNeedsServer));
+    }
+}
+
+const protocol::Note* BoardView::findNote(const QString& noteId) const
+{
+    for (const protocol::Note& note : d->notes) {
+        if (note.id == noteId)
+            return &note;
+    }
+    return nullptr;
+}
+
+void BoardView::upsertNote(const protocol::Note& note)
+{
+    if (note.boardId != d->boardId)
+        return;
+    bool replaced = false;
+    for (protocol::Note& existing : d->notes) {
+        if (existing.id == note.id) {
+            existing = note;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced)
+        d->notes.append(note);
+    rebuildItems();
+    updateStatus();
+    if (d->selectedId == note.id)
+        refreshPanel();
+}
+
+void BoardView::removeNote(const QString& noteId)
+{
+    const int before = d->notes.size();
+    d->notes.erase(std::remove_if(d->notes.begin(), d->notes.end(),
+                                  [&noteId](const protocol::Note& note) { return note.id == noteId; }),
+                   d->notes.end());
+    if (d->selectedId == noteId)
+        closePanel();
+    if (d->notes.size() == before)
+        return;
+    rebuildItems();
+    updateStatus();
+}
+
+void BoardView::rebuildItems()
+{
+    QSet<QString> present;
+    for (const protocol::Note& note : d->notes) {
+        present.insert(note.id);
+        NoteItem* item = d->items.value(note.id);
+        if (!item) {
+            item = new NoteItem(note, d->mural);
+            connect(item, &NoteItem::selected, this, [this](const QString& id) { openPanel(id, false); });
+            connect(item, &NoteItem::opened, this, [this](const QString& id) { openPanel(id, false); });
+            connect(item, &NoteItem::doneRequested, this, [this](const QString& id) { doneNote(id); });
+            connect(item, &NoteItem::dragFinished, this,
+                    [this](const QString& id, const QPoint& position) { moveNote(id, position); });
+            d->items.insert(note.id, item);
+        }
+        item->setNote(note);
+        item->move(note.x, note.y);
+        item->setSelected(note.id == d->selectedId);
+        QColor dot;
+        item->setOwner(ownerText(note, &dot), dot);
+        item->show();
+    }
+
+    for (auto it = d->items.begin(); it != d->items.end();) {
+        if (present.contains(it.key())) {
+            ++it;
+            continue;
+        }
+        it.value()->hide();
+        it.value()->deleteLater();
+        it = d->items.erase(it);
+    }
+
+    refreshChips();
+    applyFilters();
+    resizeMural();
+}
+
+void BoardView::applyFilters()
+{
+    for (const protocol::Note& note : d->notes) {
+        NoteItem* item = d->items.value(note.id);
+        if (!item)
+            continue;
+        bool visible = d->filterTag.isEmpty() || note.tags.contains(d->filterTag);
+        if (visible && d->filterAuthor == QLatin1String(kUserAuthor))
+            visible = note.author == QLatin1String(kUserAuthor);
+        else if (visible && d->filterAuthor == QLatin1String("agents"))
+            visible = !note.author.isEmpty() && note.author != QLatin1String(kUserAuthor);
+        if (visible && !d->filterText.isEmpty()) {
+            visible = note.title.contains(d->filterText, Qt::CaseInsensitive)
+                || note.body.contains(d->filterText, Qt::CaseInsensitive);
+        }
+        item->setVisible(visible);
+    }
+    updateStatus();
+}
+
+void BoardView::refreshChips()
+{
+    QStringList tags;
+    for (const protocol::Note& note : d->notes) {
+        for (const QString& tag : note.tags) {
+            if (!tags.contains(tag))
+                tags.append(tag);
+        }
+    }
+    tags.sort(Qt::CaseInsensitive);
+    if (!tags.contains(d->filterTag))
+        d->filterTag.clear();
+
+    for (QAbstractButton* button : d->chipGroup->buttons())
+        d->chipGroup->removeButton(button);
+    clearLayout(d->chips->layout());
+
+    auto* layout = qobject_cast<QHBoxLayout*>(d->chips->layout());
+    auto addChip = [this, layout](const QString& text, const QString& tag) {
+        QToolButton* chip = makeChip(text, QStringLiteral("tagChip-%1").arg(tag.isEmpty() ? QStringLiteral("all") : tag), d->chips);
+        chip->setChecked(d->filterTag == tag);
+        d->chipGroup->addButton(chip);
+        layout->addWidget(chip);
+        connect(chip, &QToolButton::clicked, this, [this, tag] {
+            d->filterTag = tag;
+            applyFilters();
+        });
+    };
+    addChip(QStringLiteral("Todas"), QString());
+    for (const QString& tag : tags)
+        addChip(tag, tag);
+    layout->addStretch(1);
+}
+
+void BoardView::resizeMural()
+{
+    int maxRight = 0;
+    int maxBottom = 0;
+    for (const protocol::Note& note : d->notes) {
+        maxRight = std::max(maxRight, note.x + NoteItem::kWidth);
+        maxBottom = std::max(maxBottom, note.y + NoteItem::kHeight);
+    }
+    const QSize viewport = d->scroll->viewport()->size();
+    d->mural->resize(std::max(viewport.width(), maxRight + kMuralMargin),
+                     std::max(viewport.height(), maxBottom + kMuralMargin));
+}
+
+void BoardView::updateSelection()
+{
+    for (const protocol::Note& note : d->notes) {
+        if (NoteItem* item = d->items.value(note.id))
+            item->setSelected(note.id == d->selectedId);
+    }
+}
+
+void BoardView::updateStatus()
+{
+    int visible = 0;
+    for (const protocol::Note& note : d->notes) {
+        if (NoteItem* item = d->items.value(note.id)) {
+            if (!item->isHidden())
+                ++visible;
+        }
+    }
+    if (d->active)
+        emit statusMessage(postItCount(visible));
+}
+
+void BoardView::updateFooter()
+{
+    const bool showing = !d->undoLabel->isHidden() || !d->toast->isHidden();
+    d->footer->setVisible(showing);
+}
+
+QString BoardView::terminalName(const QString& paneId) const
+{
+    const herdr::Agent* agent = d->snapshot.findAgent(paneId);
+    if (!agent)
+        return paneId;
+    if (!agent->title.isEmpty())
+        return agent->title;
+    return agent->agent.isEmpty() ? paneId : agent->agent;
+}
+
+QString BoardView::ownerText(const protocol::Note& note, QColor* dot) const
+{
+    if (note.assignee.isEmpty() && (note.author.isEmpty() || note.author == QLatin1String(kUserAuthor)))
+        return QStringLiteral("pessoa");
+    const QString who = note.assignee.isEmpty() ? note.author : note.assignee;
+    const herdr::Agent* agent = d->snapshot.findAgent(who);
+    if (agent && dot)
+        *dot = statusColor(agent->status);
+    return terminalName(who);
+}
+
+void BoardView::openPanel(const QString& noteId, bool focusTitle)
+{
+    if (!findNote(noteId))
+        return;
+    d->selectedId = noteId;
+    d->panel->show();
+    refreshPanel();
+    updateSelection();
+    if (focusTitle) {
+        d->titleEdit->setFocus();
+        d->titleEdit->selectAll();
+    }
+}
+
+void BoardView::closePanel()
+{
+    d->selectedId.clear();
+    if (d->panel) {
+        d->panel->hide();
+        updateSelection();
+    }
+}
+
+void BoardView::refreshPanel()
+{
+    const protocol::Note* note = findNote(d->selectedId);
+    if (!note) {
+        closePanel();
+        return;
+    }
+
+    if (!d->titleEdit->hasFocus())
+        d->titleEdit->setText(note->title);
+    if (!d->bodyEdit->hasFocus() && d->bodyEdit->toPlainText() != note->body)
+        d->bodyEdit->setPlainText(note->body);
+
+    {
+        const QSignalBlocker blocker(d->colorGroup);
+        for (QAbstractButton* button : d->colorGroup->buttons())
+            button->setChecked(button->objectName() == QStringLiteral("color-%1").arg(note->color));
+    }
+
+    clearLayout(d->tagChips->layout());
+    auto* tagLayout = qobject_cast<QHBoxLayout*>(d->tagChips->layout());
+    for (const QString& tag : note->tags) {
+        QToolButton* chip = makeChip(tag + QStringLiteral("  ×"), QStringLiteral("tagChip-%1").arg(tag), d->tagChips);
+        chip->setChecked(true);
+        tagLayout->addWidget(chip);
+        connect(chip, &QToolButton::clicked, this, [this, tag] {
+            const protocol::Note* current = findNote(d->selectedId);
+            if (!current)
+                return;
+            QStringList tags = current->tags;
+            tags.removeAll(tag);
+            setTags(tags);
+        });
+    }
+    tagLayout->addStretch(1);
+
+    clearLayout(d->linkRows->layout());
+    auto* linkLayout = qobject_cast<QVBoxLayout*>(d->linkRows->layout());
+    for (int i = 0; i < note->links.size(); ++i) {
+        const QString link = note->links.at(i);
+        auto* row = new QWidget(d->linkRows);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(4);
+        QToolButton* open = makeTextButton(link, QStringLiteral("link-open-%1").arg(i), row);
+        rowLayout->addWidget(open, 1);
+        QToolButton* remove = makeTextButton(QStringLiteral("×"), QStringLiteral("link-remove-%1").arg(i), row);
+        rowLayout->addWidget(remove);
+        linkLayout->addWidget(row);
+        connect(open, &QToolButton::clicked, this, [this, link] { openLink(link); });
+        connect(remove, &QToolButton::clicked, this, [this, i] {
+            const protocol::Note* current = findNote(d->selectedId);
+            if (!current || i >= current->links.size())
+                return;
+            QStringList links = current->links;
+            links.removeAt(i);
+            setLinks(links);
+        });
+    }
+
+    {
+        const QSignalBlocker blocker(d->assigneeBox);
+        d->assigneeBox->clear();
+        d->assigneeBox->addItem(QStringLiteral("ninguém"), QString());
+        const bool general = note->boardId == generalBoardId();
+        for (const herdr::Agent& agent : d->snapshot.agents) {
+            if (!general && agent.workspaceId != note->boardId)
+                continue;
+            d->assigneeBox->addItem(terminalName(agent.paneId), agent.paneId);
+        }
+        int index = d->assigneeBox->findData(note->assignee);
+        if (index < 0 && !note->assignee.isEmpty()) {
+            d->assigneeBox->addItem(terminalName(note->assignee), note->assignee);
+            index = d->assigneeBox->count() - 1;
+        }
+        d->assigneeBox->setCurrentIndex(index < 0 ? 0 : index);
+    }
+
+    d->authorLabel->setText(QStringLiteral("autor: %1").arg(ownerText(*note, nullptr)));
+}
+
+void BoardView::commitPanel()
+{
+    const protocol::Note* note = findNote(d->selectedId);
+    if (!note)
+        return;
+    protocol::Note edited = *note;
+    const QString title = d->titleEdit->text().trimmed();
+    if (!title.isEmpty())
+        edited.title = title;
+    edited.body = d->bodyEdit->toPlainText();
+    saveNote(edited);
+}
+
+void BoardView::saveNote(protocol::Note edited)
+{
+    const protocol::Note* current = findNote(edited.id);
+    if (!current || !d->backend || sameContent(*current, edited))
+        return;
+    upsertNote(edited);
+
+    QPointer<BoardView> self(this);
+    const QString noteId = edited.id;
+    d->backend->updateNote(edited, [self, noteId](bool ok, const protocol::Note& saved, const QString& error) {
+        if (!self)
+            return;
+        if (!ok) {
+            emit self->statusMessage(error);
+            self->loadBoard();
+            return;
+        }
+        self->upsertNote(saved);
+    });
+}
+
+void BoardView::setTags(const QStringList& tags)
+{
+    const protocol::Note* note = findNote(d->selectedId);
+    if (!note)
+        return;
+    protocol::Note edited = *note;
+    edited.tags = tags;
+    saveNote(edited);
+}
+
+void BoardView::setLinks(const QStringList& links)
+{
+    const protocol::Note* note = findNote(d->selectedId);
+    if (!note)
+        return;
+    protocol::Note edited = *note;
+    edited.links = links;
+    saveNote(edited);
+}
+
+void BoardView::openLink(const QString& link)
+{
+    if (link.startsWith(QStringLiteral("worktree:"))) {
+        emit worktreeRequested(link.mid(QStringLiteral("worktree:").size()));
+        return;
+    }
+    if (link.startsWith(QStringLiteral("terminal:"))) {
+        emit terminalRequested(link.mid(QStringLiteral("terminal:").size()));
+        return;
+    }
+    QDesktopServices::openUrl(QUrl(link));
+}
+
+QPoint BoardView::freePosition() const
+{
+    for (int row = 0; row < kRows; ++row) {
+        for (int column = 0; column < kColumns; ++column) {
+            const QRect candidate(kMuralMargin + column * kStepX, kMuralMargin + row * kStepY, NoteItem::kWidth,
+                                  NoteItem::kHeight);
+            const bool taken = std::any_of(d->notes.cbegin(), d->notes.cend(), [&candidate](const protocol::Note& note) {
+                return QRect(note.x, note.y, NoteItem::kWidth, NoteItem::kHeight).intersects(candidate);
+            });
+            if (!taken)
+                return candidate.topLeft();
+        }
+    }
+    return QPoint(kMuralMargin, kMuralMargin);
+}
+
+void BoardView::addNote()
+{
+    if (!d->backend || !d->backend->supportsNotes())
+        return;
+    protocol::Note note;
+    note.boardId = d->boardId;
+    note.title = QStringLiteral("Novo post-it");
+    note.author = QString::fromLatin1(kUserAuthor);
+    note.color = QStringLiteral("yellow");
+    const QPoint spot = freePosition();
+    note.x = spot.x();
+    note.y = spot.y();
+
+    QPointer<BoardView> self(this);
+    d->backend->createNote(note, [self](bool ok, const protocol::Note& created, const QString& error) {
+        if (!self)
+            return;
+        if (!ok) {
+            emit self->statusMessage(error);
+            return;
+        }
+        self->upsertNote(created);
+        self->openPanel(created.id, true);
+    });
+}
+
+void BoardView::doneNote(const QString& noteId)
+{
+    if (!d->backend)
+        return;
+    QPointer<BoardView> self(this);
+    d->backend->doneNote(noteId, [self, noteId](bool ok, const QString& undoToken, const QString& error) {
+        if (!self)
+            return;
+        if (!ok) {
+            emit self->statusMessage(error);
+            return;
+        }
+        const protocol::Note* note = self->findNote(noteId);
+        const QString title = note ? note->title : QString();
+        self->removeNote(noteId);
+        self->d->undoToken = undoToken;
+        self->showUndo(title);
+    });
+}
+
+void BoardView::showUndo(const QString& title)
+{
+    d->undoTitle = title;
+    d->undoLabel->setText(QStringLiteral("Post-it removido: %1").arg(title));
+    d->undoLabel->show();
+    d->undoButton->show();
+    d->undoTimer->start();
+    updateFooter();
+}
+
+void BoardView::hideUndo()
+{
+    d->undoTimer->stop();
+    d->undoToken.clear();
+    d->undoLabel->hide();
+    d->undoButton->hide();
+    updateFooter();
+}
+
+void BoardView::undoDone()
+{
+    if (d->undoToken.isEmpty() || !d->backend)
+        return;
+    const QString token = d->undoToken;
+    QPointer<BoardView> self(this);
+    d->backend->undoNote(token, [self](bool ok, const protocol::Note& restored, const QString& error) {
+        if (!self)
+            return;
+        self->hideUndo();
+        if (!ok) {
+            emit self->statusMessage(error);
+            return;
+        }
+        self->upsertNote(restored);
+    });
+}
+
+void BoardView::moveNote(const QString& noteId, const QPoint& position)
+{
+    for (protocol::Note& note : d->notes) {
+        if (note.id == noteId) {
+            note.x = position.x();
+            note.y = position.y();
+            break;
+        }
+    }
+    resizeMural();
+    if (!d->backend)
+        return;
+    QPointer<BoardView> self(this);
+    d->backend->moveNote(noteId, position.x(), position.y(), [self](bool ok, const protocol::Note& moved, const QString& error) {
+        if (!self)
+            return;
+        if (!ok) {
+            emit self->statusMessage(error);
+            self->loadBoard();
+            return;
+        }
+        self->upsertNote(moved);
+    });
+}
+
+void BoardView::showToast(const QString& text)
+{
+    d->toast->setText(text);
+    d->toast->show();
+    d->toastTimer->start();
+    updateFooter();
+}
+
+void BoardView::onNoteChanged(const protocol::Note& note)
+{
+    if (!note.author.isEmpty() && note.author != QLatin1String(kUserAuthor))
+        markAttention();
+    upsertNote(note);
+}
+
+void BoardView::onNoteDone(const QString& noteId, const QString& boardId, const QString& title,
+                           const QString& byTerminalId)
+{
+    if (!byTerminalId.isEmpty()) {
+        showToast(QStringLiteral("%1 concluiu: %2").arg(terminalName(byTerminalId), title));
+        markAttention();
+    }
+    if (boardId == d->boardId)
+        removeNote(noteId);
+}
+
+bool BoardView::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == d->mural) {
+        if (event->type() == QEvent::Paint) {
+            QPainter painter(d->mural);
+            painter.fillRect(d->mural->rect(), theme::editorBackground);
+            painter.setPen(QColor(0x3A, 0x3D, 0x42));
+            for (int y = kDotSpacing; y < d->mural->height(); y += kDotSpacing) {
+                for (int x = kDotSpacing; x < d->mural->width(); x += kDotSpacing)
+                    painter.drawPoint(x, y);
+            }
+            return false;
+        }
+        if (event->type() == QEvent::MouseButtonPress && d->panel && d->panel->isVisible()) {
+            closePanel();
+            return false;
+        }
+    }
+    if (watched == d->bodyEdit && event->type() == QEvent::FocusOut) {
+        commitPanel();
+        return false;
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void BoardView::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape && d->panel->isVisible()) {
+        closePanel();
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+}

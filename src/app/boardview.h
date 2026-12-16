@@ -1,0 +1,84 @@
+#pragma once
+
+#include "herdr/herdrtypes.h"
+#include "protocol/protocol.h"
+
+#include <QWidget>
+
+#include <memory>
+
+namespace belka::backend {
+class AgentBackend;
+}
+
+namespace belka::app {
+
+class BoardView : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit BoardView(QWidget* parent = nullptr);
+    ~BoardView() override;
+
+    void setBackend(backend::AgentBackend* agentBackend);
+    void setSnapshot(const herdr::Snapshot& snapshot);
+    void selectSpace(const QString& workspaceId);
+    void setActive(bool active);
+    bool hasAttention() const;
+
+signals:
+    void attentionChanged(bool attention);
+    void statusMessage(const QString& message);
+    void worktreeRequested(const QString& path);
+    void terminalRequested(const QString& paneId);
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    struct Private;
+
+    void buildUi();
+    void buildPanel();
+    void connectBackend();
+    void loadBoard();
+    void applyNotes(const QList<protocol::Note>& notes);
+    void upsertNote(const protocol::Note& note);
+    void removeNote(const QString& noteId);
+    const protocol::Note* findNote(const QString& noteId) const;
+    void rebuildItems();
+    void applyFilters();
+    void refreshChips();
+    void resizeMural();
+    void updateSelection();
+    void updateStatus();
+    void updateFooter();
+    void setUnsupported(bool unsupported);
+    void markAttention();
+    void showToast(const QString& text);
+    void showUndo(const QString& title);
+    void hideUndo();
+    void openPanel(const QString& noteId, bool focusTitle);
+    void closePanel();
+    void refreshPanel();
+    void commitPanel();
+    void saveNote(protocol::Note edited);
+    void setTags(const QStringList& tags);
+    void setLinks(const QStringList& links);
+    void openLink(const QString& link);
+    void addNote();
+    void doneNote(const QString& noteId);
+    void undoDone();
+    void moveNote(const QString& noteId, const QPoint& position);
+    void onNoteChanged(const protocol::Note& note);
+    void onNoteDone(const QString& noteId, const QString& boardId, const QString& title, const QString& byTerminalId);
+    QPoint freePosition() const;
+    QString terminalName(const QString& paneId) const;
+    QString ownerText(const protocol::Note& note, QColor* dot) const;
+    void rebuildBoardBox();
+
+    std::unique_ptr<Private> d;
+};
+
+}
