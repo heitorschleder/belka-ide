@@ -1,6 +1,7 @@
 #include "app/gittoolview.h"
 #include "diff/sidebysidediffview.h"
 
+#include <QAbstractItemModel>
 #include <QDir>
 #include <QFile>
 #include <QIODevice>
@@ -66,6 +67,17 @@ void makeTreeRepo(const QString& dir)
     commit(dir, "tree");
 }
 
+void makeReviewRepo(const QString& dir)
+{
+    runGit(dir, {"init", "-b", "main"});
+    writeFile(dir + "/a.txt", "1\n2\n3\n");
+    commit(dir, "initial");
+    runGit(dir, {"checkout", "-b", "feature"});
+    writeFile(dir + "/a.txt", "1\nTWO\n3\n");
+    commit(dir, "change a");
+    writeFile(dir + "/b.txt", "new\n");
+}
+
 void setFileViewSetting(const QString& value)
 {
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
@@ -105,6 +117,8 @@ private slots:
     void rootCheckMarksAllFiles();
     void backButtonReturnsToConsole();
     void escapeReturnsToConsole();
+    void refreshDropsCommittedFile();
+    void refreshKeepsTreeWhenNothingChanged();
 };
 
 QPushButton* TstGitToolView::button(GitToolView& view, const char* name)
@@ -463,3 +477,47 @@ void TstGitToolView::escapeReturnsToConsole()
 
 QTEST_MAIN(TstGitToolView)
 #include "tst_gittoolview.moc"
+
+void TstGitToolView::refreshDropsCommittedFile()
+{
+    QTemporaryDir repo;
+    QVERIFY(repo.isValid());
+    const QString dir = repo.path();
+    makeReviewRepo(dir);
+
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "gamma", dir, "main"}});
+    QTRY_COMPARE(view.fileCount(), 2);
+    QCOMPARE(view.currentFile(), QStringLiteral("a.txt"));
+
+    runGit(dir, {"checkout", "main", "--", "a.txt"});
+    commit(dir, "revert a");
+
+    view.refresh();
+    QTRY_COMPARE(view.fileCount(), 1);
+    QTRY_COMPARE(view.currentFile(), QStringLiteral("b.txt"));
+}
+
+void TstGitToolView::refreshKeepsTreeWhenNothingChanged()
+{
+    QTemporaryDir repo;
+    QVERIFY(repo.isValid());
+    const QString dir = repo.path();
+    makeReviewRepo(dir);
+
+    GitToolView view;
+    view.setTargets({ReviewTarget{"w1:p1", "gamma", dir, "main"}});
+    QTRY_COMPARE(view.fileCount(), 2);
+    auto* tree = view.findChild<QTreeWidget*>(QStringLiteral("gitTree"));
+    QVERIFY(tree != nullptr);
+    QSignalSpy removed(tree->model(), &QAbstractItemModel::rowsRemoved);
+    QSignalSpy reset(tree->model(), &QAbstractItemModel::modelReset);
+    QSignalSpy inserted(tree->model(), &QAbstractItemModel::rowsInserted);
+
+    view.refresh();
+    QTest::qWait(500);
+    QCOMPARE(view.currentFile(), QStringLiteral("a.txt"));
+    QCOMPARE(removed.count(), 0);
+    QCOMPARE(reset.count(), 0);
+    QCOMPARE(inserted.count(), 0);
+}

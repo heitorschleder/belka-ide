@@ -19,6 +19,7 @@
 #include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
+#include <QHideEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
@@ -28,12 +29,15 @@
 #include <QSet>
 #include <QSettings>
 #include <QShortcut>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSizePolicy>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QSvgRenderer>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -78,6 +82,7 @@ constexpr int kPanelMinWidth = 220;
 constexpr int kPanelMaxWidth = 600;
 constexpr int kPanelDefaultWidth = 300;
 constexpr char kPanelWidthKey[] = "git/panelWidth";
+constexpr int kPollIntervalMs = 5000;
 
 QSettings panelSettings()
 {
@@ -245,6 +250,7 @@ struct TargetResult {
 
 struct FileResult {
     QString error;
+    bool listStale = false;
     bool binary = false;
     int lines = 0;
     diff::DiffDocument document;
@@ -281,6 +287,7 @@ FileResult loadFileDiff(const QString& worktree, const QString& baseRef, const Q
     const auto fileDiff = repo->fileDiff(baseRef, path, &error);
     if (!fileDiff) {
         result.error = error.isEmpty() ? QStringLiteral("Arquivo indisponível") : error;
+        result.listStale = true;
         return result;
     }
     if (fileDiff->change.binary) {
@@ -293,6 +300,29 @@ FileResult loadFileDiff(const QString& worktree, const QString& baseRef, const Q
         return result;
     result.document = std::move(document);
     return result;
+}
+
+const git::FileChange* findChange(const QList<git::FileChange>& list, const QString& path)
+{
+    for (const auto& change : list)
+        if (change.path == path)
+            return &change;
+    return nullptr;
+}
+
+bool sameChange(const git::FileChange& a, const git::FileChange& b)
+{
+    return a.path == b.path && a.kind == b.kind && a.additions == b.additions && a.deletions == b.deletions;
+}
+
+bool sameChanges(const QList<git::FileChange>& a, const QList<git::FileChange>& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (qsizetype i = 0; i < a.size(); ++i)
+        if (!sameChange(a.at(i), b.at(i)))
+            return false;
+    return true;
 }
 
 QString directoryOf(const QString& path)
@@ -759,6 +789,8 @@ struct GitToolView::Private {
     int fileGeneration = 0;
     QList<git::FileChange> changes;
     bool treeMode = true;
+    QTimer* pollTimer = nullptr;
+    QFutureWatcher<TargetResult>* pollWatcher = nullptr;
 
     QToolButton* agentSelector = nullptr;
     ElidedLabel* agentName = nullptr;
@@ -901,6 +933,65 @@ struct GitToolView::Private {
             showMessage(QStringLiteral("Nenhuma alteração"));
         else
             selectPathOrFirst(previousFile);
+        updateControls();
+    }
+
+    void pollNow()
+    {
+        const ReviewTarget* target = currentTarget();
+        if (!target || loading || pollWatcher)
+            return;
+        const int generation = targetGeneration;
+        auto* watcher = new QFutureWatcher<TargetResult>(q);
+        pollWatcher = watcher;
+        QObject::connect(watcher, &QFutureWatcher<TargetResult>::finished, q,
+                         [this, watcher, generation] {
+                             if (pollWatcher == watcher)
+                                 pollWatcher = nullptr;
+                             if (generation == targetGeneration && !loading)
+                                 applyRefresh(watcher->result());
+                             watcher->deleteLater();
+                         });
+        const QString worktree = target->worktree;
+        const QString baseRef = target->baseRef;
+        watcher->setFuture(QtConcurrent::run([worktree, baseRef] { return loadTarget(worktree, baseRef); }));
+    }
+
+    void applyRefresh(const TargetResult& result)
+    {
+        if (!result.opened || !result.error.isEmpty())
+            return;
+        if (result.branch == branch && result.shortBase == shortBase && sameChanges(result.changes, changes))
+            return;
+
+        const QString previousFile = currentFile;
+        const git::FileChange* before = findChange(changes, previousFile);
+        const git::FileChange* after = findChange(result.changes, previousFile);
+        const bool fileChanged = before ? !after || !sameChange(*before, *after) : after != nullptr;
+        const int scroll = tree->verticalScrollBar()->value();
+
+        branch = result.branch;
+        shortBase = result.shortBase;
+        changes = result.changes;
+        updateBranch();
+        populateTree();
+        tree->verticalScrollBar()->setValue(scroll);
+
+        QTreeWidgetItem* item = fileItem(previousFile);
+        if (changes.isEmpty()) {
+            currentFile.clear();
+            showMessage(QStringLiteral("Nenhuma alteração"));
+        } else if (!item) {
+            selectPathOrFirst(previousFile);
+        } else {
+            revealItem(item);
+            {
+                const QSignalBlocker blocker(tree);
+                tree->setCurrentItem(item);
+            }
+            if (fileChanged)
+                loadFile(previousFile);
+        }
         updateControls();
     }
 
@@ -1097,6 +1188,8 @@ struct GitToolView::Private {
     {
         if (!result.error.isEmpty()) {
             showMessage(result.error);
+            if (result.listStale)
+                pollNow();
         } else if (result.binary) {
             showMessage(QStringLiteral("Arquivo binário"));
         } else if (result.lines > kMaxSideLines) {
@@ -1223,6 +1316,9 @@ GitToolView::GitToolView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     setAttribute(Qt::WA_StyledBackground);
     setStyleSheet(gitToolStyleSheet());
     d->treeMode = panelSettings().value(QLatin1String(kFileViewKey), QStringLiteral("tree")).toString() != QLatin1String("flat");
+    d->pollTimer = new QTimer(this);
+    d->pollTimer->setInterval(kPollIntervalMs);
+    connect(d->pollTimer, &QTimer::timeout, this, [this] { d->pollNow(); });
 
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(theme::islandGap, theme::islandGap, theme::islandGap, theme::islandGap);
@@ -1583,8 +1679,20 @@ int GitToolView::reviewedCount() const
 
 void GitToolView::refresh()
 {
-    if (!d->currentPane.isEmpty())
-        d->openTarget(d->currentPane, true);
+    d->pollNow();
+}
+
+void GitToolView::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    d->pollTimer->start();
+    d->pollNow();
+}
+
+void GitToolView::hideEvent(QHideEvent* event)
+{
+    QWidget::hideEvent(event);
+    d->pollTimer->stop();
 }
 
 void GitToolView::setPendingCommentCount(int count)

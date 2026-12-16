@@ -6,6 +6,9 @@
 
 #include <memory>
 
+class QHideEvent;
+class QShowEvent;
+
 namespace belka::app {
 
 struct ReviewTarget {
@@ -30,6 +33,10 @@ public:
     int reviewedCount() const;
     void refresh();
     void setPendingCommentCount(int count);
+
+protected:
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 
 signals:
     void backToConsoleRequested(const QString& paneId);

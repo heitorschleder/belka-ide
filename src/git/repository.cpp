@@ -333,13 +333,13 @@ std::optional<FileDiff> Repository::fileDiff(const QString& baseRef, const QStri
         return std::nullopt;
 
     if (git_diff_num_deltas(comparison.diff.get()) == 0) {
-        setError(error, "no changes for " + path);
+        setError(error, "Sem alterações em " + path);
         return std::nullopt;
     }
 
     const std::optional<FileChange> change = changeOf(git_diff_get_delta(comparison.diff.get(), 0));
     if (!change) {
-        setError(error, "no changes for " + path);
+        setError(error, "Sem alterações em " + path);
         return std::nullopt;
     }
 
