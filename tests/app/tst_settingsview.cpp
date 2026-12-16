@@ -1,11 +1,14 @@
 #include "app/island.h"
 #include "app/mainwindow.h"
+#include "app/mcpsetup.h"
 #include "app/settingsview.h"
 #include "backend/agentbackend.h"
 
 #include <QCheckBox>
 #include <QLabel>
 #include <QListWidget>
+#include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QPushButton>
 #include <QSettings>
@@ -108,6 +111,9 @@ private slots:
     void showSectionSelectsRow();
     void usesTwoIslands();
     void rightTitleFollowsSection();
+    void narrowWindowUsesOneColumn();
+    void wideWindowUsesTwoColumns();
+    void commandBlockDoesNotWrap();
     void screenshotsWhenRequested();
 
 private:
@@ -299,6 +305,67 @@ void TstSettingsView::rightTitleFollowsSection()
     QCOMPARE(rightTitle(), QStringLiteral("Servidor de terminais"));
     view.showSection(2);
     QCOMPARE(rightTitle(), QStringLiteral("Agentes e MCP"));
+}
+
+void TstSettingsView::narrowWindowUsesOneColumn()
+{
+    app::SettingsView view(nullptr);
+    view.resize(1000, 800);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.showSection(0);
+    QTest::qWait(20);
+    QWidget* fontCard = labelWithText(&view, QStringLiteral("Tamanho da fonte"))->parentWidget();
+    QWidget* splashCard = checkBoxWithText(&view, kSplashText)->parentWidget();
+    QCOMPARE(splashCard->x(), fontCard->x());
+    QVERIFY(splashCard->y() > fontCard->y());
+
+    view.showSection(2);
+    QTest::qWait(20);
+    QWidget* statusCard = labelWithText(&view, QStringLiteral("Servidor da Belka: desconectado"))->parentWidget();
+    QWidget* hooksCard = labelWithText(&view, QStringLiteral("Hooks do Claude Code (opcional)"))->parentWidget();
+    QCOMPARE(hooksCard->width(), statusCard->width());
+}
+
+void TstSettingsView::wideWindowUsesTwoColumns()
+{
+    app::SettingsView view(nullptr);
+    view.resize(1600, 900);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.showSection(0);
+    QTest::qWait(20);
+    QWidget* fontCard = labelWithText(&view, QStringLiteral("Tamanho da fonte"))->parentWidget();
+    QWidget* splashCard = checkBoxWithText(&view, kSplashText)->parentWidget();
+    QCOMPARE(splashCard->y(), fontCard->y());
+    QVERIFY(splashCard->x() > fontCard->x());
+
+    view.showSection(2);
+    QTest::qWait(20);
+    QWidget* statusCard = labelWithText(&view, QStringLiteral("Servidor da Belka: desconectado"))->parentWidget();
+    QWidget* hooksCard = labelWithText(&view, QStringLiteral("Hooks do Claude Code (opcional)"))->parentWidget();
+    QVERIFY(hooksCard->width() > statusCard->width() * 3 / 2);
+}
+
+void TstSettingsView::commandBlockDoesNotWrap()
+{
+    app::SettingsView view(nullptr);
+    view.resize(1280, 800);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.showSection(2);
+    QTest::qWait(20);
+
+    const QString command = app::mcp::claudeAddCommandText(app::mcp::launcher());
+    QPlainTextEdit* box = nullptr;
+    for (QPlainTextEdit* edit : view.findChildren<QPlainTextEdit*>()) {
+        if (edit->toPlainText() == command)
+            box = edit;
+    }
+    QVERIFY(box);
+    QCOMPARE(box->lineWrapMode(), QPlainTextEdit::NoWrap);
+    QCOMPARE(box->document()->blockCount(), 1);
+    QCOMPARE(box->verticalScrollBar()->maximum(), 0);
 }
 
 void TstSettingsView::screenshotsWhenRequested()

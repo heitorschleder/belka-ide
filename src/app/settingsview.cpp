@@ -12,7 +12,7 @@
 #include <QCheckBox>
 #include <QFrame>
 #include <QFontMetrics>
-#include <QTextOption>
+#include <QGridLayout>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QKeySequence>
@@ -29,6 +29,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QListWidget>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QSettings>
@@ -36,7 +37,6 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -81,31 +81,87 @@ QString backendKind()
 namespace {
 
 constexpr int kMargin = 24;
-constexpr int kPageWidth = 760;
 constexpr int kCardPaddingX = 14;
 constexpr int kCardPaddingY = 12;
 constexpr int kCardSpacing = 10;
+constexpr int kGridSpacing = 12;
+constexpr int kTwoColumnsWidth = 1100;
 
 constexpr int kSectionsWidth = 200;
 constexpr int kSnippetMaxLines = 14;
-constexpr int kSnippetTextWidth = 720;
-constexpr int kSnippetPadding = 16;
+constexpr int kSnippetPadding = 28;
 constexpr int kClaudeOutputHeight = 96;
 constexpr int kClaudeCheckMs = 5000;
 constexpr int kClaudeAddMs = 60000;
 constexpr auto kSectionKey = "settings/section";
 
-QVBoxLayout* addCard(QVBoxLayout* page)
-{
-    auto* card = new QFrame(page->parentWidget());
-    card->setObjectName(QStringLiteral("settingsCard"));
-    card->setAttribute(Qt::WA_StyledBackground);
-    auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(kCardPaddingX, kCardPaddingY, kCardPaddingX, kCardPaddingY);
-    layout->setSpacing(kCardSpacing);
-    page->addWidget(card);
-    return layout;
-}
+class CardGrid : public QWidget {
+public:
+    explicit CardGrid(QWidget* parent) : QWidget(parent), m_grid(new QGridLayout(this))
+    {
+        m_grid->setContentsMargins(0, 0, 0, 0);
+        m_grid->setHorizontalSpacing(kGridSpacing);
+        m_grid->setVerticalSpacing(kGridSpacing);
+    }
+
+    QVBoxLayout* addCard(bool wide)
+    {
+        auto* card = new QFrame(this);
+        card->setObjectName(QStringLiteral("settingsCard"));
+        card->setAttribute(Qt::WA_StyledBackground);
+        auto* layout = new QVBoxLayout(card);
+        layout->setContentsMargins(kCardPaddingX, kCardPaddingY, kCardPaddingX, kCardPaddingY);
+        layout->setSpacing(kCardSpacing);
+        m_cards.append({card, wide});
+        m_columns = 0;
+        flow();
+        return layout;
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QWidget::resizeEvent(event);
+        flow();
+    }
+
+private:
+    struct Entry {
+        QWidget* card;
+        bool wide;
+    };
+
+    void flow()
+    {
+        const int columns = width() > kTwoColumnsWidth ? 2 : 1;
+        if (columns == m_columns)
+            return;
+        m_columns = columns;
+        m_grid->setColumnStretch(0, 1);
+        m_grid->setColumnStretch(1, columns == 2 ? 1 : 0);
+        for (const Entry& entry : m_cards)
+            m_grid->removeWidget(entry.card);
+        int row = 0;
+        int column = 0;
+        for (const Entry& entry : m_cards) {
+            const int span = entry.wide ? columns : 1;
+            if (column + span > columns) {
+                ++row;
+                column = 0;
+            }
+            m_grid->addWidget(entry.card, row, column, 1, span);
+            column += span;
+            if (column == columns) {
+                ++row;
+                column = 0;
+            }
+        }
+    }
+
+    QGridLayout* m_grid = nullptr;
+    QList<Entry> m_cards;
+    int m_columns = 0;
+};
 
 QWidget* islandHeader(QLabel* title, int leftMargin)
 {
@@ -133,15 +189,12 @@ QWidget* islandSeparator()
 
 QWidget* withScroll(QWidget* page)
 {
-    page->setMaximumWidth(kPageWidth);
-
     auto* row = new QWidget;
     row->setObjectName(QStringLiteral("settingsContent"));
     row->setAttribute(Qt::WA_StyledBackground);
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(page, 1);
-    layout->addStretch(0);
 
     auto* scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
@@ -154,26 +207,15 @@ QWidget* withScroll(QWidget* page)
     return scroll;
 }
 
-int wrappedLineCount(const QString& text, const QFontMetrics& metrics)
-{
-    int lines = 0;
-    for (const QString& line : text.split(QLatin1Char('\n'))) {
-        const int wrapped = static_cast<int>(std::ceil(metrics.horizontalAdvance(line) / static_cast<double>(kSnippetTextWidth)));
-        lines += qMax(1, wrapped);
-    }
-    return lines;
-}
-
 QPlainTextEdit* snippetBox(const QString& text, QWidget* parent)
 {
     auto* box = new QPlainTextEdit(text, parent);
     box->setReadOnly(true);
     box->setFont(theme::monoFont(10));
-    box->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-    box->setWordWrapMode(QTextOption::WrapAnywhere);
+    box->setLineWrapMode(QPlainTextEdit::NoWrap);
     const QFontMetrics metrics(box->font());
-    box->setFixedHeight(metrics.lineSpacing() * qMin(wrappedLineCount(text, metrics), kSnippetMaxLines)
-                        + kSnippetPadding);
+    const int lines = text.count(QLatin1Char('\n')) + 1;
+    box->setFixedHeight(metrics.lineSpacing() * qMin(lines, kSnippetMaxLines) + kSnippetPadding);
     box->setStyleSheet(QStringLiteral("QPlainTextEdit { background: #1E1F22; color: #BCBEC4; border: 1px solid #3C3E42; }"));
     return box;
 }
@@ -407,11 +449,13 @@ void SettingsView::showEvent(QShowEvent* event)
 QWidget* SettingsView::buildAppearancePage()
 {
     auto* page = new QWidget;
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
-    layout->setSpacing(12);
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
+    auto* grid = new CardGrid(page);
+    root->addWidget(grid);
+    root->addStretch(1);
 
-    auto* fontCard = addCard(layout);
+    auto* fontCard = grid->addCard(false);
     auto* row = new QHBoxLayout;
     auto* label = new QLabel(QStringLiteral("Tamanho da fonte"), page);
     label->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
@@ -448,13 +492,12 @@ QWidget* SettingsView::buildAppearancePage()
     row->addWidget(segmented);
     fontCard->addLayout(row);
 
-    auto* splashCard = addCard(layout);
+    auto* splashCard = grid->addCard(false);
     auto* splash = new QCheckBox(QStringLiteral("Mostrar tela de abertura"), page);
     splash->setStyleSheet(QStringLiteral("color: #C8CCD4;"));
     splash->setChecked(splashEnabled());
     connect(splash, &QCheckBox::toggled, this, [](bool checked) { setSplashEnabled(checked); });
     splashCard->addWidget(splash);
-    layout->addStretch(1);
     return page;
 }
 
@@ -465,7 +508,9 @@ QWidget* SettingsView::buildServerPage()
     root->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
     root->setSpacing(12);
 
-    auto* card = addCard(root);
+    auto* grid = new CardGrid(page);
+    root->addWidget(grid);
+    auto* card = grid->addCard(false);
     const QString stored = settings::storedBackendKind();
     auto* belkaOption = new QRadioButton(QStringLiteral("Belka (servidor próprio)"), page);
     auto* herdrOption = new QRadioButton(QStringLiteral("herdr"), page);
@@ -520,7 +565,9 @@ QWidget* SettingsView::buildAgentsPage()
     root->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
     root->setSpacing(12);
 
-    auto* statusCard = addCard(root);
+    auto* grid = new CardGrid(page);
+    root->addWidget(grid);
+    auto* statusCard = grid->addCard(false);
     m_serverStatus = new QLabel(page);
     if (m_backend) {
         connect(m_backend, &backend::AgentBackend::connectedChanged, this, [this](bool) { refreshServerStatus(); });
@@ -538,7 +585,7 @@ QWidget* SettingsView::buildAgentsPage()
     statusCard->addWidget(m_mcpMissing);
     refreshMcpStatus();
 
-    auto* snippetCard = addCard(root);
+    auto* snippetCard = grid->addCard(true);
     auto* tabBar = new QTabBar(page);
     tabBar->setExpanding(false);
     tabBar->setDrawBase(false);
@@ -570,7 +617,7 @@ QWidget* SettingsView::buildAgentsPage()
     snippetCard->addWidget(tabBar);
     snippetCard->addWidget(panel);
 
-    auto* hooksCard = addCard(root);
+    auto* hooksCard = grid->addCard(true);
     auto* hooksTitle = new QLabel(QStringLiteral("Hooks do Claude Code (opcional)"), page);
     hooksTitle->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold;"));
     hooksCard->addWidget(hooksTitle);
