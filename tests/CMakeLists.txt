@@ -16,3 +16,5 @@ add_subdirectory(diff)
 add_subdirectory(app)
 add_subdirectory(review)
 add_subdirectory(mcp)
+
+add_test(NAME install_script COMMAND bash ${CMAKE_SOURCE_DIR}/tests/scripts/test_install.sh ${CMAKE_SOURCE_DIR}/scripts/install.sh)
