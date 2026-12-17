@@ -2,6 +2,7 @@
 
 #include "backend/agentbackend.h"
 #include "noteitem.h"
+#include "app/dialogframe.h"
 #include "theme/theme.h"
 
 #include <QAbstractButton>
@@ -52,6 +53,7 @@ constexpr int kToastMs = 6000;
 constexpr int kSaveDelayMs = 1500;
 constexpr int kDotSpacing = 24;
 constexpr int kChipsHeight = 30;
+constexpr int kChipsMinWidth = 180;
 constexpr int kStripMargin = 12;
 constexpr int kStripScrollAllowance = 10;
 constexpr const char* kUserAuthor = "user";
@@ -388,7 +390,8 @@ void BoardView::buildUi()
     d->chipsScroll->setObjectName(QStringLiteral("chipsScroll"));
     d->chipsScroll->setWidgetResizable(true);
     d->chipsScroll->setFrameShape(QFrame::NoFrame);
-    d->chipsScroll->setFixedHeight(kChipsHeight);
+    d->chipsScroll->setFixedHeight(kChipsHeight + kStripScrollAllowance);
+    d->chipsScroll->setMinimumWidth(kChipsMinWidth);
     d->chipsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     d->chipsScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     d->chips = new QWidget;
@@ -415,7 +418,7 @@ void BoardView::buildUi()
     d->search->setObjectName(QStringLiteral("boardSearch"));
     d->search->setPlaceholderText(QStringLiteral("Buscar"));
     d->search->setClearButtonEnabled(true);
-    d->search->setMinimumWidth(100);
+    d->search->setMinimumWidth(120);
     barLayout->addWidget(d->search);
     connect(d->search, &QLineEdit::textChanged, this, [this](const QString& text) {
         d->filterText = text.trimmed();
@@ -1477,7 +1480,7 @@ void BoardView::showDoneList()
         text->addWidget(meta);
         rowLayout->addLayout(text, 1);
         auto* reopen = new QPushButton(QStringLiteral("Reabrir"));
-        reopen->setObjectName(QStringLiteral("reopenNote"));
+        reopen->setObjectName(QStringLiteral("primary"));
         rowLayout->addWidget(reopen);
         layout->addWidget(row);
 
@@ -1505,6 +1508,7 @@ void BoardView::showDoneList()
     auto* close = new QPushButton(QStringLiteral("Fechar"));
     layout->addWidget(close, 0, Qt::AlignRight);
     connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    applyDialogFrame(&dialog, DialogSizing::Content);
     dialog.exec();
 }
 

@@ -573,8 +573,14 @@ void tst_BoardView::doneListShowsDoneNotesAndReopens()
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if (!dialog)
             return;
-        rowsBefore = dialog->findChildren<QPushButton*>(QStringLiteral("reopenNote")).size();
-        dialog->findChild<QPushButton*>(QStringLiteral("reopenNote"))->click();
+        QList<QPushButton*> reopens;
+        for (QPushButton* button : dialog->findChildren<QPushButton*>()) {
+            if (button->text() == QStringLiteral("Reabrir"))
+                reopens.append(button);
+        }
+        rowsBefore = reopens.size();
+        if (!reopens.isEmpty())
+            reopens.first()->click();
         dialog->accept();
     });
     listButton->click();
