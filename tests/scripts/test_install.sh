@@ -64,6 +64,8 @@ check "current aponta para v0.1.0" test "$(readlink "$opt/current")" = "$opt/v0.
 for name in belka-ide belka-server belka-mcp; do
     check "comando $name criado" test -x "$bin/$name"
     check "comando $name roda" test "$("$bin/$name" ping)" = "$name v0.1.0 ping"
+    check "comando $name não exporta variáveis Qt ou de biblioteca" \
+        bash -c '! grep -qE "LD_LIBRARY_PATH|QT_" "$1"' _ "$bin/$name"
 done
 check "desktop com Exec absoluto" grep -qx "Exec=$bin/belka-ide %U" "$apps/belka-ide.desktop"
 check "desktop com TryExec absoluto" grep -qx "TryExec=$bin/belka-ide" "$apps/belka-ide.desktop"

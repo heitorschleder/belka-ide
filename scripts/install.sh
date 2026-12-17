@@ -117,9 +117,6 @@ write_wrapper() {
     cat >"$target.new" <<EOF
 #!/usr/bin/env bash
 root='$opt_root/current'
-export LD_LIBRARY_PATH="\$root/usr/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-export QT_PLUGIN_PATH="\$root/usr/plugins"
-export QT_QPA_PLATFORM_PLUGIN_PATH="\$root/usr/plugins/platforms"
 exec "\$root/usr/bin/$name" "\$@"
 EOF
     chmod 755 "$target.new"
