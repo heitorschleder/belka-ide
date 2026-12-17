@@ -61,6 +61,15 @@ QString promptText()
         "Faça isso sempre que criar ou entrar numa worktree, e clear_worktree ao terminar.");
 }
 
+QString activityPromptText()
+{
+    return QStringLiteral(
+        "A Belka mostra o que cada agente está fazendo, na tela Atividade. "
+        "Mantenha a sua lista de atividades em dia pelo MCP da Belka, com uma atividade por tarefa: "
+        "add_activity ao planejar, start_activity ao começar e done_activity ao terminar. "
+        "Comece agora registrando o que você está fazendo.");
+}
+
 QString blockText()
 {
     return kBegin + QLatin1Char('\n') + instructionsText() + QLatin1Char('\n') + kEnd;

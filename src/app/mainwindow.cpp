@@ -292,6 +292,14 @@ void MainWindow::connectBackend()
         m_console->selectAgent(paneId);
         showTool(Tool::Console);
     });
+    connect(m_activity, &ActivityView::activityPromptRequested, this, [this](const QString& paneId) {
+        m_backend->prompt(paneId, agentinstructions::activityPromptText(), [this](bool ok, const QString&, const QString& error) {
+            if (!ok)
+                showStatus(QStringLiteral("Falha ao enviar ao agente: %1").arg(error), kStatusMessageMs);
+        });
+        showTool(Tool::Console);
+        m_console->selectAgent(paneId);
+    });
     connect(m_activity, &ActivityView::reviewRequested, this, [this](const QString& paneId) {
         updateGitTargets();
         showTool(Tool::Git);

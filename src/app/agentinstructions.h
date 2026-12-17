@@ -8,6 +8,7 @@ enum class BlockState { NotInstalled, Installed, Outdated };
 
 QString instructionsText();
 QString promptText();
+QString activityPromptText();
 QString blockText();
 
 BlockState blockState(const QString& content);

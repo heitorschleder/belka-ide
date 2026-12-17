@@ -1,12 +1,15 @@
 #include "activityview.h"
 
+#include "agentinstructions.h"
 #include "backend/agentbackend.h"
 #include "island.h"
 #include "theme/theme.h"
 
 #include <QButtonGroup>
+#include <QClipboard>
 #include <QDateTime>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -89,6 +92,10 @@ struct CardView {
     QPushButton* review = nullptr;
     QVBoxLayout* rows = nullptr;
     QLabel* empty = nullptr;
+    QFrame* prompt = nullptr;
+    QLabel* promptHint = nullptr;
+    QPushButton* sendPrompt = nullptr;
+    QPushButton* copyPrompt = nullptr;
     QLineEdit* add = nullptr;
 };
 
@@ -101,6 +108,12 @@ QString activityStyleSheet()
         QLabel#activityMuted { color: #7F8691; font-size: 12px; }
         QLabel#activityName { color: #DFE1E5; font-weight: bold; }
         QLabel#activityEmpty { color: #7F8691; font-style: italic; font-size: 12px; padding: 4px 14px 12px 14px; }
+        QLabel#activityPromptText { color: #7F8691; font-size: 12px; }
+        QLabel#activityPromptHint { color: #E5A23B; font-size: 12px; }
+        QPushButton#activityPromptSend { background: %1; color: %2; border: none; border-radius: 4px; padding: 4px 10px; font-weight: bold; }
+        QPushButton#activityPromptSend:disabled { background: #343B47; color: #7F8691; }
+        QPushButton#activityPromptCopy { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 4px 10px; }
+        QPushButton#activityPromptCopy:hover { background: #4A5466; }
         QLabel#activityBlocked { color: #E5A23B; font-size: 12px; padding: 8px 14px; border-bottom: 1px solid #393B40; }
         QLabel#activityState { font-size: 11.5px; border-radius: 9px; padding: 1px 8px; }
         QLabel#activityState[tone="working"] { background: rgba(53, 116, 240, 46); color: #8DB7F0; }
@@ -344,6 +357,11 @@ void fillCard(CardView& card, const herdr::Agent& agent, const QList<protocol::A
 
     clearLayout(card.rows);
     card.empty->setVisible(items.isEmpty());
+
+    const bool blocked = agent.status == herdr::AgentStatus::Blocked;
+    card.prompt->setVisible(items.isEmpty());
+    card.sendPrompt->setEnabled(!blocked);
+    card.promptHint->setVisible(blocked);
 }
 
 void setHighlighted(QFrame* frame, bool on)
@@ -829,6 +847,27 @@ void ActivityView::ensureCard(const QString& paneId)
     card.empty->setObjectName(QStringLiteral("activityEmpty"));
     column->addWidget(card.empty);
 
+    card.prompt = new QFrame(card.frame);
+    auto* promptColumn = new QVBoxLayout(card.prompt);
+    promptColumn->setContentsMargins(14, 0, 14, 12);
+    promptColumn->setSpacing(6);
+    auto* promptRow = new QHBoxLayout;
+    promptRow->setSpacing(8);
+    auto* promptText = new QLabel(QStringLiteral("Este agente ainda não registrou atividades."), card.prompt);
+    promptText->setObjectName(QStringLiteral("activityPromptText"));
+    card.sendPrompt = new QPushButton(QStringLiteral("Enviar ao agente"), card.prompt);
+    card.sendPrompt->setObjectName(QStringLiteral("activityPromptSend"));
+    card.copyPrompt = new QPushButton(QStringLiteral("Copiar"), card.prompt);
+    card.copyPrompt->setObjectName(QStringLiteral("activityPromptCopy"));
+    promptRow->addWidget(promptText, 1);
+    promptRow->addWidget(card.sendPrompt);
+    promptRow->addWidget(card.copyPrompt);
+    promptColumn->addLayout(promptRow);
+    card.promptHint = new QLabel(QStringLiteral("Agente aguardando permissão: responda no terminal dele"), card.prompt);
+    card.promptHint->setObjectName(QStringLiteral("activityPromptHint"));
+    promptColumn->addWidget(card.promptHint);
+    column->addWidget(card.prompt);
+
     card.add = new QLineEdit(card.frame);
     card.add->setObjectName(QStringLiteral("activityAdd"));
     card.add->setPlaceholderText(QStringLiteral("+ Adicionar atividade"));
@@ -839,6 +878,9 @@ void ActivityView::ensureCard(const QString& paneId)
 
     connect(card.terminal, &QPushButton::clicked, this, [this, paneId] { emit terminalRequested(paneId); });
     connect(card.review, &QPushButton::clicked, this, [this, paneId] { emit reviewRequested(paneId); });
+    connect(card.sendPrompt, &QPushButton::clicked, this, [this, paneId] { emit activityPromptRequested(paneId); });
+    connect(card.copyPrompt, &QPushButton::clicked, this,
+            [] { QGuiApplication::clipboard()->setText(agentinstructions::activityPromptText()); });
     connect(card.add, &QLineEdit::returnPressed, this, [this, paneId, field = card.add] {
         const QString text = field->text().trimmed();
         if (text.isEmpty())
