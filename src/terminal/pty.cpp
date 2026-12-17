@@ -208,7 +208,7 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
     if (child == 0) {
         resetSignalsForChild(previous);
         if (!cwd.isEmpty()) {
-            ::chdir(cwd.constData());
+            [[maybe_unused]] const int changed = ::chdir(cwd.constData());
         }
         environ = envp.data();
         ::execvp(argv[0], argv.data());

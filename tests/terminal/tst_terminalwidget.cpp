@@ -849,8 +849,9 @@ void TstTerminalWidget::copiedToastHidesAfterDelay()
     const QLabel* toast = widget.findChild<QLabel*>();
     QVERIFY(toast);
     QVERIFY(toast->isVisible());
-    QTest::qWait(1800);
-    QVERIFY(!toast->isVisible());
+    QTest::qWait(1000);
+    QVERIFY(toast->isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(!toast->isVisible(), 5000);
 }
 
 void TstTerminalWidget::clickWithoutSelectionShowsNoToast()

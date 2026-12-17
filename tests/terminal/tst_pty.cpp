@@ -116,6 +116,9 @@ void TstPty::destroyAfterExitDoesNotBlock()
 
 void TstPty::finishedWithChildStillAliveReportsUnknownExit()
 {
+#ifdef __APPLE__
+    QSKIP("macOS keeps the pty open while the session leader lives, so there is no EOF with the child alive");
+#endif
     Pty pty;
     QSignalSpy finished(&pty, &Pty::finished);
     QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("exec 0<&- 1>&- 2>&-; exec sleep 30")}, QString(), QSize(80, 24)));
