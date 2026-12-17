@@ -2,7 +2,9 @@
 
 #include "theme/theme.h"
 
+#include <QAbstractButton>
 #include <QDialog>
+#include <QIcon>
 #include <QLayout>
 #include <QPoint>
 #include <QRect>
@@ -26,8 +28,18 @@ QString frameStyleSheet()
         "QPushButton:disabled { color: #7F8691; background: #35383D; }"
         "QPushButton#primary { color: %1; background: %2; }"
         "QPushButton#primary:hover { background: %3; }"
-        "QPushButton#primary:disabled { color: #7F8691; background: #3C3E42; }")
-        .arg(theme::accentText().name(), theme::accent().name(), theme::accentHover().name());
+        "QPushButton#primary:disabled { color: #7F8691; background: #3C3E42; }"
+        "QPushButton[tone=\"danger\"] { color: #E06C6C; background: transparent; border: 1px solid #E06C6C; }"
+        "QPushButton[tone=\"danger\"]:hover { background: #3A2A2E; }"
+        "QLineEdit, QComboBox, QPlainTextEdit { color: #C8CCD4; background: #1E1F22; border: 1px solid #4A4E55;"
+        " border-radius: 4px; padding: 4px 6px; selection-background-color: %4; selection-color: %1; }"
+        "QLineEdit:focus, QComboBox:focus { border: 1px solid %2; }"
+        "QComboBox QAbstractItemView { color: #C8CCD4; background: #2B2D30; border: 1px solid #4A4E55;"
+        " selection-background-color: #343B47; selection-color: #C8CCD4; outline: none; }"
+        "QListWidget, QTreeWidget { color: #C8CCD4; background: #1E1F22; border: 1px solid #4A4E55; border-radius: 4px; }"
+        "QScrollArea { background: transparent; border: none; }"
+        "QScrollArea > QWidget { background: transparent; }")
+        .arg(theme::accentText().name(), theme::accent().name(), theme::accentHover().name(), theme::accent().name());
 }
 
 QString sizeSettingsKey(const QString& key)
@@ -64,11 +76,12 @@ void centerOnParent(QDialog* dialog)
 void applyDialogFrame(QDialog* dialog, DialogSizing sizing, const QString& settingsKey)
 {
     dialog->setStyleSheet(frameStyleSheet() + dialog->styleSheet());
+    for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>())
+        button->setIcon(QIcon());
 
     if (sizing == DialogSizing::Content) {
         dialog->layout()->activate();
-        const int height = qMax(kDialogMinimumContentHeight, dialog->sizeHint().height());
-        dialog->setFixedSize(kDialogWidth, height);
+        dialog->setFixedSize(kDialogWidth, dialog->sizeHint().height());
         centerOnParent(dialog);
         return;
     }

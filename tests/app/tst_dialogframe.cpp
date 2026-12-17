@@ -43,14 +43,14 @@ void TstDialogFrame::contentDialogIsWideAsStandard()
 {
     NewAgentDialog dialog(QDir::homePath());
     QCOMPARE(dialog.width(), kDialogWidth);
-    QVERIFY(dialog.height() >= kDialogMinimumContentHeight);
+    QCOMPARE(dialog.height(), dialog.sizeHint().height());
 }
 
 void TstDialogFrame::nameDialogIsWideAsStandard()
 {
     NameDialog dialog(QStringLiteral("Renomear space"), QStringLiteral("Atual"));
     QCOMPARE(dialog.width(), kDialogWidth);
-    QVERIFY(dialog.height() >= kDialogMinimumContentHeight);
+    QCOMPARE(dialog.height(), dialog.sizeHint().height());
 }
 
 void TstDialogFrame::nameDialogReturnsTrimmedName()

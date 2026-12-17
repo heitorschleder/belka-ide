@@ -6,6 +6,7 @@
 #include "icons.h"
 #include "island.h"
 #include "app/mcpsetup.h"
+#include "messagedialog.h"
 #include "terminal/terminalwidget.h"
 #include "theme/theme.h"
 
@@ -21,7 +22,6 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPointer>
 #include <QMouseEvent>
 #include <QPainter>
@@ -1241,7 +1241,7 @@ struct ConsoleView::Private {
         const QPointer<ConsoleView> owner(q);
         agentBackend->setTerminalPermissions(pane, canWrite, [owner](bool ok, const QString&, const QString& error) {
             if (!ok && owner)
-                QMessageBox::warning(owner, QStringLiteral("Quadro Geral"), error);
+                showNotice(owner, QStringLiteral("Quadro Geral"), error, DialogTone::Warning);
         });
     }
 
@@ -1465,15 +1465,17 @@ struct ConsoleView::Private {
     {
         if (!agentBackend)
             return;
-        const auto answer = QMessageBox::question(q, QStringLiteral("Fechar terminal"),
-                                                  QStringLiteral("O processo será encerrado."),
-                                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (answer != QMessageBox::Yes)
+        ConfirmRequest request;
+        request.title = QStringLiteral("Fechar terminal");
+        request.text = QStringLiteral("O processo será encerrado.");
+        request.confirmText = QStringLiteral("Fechar terminal");
+        request.tone = DialogTone::Danger;
+        if (!askConfirmation(q, request))
             return;
         const QPointer<ConsoleView> owner(q);
         agentBackend->closeTerminal(pane, [owner](bool ok, const QString&, const QString& error) {
             if (!ok && owner)
-                QMessageBox::warning(owner, QStringLiteral("Fechar terminal"), error);
+                showNotice(owner, QStringLiteral("Fechar terminal"), error, DialogTone::Warning);
         });
     }
 

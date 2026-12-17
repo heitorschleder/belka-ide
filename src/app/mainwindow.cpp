@@ -6,6 +6,8 @@
 #include "boardview.h"
 #include "consoleview.h"
 #include "frameless.h"
+#include "messagedialog.h"
+#include "newspacedialog.h"
 #include "icons.h"
 #include "settingsview.h"
 #include "toolrail.h"
@@ -29,7 +31,6 @@
 #include <QComboBox>
 #include <QCursor>
 #include <QDialog>
-#include <QMessageBox>
 #include <QDir>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -253,11 +254,13 @@ void MainWindow::connectBackend()
         if (!belka || m_outdatedAsked)
             return;
         m_outdatedAsked = true;
-        QMessageBox box(QMessageBox::Warning, QStringLiteral("Servidor desatualizado"), detail, QMessageBox::NoButton, this);
-        auto* restart = box.addButton(QStringLiteral("Reiniciar servidor"), QMessageBox::AcceptRole);
-        box.addButton(QStringLiteral("Agora não"), QMessageBox::RejectRole);
-        box.exec();
-        if (box.clickedButton() == restart)
+        ConfirmRequest request;
+        request.title = QStringLiteral("Servidor desatualizado");
+        request.text = detail;
+        request.confirmText = QStringLiteral("Reiniciar servidor");
+        request.cancelText = QStringLiteral("Agora não");
+        request.tone = DialogTone::Warning;
+        if (askConfirmation(this, request))
             belka->restartServer();
     });
 
@@ -854,35 +857,11 @@ void MainWindow::renameAgent(const QString& paneId)
 
 void MainWindow::createSpace()
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Novo space"));
-    auto* form = new QFormLayout(&dialog);
-    auto* label = new QLineEdit;
-    label->setPlaceholderText(QStringLiteral("Nome do space"));
-    auto* folder = new QLineEdit(QDir::homePath());
-    auto* browse = new QPushButton(QStringLiteral("Escolher…"));
-    connect(browse, &QPushButton::clicked, &dialog, [&dialog, folder] {
-        const QString dir = QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Pasta do space"), folder->text());
-        if (!dir.isEmpty())
-            folder->setText(dir);
-    });
-    auto* folderRow = new QHBoxLayout;
-    folderRow->addWidget(folder, 1);
-    folderRow->addWidget(browse);
-    form->addRow(QStringLiteral("Nome"), label);
-    form->addRow(QStringLiteral("Pasta"), folderRow);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Criar"));
-    buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("primary"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form->addRow(buttons);
-    applyDialogFrame(&dialog, DialogSizing::Content);
-    if (dialog.exec() != QDialog::Accepted || label->text().trimmed().isEmpty())
+    NewSpaceDialog dialog(QDir::homePath(), this);
+    if (dialog.exec() != QDialog::Accepted || dialog.spaceName().isEmpty())
         return;
 
-    m_backend->createSpace(label->text().trimmed(), folder->text(),
+    m_backend->createSpace(dialog.spaceName(), dialog.folder(),
                            [this](bool ok, const QString& id, const QString& error) {
         if (ok)
             m_console->selectWorkspace(id);
