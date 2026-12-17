@@ -263,7 +263,7 @@ do_install() {
         ver="${version:-$(latest_tag)}"
         [[ "$ver" == v* ]] || ver="v$ver"
     fi
-    [[ "$ver" =~ ^[A-Za-z0-9._-]+$ ]] || die "versão inválida: $ver"
+    [[ "$ver" =~ ^v?[0-9A-Za-z][0-9A-Za-z._-]*$ && "$ver" != current ]] || die "versão inválida: $ver"
     dest="$opt_root/$ver"
 
     say "Instalando Belka IDE $ver em $HOME/.local"
