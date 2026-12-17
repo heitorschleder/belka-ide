@@ -62,14 +62,14 @@ xattr -dr com.apple.quarantine "/Applications/Belka IDE.app"
 
 1. **Criar um space.** Um space agrupa os terminais de um projeto. Use o botão `+` da lista de spaces.
 2. **Criar um agente.** Dentro do space, use **Criar agente** (ou o `+` nas abas) e escolha agente ou shell comum, com a pasta do projeto.
-3. **Ligar o MCP.** Em **Configurações → Agentes e MCP**, a Belka mostra o comando pronto para registrar o `belka-mcp` no seu agente, já com o caminho certo, além de um bloco JSON genérico para qualquer cliente MCP. Registre uma vez e reinicie a sessão do agente.
+3. **Ligar o MCP.** Quando um agente abre sem o MCP da Belka, o Console mostra a linha **Configurar MCP pelo agente**. **Enviar ao agente** manda um prompt pronto: o agente registra o `belka-mcp` na própria configuração, você aprova no diálogo de permissão dele e reinicia a sessão. A Belka não escreve na configuração de nenhum agente; ela confirma pela conexão do MCP. Quem preferir fazer à mão acha em **Configurações → Agentes e MCP** os comandos prontos, já com o caminho certo, e um bloco JSON genérico para qualquer cliente MCP.
 4. **Informar a worktree.** Quando o agente trabalha numa worktree, ele chama `set_worktree` com o caminho dela. É assim que a tela Git sabe o que revisar. Sem isso, a tela Git mostra o comando para pedir ao agente.
 
 Com o MCP ligado, o agente já recebe as instruções de uso da Belka (quadro, atividades, worktree e coordenação entre agentes do mesmo space); não é preciso escrever nada no arquivo de instruções do agente.
 
 ### Hooks do Claude Code (opcional)
 
-Sem hooks, a Belka descobre o estado do agente lendo a tela do terminal. Com os hooks abaixo, o próprio Claude Code avisa a Belka quando o agente pede permissão, termina ou volta a trabalhar. Adicione em `~/.claude/settings.json`:
+Sem hooks, a Belka descobre o estado do agente lendo a tela do terminal. Com os hooks abaixo, o próprio Claude Code avisa a Belka quando o agente pede permissão, termina ou volta a trabalhar. O prompt do passo 3 já inclui estes três hooks para o Claude Code; se preferir colar à mão, adicione em `~/.claude/settings.json`:
 
 ```json
 {

@@ -1194,6 +1194,16 @@ void ServerState::onStatusChanged(const QString& terminalId, TerminalSession* se
     });
 }
 
+void ServerState::setMcpConnected(const QString& terminalId, bool connected)
+{
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end() || it->terminal.mcpConnected == connected) {
+        return;
+    }
+    it->terminal.mcpConnected = connected;
+    emit terminalUpdated(protocol::toJson(it->terminal));
+}
+
 void ServerState::onTitleChanged(const QString& terminalId, TerminalSession* session, const QString& title)
 {
     auto it = m_terminals.find(terminalId);

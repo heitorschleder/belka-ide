@@ -28,7 +28,7 @@ bool BoardClient::identify(QString* error)
         return false;
     }
     const Reply reply = request(QStringLiteral("session.identify"),
-                                {{QStringLiteral("token"), m_token}});
+                                {{QStringLiteral("token"), m_token}, {QStringLiteral("client"), QStringLiteral("mcp")}});
     if (!reply.ok) {
         *error = reply.errorMessage;
         return false;

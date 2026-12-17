@@ -17,6 +17,7 @@
 #include "spaceconfigdialog.h"
 #include "theme/theme.h"
 
+#include "app/mcpsetup.h"
 #include "backend/belkabackend.h"
 #include "protocol/protocol.h"
 #include "review/commentpopover.h"
@@ -291,6 +292,12 @@ void MainWindow::connectBackend()
     connect(m_activity, &ActivityView::terminalRequested, this, [this](const QString& paneId) {
         m_console->selectAgent(paneId);
         showTool(Tool::Console);
+    });
+    connect(m_console, &ConsoleView::mcpPromptRequested, this, [this](const QString& paneId) { sendMcpPrompt(paneId); });
+    connect(m_settings, &SettingsView::mcpPromptRequested, this, [this](const QString& paneId) {
+        sendMcpPrompt(paneId);
+        showTool(Tool::Console);
+        m_console->selectAgent(paneId);
     });
     connect(m_activity, &ActivityView::activityPromptRequested, this, [this](const QString& paneId) {
         m_backend->prompt(paneId, agentinstructions::activityPromptText(), [this](bool ok, const QString&, const QString& error) {
@@ -956,6 +963,16 @@ void MainWindow::showSpaceMenu(const QPoint& globalPos)
     if (menu.isEmpty())
         menu.addAction(QStringLiteral("Nenhum space"))->setEnabled(false);
     menu.exec(globalPos);
+}
+
+void MainWindow::sendMcpPrompt(const QString& paneId)
+{
+    const herdr::Agent* agent = m_backend->snapshot().findAgent(paneId);
+    const QString prompt = mcp::agentSetupPromptText(mcp::launcher(), agent ? agent->agent : QString());
+    m_backend->prompt(paneId, prompt, [this](bool ok, const QString&, const QString& error) {
+        if (!ok)
+            showStatus(QStringLiteral("Falha ao enviar ao agente: %1").arg(error), kStatusMessageMs);
+    });
 }
 
 void MainWindow::showAbout()

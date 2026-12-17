@@ -222,6 +222,35 @@ QJsonObject identify(TestClient& client, const QString& token)
     return client.request(QStringLiteral("session.identify"), {{QStringLiteral("token"), token}});
 }
 
+QJsonObject identifyAs(TestClient& client, const QString& token, const QString& kind)
+{
+    return client.request(QStringLiteral("session.identify"),
+                          {{QStringLiteral("token"), token}, {QStringLiteral("client"), kind}});
+}
+
+bool mcpConnectedIn(TestClient& client, const QString& terminalId)
+{
+    const QJsonArray terminals = resultOf(client.request(QStringLiteral("state.snapshot"))).value(QStringLiteral("terminals")).toArray();
+    for (const QJsonValue& terminal : terminals) {
+        if (terminal.toObject().value(QStringLiteral("id")).toString() == terminalId)
+            return terminal.toObject().value(QStringLiteral("mcpConnected")).toBool();
+    }
+    return false;
+}
+
+bool terminalUpdatedTo(const TestClient& client, const QString& terminalId, bool connected)
+{
+    for (const QJsonObject& event : client.events()) {
+        const QJsonObject data = event.value(QStringLiteral("data")).toObject();
+        if (event.value(QStringLiteral("event")).toString() == QLatin1String("terminal.updated")
+            && data.value(QStringLiteral("id")).toString() == terminalId
+            && data.value(QStringLiteral("mcpConnected")).toBool() == connected) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QJsonObject createNoteOn(TestClient& client, const QString& boardId, const QString& title)
 {
     return resultOf(client.request(QStringLiteral("note.create"),
@@ -306,6 +335,7 @@ private slots:
     void promptIsRefusedWhenAgentBlocked();
     void stateSurvivesRestartWithTerminalsDead();
     void identifyRequiresValidToken();
+    void mcpConnectedFollowsMcpClients();
     void identifiedClientSeesOnlyItsSpace();
     void identifiedClientIsRefusedOutsideItsSpace();
     void identifiedClientReceivesOnlyItsEvents();
@@ -647,6 +677,39 @@ void TstServer::identifyRequiresValidToken()
     QCOMPARE(resultOf(identified).value(QStringLiteral("terminalId")).toString(), agent.terminalId);
     QCOMPARE(resultOf(identified).value(QStringLiteral("spaceId")).toString(), spaceId);
     QCOMPARE(errorCodeOf(identify(rogue, agent.token)), QStringLiteral("forbidden"));
+}
+
+void TstServer::mcpConnectedFollowsMcpClients()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    QVERIFY(control.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+    const QString spaceId = createSpace(control, harness);
+    const Spawned agent = spawnAgentTerminal(control, harness, spaceId, QStringLiteral("mcp"));
+    QVERIFY(!agent.token.isEmpty());
+    QVERIFY(!mcpConnectedIn(control, agent.terminalId));
+
+    {
+        TestClient report(harness.socketPath);
+        QVERIFY(identifyAs(report, agent.token, QStringLiteral("report")).contains(QStringLiteral("result")));
+    }
+    QVERIFY(!mcpConnectedIn(control, agent.terminalId));
+
+    {
+        TestClient first(harness.socketPath);
+        QVERIFY(identifyAs(first, agent.token, QStringLiteral("mcp")).contains(QStringLiteral("result")));
+        QVERIFY(mcpConnectedIn(control, agent.terminalId));
+        QVERIFY(waitUntil([&] { return terminalUpdatedTo(control, agent.terminalId, true); }));
+        {
+            TestClient second(harness.socketPath);
+            QVERIFY(identifyAs(second, agent.token, QStringLiteral("mcp")).contains(QStringLiteral("result")));
+            QVERIFY(mcpConnectedIn(control, agent.terminalId));
+        }
+        QTest::qWait(200);
+        QVERIFY(mcpConnectedIn(control, agent.terminalId));
+    }
+    QVERIFY(waitUntil([&] { return !mcpConnectedIn(control, agent.terminalId); }));
+    QVERIFY(waitUntil([&] { return terminalUpdatedTo(control, agent.terminalId, false); }));
 }
 
 void TstServer::identifiedClientSeesOnlyItsSpace()

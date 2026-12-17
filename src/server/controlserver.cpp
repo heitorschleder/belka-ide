@@ -666,6 +666,13 @@ void ControlServer::identify(QLocalSocket* socket, const QJsonValue& id, const Q
         return;
     }
     client.scope = ClientScope {true, terminal.value.id, terminal.value.spaceId};
+    client.kind = text(params, QStringLiteral("client"));
+    if (client.kind == QLatin1String("mcp") && m_mcpClients.value(terminal.value.id) == 0) {
+        m_state->setMcpConnected(terminal.value.id, true);
+    }
+    if (client.kind == QLatin1String("mcp")) {
+        ++m_mcpClients[terminal.value.id];
+    }
     send(socket, envelope(id, ok({{QStringLiteral("terminalId"), terminal.value.id},
                                   {QStringLiteral("spaceId"), terminal.value.spaceId}})));
 }
@@ -694,7 +701,14 @@ bool ControlServer::attachTerminal(QLocalSocket* socket, const QJsonValue& id, c
 
 void ControlServer::dropClient(QLocalSocket* socket)
 {
-    m_clients.remove(socket);
+    const Client client = m_clients.take(socket);
+    if (client.scope.identified && client.kind == QLatin1String("mcp")) {
+        const int remaining = --m_mcpClients[client.scope.terminalId];
+        if (remaining <= 0) {
+            m_mcpClients.remove(client.scope.terminalId);
+            m_state->setMcpConnected(client.scope.terminalId, false);
+        }
+    }
     socket->deleteLater();
 }
 

@@ -27,15 +27,6 @@ QString belkaMcpPath()
     return QCoreApplication::applicationDirPath() + QStringLiteral("/belka-mcp");
 }
 
-QPushButton* buttonWithText(QWidget* parent, const QString& text)
-{
-    for (QPushButton* button : parent->findChildren<QPushButton*>()) {
-        if (button->text() == text)
-            return button;
-    }
-    return nullptr;
-}
-
 QLabel* labelWithText(QWidget* parent, const QString& text)
 {
     for (QLabel* label : parent->findChildren<QLabel*>()) {
@@ -43,14 +34,6 @@ QLabel* labelWithText(QWidget* parent, const QString& text)
             return label;
     }
     return nullptr;
-}
-
-QString readAll(const QString& path)
-{
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return {};
-    return QTextStream(&file).readAll();
 }
 
 bool writeScript(const QString& path, const QString& body)
@@ -77,17 +60,15 @@ private slots:
     void launcherUsesBelkaMcpNextToExecutable();
     void launcherUsesAppImageWhenSet();
     void launcherUsesInstalledMcpInsideAppImage();
-    void claudeAddArgumentsAreExact();
+    void claudeAddCommandTextIsExact();
     void shellQuotingProtectsSpaces();
     void snippetsCarryTheCommand();
     void hooksSnippetNamesTheServer();
     void missingMcpBinaryIsWarned();
-    void configureNowRunsClaudeAddWithoutShell();
-    void claudeMissingDisablesConfiguration();
+    void agentSetupPromptNamesPathAndClaudeHooks();
     void screenshotsWhenRequested();
 
 private:
-    QString makeFakeClaude(const QString& dir);
     QString m_originalPath;
     QString m_originalAppImage;
     QString m_originalHome;
@@ -153,17 +134,9 @@ void TstMcpSetup::launcherUsesInstalledMcpInsideAppImage()
     QVERIFY(launcher.args.isEmpty());
 }
 
-void TstMcpSetup::claudeAddArgumentsAreExact()
+void TstMcpSetup::claudeAddCommandTextIsExact()
 {
     const mcp::Launcher plain{QStringLiteral("/opt/belka/belka-mcp"), {}};
-    QCOMPARE(mcp::claudeAddArguments(plain),
-             (QStringList{QStringLiteral("mcp"), QStringLiteral("add"), QStringLiteral("--scope"),
-                          QStringLiteral("user"), QStringLiteral("belka"), QStringLiteral("--"),
-                          QStringLiteral("/opt/belka/belka-mcp")}));
-
-    const mcp::Launcher appImage{QStringLiteral("/opt/Belka.AppImage"), {QStringLiteral("mcp")}};
-    QCOMPARE(mcp::claudeAddArguments(appImage).mid(6),
-             (QStringList{QStringLiteral("/opt/Belka.AppImage"), QStringLiteral("mcp")}));
     QCOMPARE(mcp::claudeAddCommandText(plain),
              QStringLiteral("claude mcp add --scope user belka -- /opt/belka/belka-mcp"));
 }
@@ -216,46 +189,22 @@ void TstMcpSetup::missingMcpBinaryIsWarned()
     QVERIFY(labelWithText(&dialog, QStringLiteral("MCP: %1").arg(belkaMcpPath())));
 }
 
-QString TstMcpSetup::makeFakeClaude(const QString& dir)
+void TstMcpSetup::agentSetupPromptNamesPathAndClaudeHooks()
 {
-    const QString log = dir + QStringLiteral("/calls.log");
-    QDir().mkpath(dir + QStringLiteral("/bin"));
-    writeScript(dir + QStringLiteral("/bin/claude"),
-                QStringLiteral("#!/bin/sh\necho \"$*\" >> '%1'\nexit 0\n").arg(log));
-    return log;
-}
+    const mcp::Launcher plain{belkaMcpPath(), {}};
+    const QString claude = mcp::agentSetupPromptText(plain, QStringLiteral("claude"));
+    QVERIFY(claude.contains(belkaMcpPath()));
+    const QString server = mcp::serverExecutable();
+    QVERIFY(server.endsWith(QStringLiteral("belka-server")));
+    QVERIFY(claude.contains(server + QStringLiteral(" report --status blocked")));
+    QVERIFY(claude.contains(server + QStringLiteral(" report --status done")));
+    QVERIFY(claude.contains(server + QStringLiteral(" report --status working")));
+    QVERIFY(!claude.contains(QStringLiteral(" belka-server report")));
+    QVERIFY(!claude.contains(QStringLiteral("SessionStart")));
 
-void TstMcpSetup::configureNowRunsClaudeAddWithoutShell()
-{
-    QTemporaryDir fake;
-    QVERIFY(fake.isValid());
-    const QString log = makeFakeClaude(fake.path());
-    qputenv("PATH", (fake.path() + QStringLiteral("/bin")).toUtf8());
-
-    SettingsView dialog(nullptr);
-    QTRY_VERIFY_WITH_TIMEOUT(labelWithText(&dialog, QStringLiteral("Configurado")) != nullptr, 5000);
-
-    QPushButton* configure = buttonWithText(&dialog, QStringLiteral("Configurar agora"));
-    QVERIFY(configure);
-    QVERIFY(configure->isEnabled());
-    configure->click();
-
-    const QString expected = QStringLiteral("mcp add --scope user belka -- %1").arg(belkaMcpPath());
-    QTRY_VERIFY_WITH_TIMEOUT(readAll(log).split(QLatin1Char('\n')).contains(expected), 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(labelWithText(&dialog, QStringLiteral("Configurado")) != nullptr, 5000);
-}
-
-void TstMcpSetup::claudeMissingDisablesConfiguration()
-{
-    QTemporaryDir empty;
-    QVERIFY(empty.isValid());
-    qputenv("PATH", empty.path().toUtf8());
-
-    SettingsView dialog(nullptr);
-    QVERIFY(labelWithText(&dialog, QStringLiteral("Claude Code não encontrado")));
-    QPushButton* configure = buttonWithText(&dialog, QStringLiteral("Configurar agora"));
-    QVERIFY(configure);
-    QVERIFY(!configure->isEnabled());
+    const QString codex = mcp::agentSetupPromptText(plain, QStringLiteral("codex"));
+    QVERIFY(codex.contains(belkaMcpPath()));
+    QVERIFY(!codex.contains(QStringLiteral("report --status")));
 }
 
 void TstMcpSetup::screenshotsWhenRequested()
@@ -264,16 +213,10 @@ void TstMcpSetup::screenshotsWhenRequested()
     if (dir.isEmpty())
         QSKIP("BELKA_SCREENSHOT_DIR não definido");
 
-    QTemporaryDir fake;
-    QVERIFY(fake.isValid());
-    makeFakeClaude(fake.path());
-    qputenv("PATH", (fake.path() + QStringLiteral("/bin")).toUtf8());
-
     SettingsView dialog(nullptr);
     dialog.resize(640, 400);
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
-    QTRY_VERIFY_WITH_TIMEOUT(labelWithText(&dialog, QStringLiteral("Configurado")) != nullptr, 5000);
 
     QListWidget* sections = dialog.findChild<QListWidget*>();
     QVERIFY(sections);

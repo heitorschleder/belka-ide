@@ -30,6 +30,7 @@ public:
 
 signals:
     void backRequested();
+    void mcpPromptRequested(const QString& paneId);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -40,10 +41,9 @@ private:
     QWidget* buildServerPage();
     QWidget* buildAgentsPage();
     QWidget* buildClaudeTab(QWidget* parent);
-    void refreshClaudeStatus();
+    void refreshAgents();
     void refreshServerStatus();
     void refreshMcpStatus();
-    void addClaudeServer();
     void confirmShutdown();
     void refreshInstructions();
     QString instructionsPath() const;
@@ -59,9 +59,7 @@ private:
     QLabel* m_serverStatus = nullptr;
     QLabel* m_mcpLine = nullptr;
     QLabel* m_mcpMissing = nullptr;
-    QLabel* m_claudeStatus = nullptr;
-    QPushButton* m_configureClaude = nullptr;
-    QPlainTextEdit* m_claudeOutput = nullptr;
+    QWidget* m_agentRows = nullptr;
     QListWidget* m_sections = nullptr;
     QStackedWidget* m_pages = nullptr;
     QLabel* m_sectionTitle = nullptr;

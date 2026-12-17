@@ -40,7 +40,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
            "cols": 120, "rows": 40, "alive": true, "exitCode": null,
            "agent": "claude" | null, "status": "idle" | "working" | "blocked" | "done" | "unknown",
            "agentSession": "uuid" | null, "title": "texto da janela do terminal", "order": 0,
-           "canWriteGeneral": false }
+           "canWriteGeneral": false, "mcpConnected": false }
 ```
 
 - Ids são gerados pelo servidor (`s<n>`, `t<n>`) e nunca reaproveitados, mesmo depois de reiniciar (o contador fica no banco).
@@ -124,7 +124,9 @@ Decidido em 16/12/2026: um agente só fala com agentes do próprio space. É uma
   - `space.*`, `terminal.create`, `terminal.close`, `terminal.restart` e `server.shutdown` → `forbidden` (criar, fechar e encerrar é da pessoa, pela janela);
   - `agent.report` só vale para o próprio terminal.
 - Conexão sem `session.identify` (a janela) tem acesso total.
-- `belka-server report` manda `session.identify` com `BELKA_TERMINAL_TOKEN` antes do `agent.report`.
+- `session.identify` aceita `client` opcional: `"mcp"` (o `belka-mcp`), `"report"` (o `belka-server report`) ou `"ctl"`; ausente = desconhecido.
+- `belka-server report` manda `session.identify` com `BELKA_TERMINAL_TOKEN` (e `client: "report"`) antes do `agent.report`.
+- `mcpConnected` do `Terminal` (só em memória, não vai ao banco): `true` enquanto houver ao menos uma conexão identificada com `client: "mcp"` daquele terminal. Ao abrir a primeira, e ao fechar a última, o servidor emite `terminal.updated`. `report` e `ctl` não contam. Serve para a Belka saber se o agente já está ligado ao MCP (ver *Configurar MCP pelo agente*).
 - Exceção futura, se precisar: opção por space "pode falar com: X", desligada por padrão.
 - O MCP da V3 segue a mesma regra.
 
