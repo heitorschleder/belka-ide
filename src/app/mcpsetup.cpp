@@ -122,6 +122,17 @@ QString hooksSnippet()
 )");
 }
 
+QString serverExecutable()
+{
+    const QString appDir = QCoreApplication::applicationDirPath();
+    if (!qEnvironmentVariable("APPIMAGE").isEmpty() || backend::installed::runsFromInstall(appDir)) {
+        const QString fixed = backend::installed::executable(QStringLiteral("belka-server"));
+        if (!fixed.isEmpty())
+            return fixed;
+    }
+    return appDir + QStringLiteral("/belka-server");
+}
+
 QString agentSetupPromptText(const Launcher& launcher, const QString& agent)
 {
     QString command = QStringLiteral("o comando %1").arg(shellQuoted(launcher.program));
@@ -137,12 +148,14 @@ QString agentSetupPromptText(const Launcher& launcher, const QString& agent)
         "precisa ser reiniciada para carregar o servidor.")
                       .arg(command);
     if (agent == QLatin1String(kClaudeAgent)) {
+        const QString server = shellQuoted(serverExecutable());
         prompt += QStringLiteral(
             " Como este agente é o Claude Code, acrescente também em ~/.claude/settings.json, dentro de hooks, "
             "estas três entradas, somando às que já existirem e sem apagar nada; cada uma é um grupo "
             "{\"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]} na lista do evento. Notification: "
-            "belka-server report --status blocked. Stop: belka-server report --status done. UserPromptSubmit: "
-            "belka-server report --status working. Se alguma já existir, não duplique.");
+            "%1 report --status blocked. Stop: %1 report --status done. UserPromptSubmit: "
+            "%1 report --status working. Se alguma já existir, não duplique.")
+                      .arg(server);
     }
     return prompt;
 }

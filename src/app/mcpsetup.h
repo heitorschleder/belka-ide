@@ -18,6 +18,7 @@ QString claudeAddCommandText(const Launcher& launcher);
 QString codexSnippet(const Launcher& launcher);
 QString geminiSnippet(const Launcher& launcher);
 QString hooksSnippet();
+QString serverExecutable();
 QString agentSetupPromptText(const Launcher& launcher, const QString& agent);
 
 }

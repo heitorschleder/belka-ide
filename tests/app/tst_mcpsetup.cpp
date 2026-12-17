@@ -194,14 +194,17 @@ void TstMcpSetup::agentSetupPromptNamesPathAndClaudeHooks()
     const mcp::Launcher plain{belkaMcpPath(), {}};
     const QString claude = mcp::agentSetupPromptText(plain, QStringLiteral("claude"));
     QVERIFY(claude.contains(belkaMcpPath()));
-    QVERIFY(claude.contains(QStringLiteral("belka-server report --status blocked")));
-    QVERIFY(claude.contains(QStringLiteral("belka-server report --status done")));
-    QVERIFY(claude.contains(QStringLiteral("belka-server report --status working")));
+    const QString server = mcp::serverExecutable();
+    QVERIFY(server.endsWith(QStringLiteral("belka-server")));
+    QVERIFY(claude.contains(server + QStringLiteral(" report --status blocked")));
+    QVERIFY(claude.contains(server + QStringLiteral(" report --status done")));
+    QVERIFY(claude.contains(server + QStringLiteral(" report --status working")));
+    QVERIFY(!claude.contains(QStringLiteral(" belka-server report")));
     QVERIFY(!claude.contains(QStringLiteral("SessionStart")));
 
     const QString codex = mcp::agentSetupPromptText(plain, QStringLiteral("codex"));
     QVERIFY(codex.contains(belkaMcpPath()));
-    QVERIFY(!codex.contains(QStringLiteral("belka-server report")));
+    QVERIFY(!codex.contains(QStringLiteral("report --status")));
 }
 
 void TstMcpSetup::screenshotsWhenRequested()

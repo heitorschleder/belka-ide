@@ -1655,10 +1655,18 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
 
     d->mcpBar = new QWidget;
     d->mcpBar->setObjectName(QStringLiteral("mcpSetupBar"));
-    d->mcpBar->setStyleSheet(QStringLiteral("QWidget#mcpSetupBar { background: #2B2D30; border-top: 1px solid #393B40; } QLabel { color: #C8CCD4; }"));
+    d->mcpBar->setStyleSheet(QStringLiteral(
+        "QWidget#mcpSetupBar { background: #2B2D30; border-top: 1px solid #393B40; }"
+        "QLabel { color: #C8CCD4; }"
+        "QPushButton { background: #343B47; color: #C8CCD4; border: none; border-radius: 4px; padding: 4px 10px; }"
+        "QPushButton:hover { background: #4A5466; }"
+        "QPushButton#mcpSetupSend { background: %1; color: %2; font-weight: bold; }"
+        "QPushButton#mcpSetupSend:hover { background: %3; }"
+        "QPushButton#mcpSetupSend:disabled { background: #343B47; color: #7F8691; }")
+        .arg(theme::accent().name(), theme::accentText().name(), theme::accentHover().name()));
     auto* mcpLayout = new QHBoxLayout(d->mcpBar);
     mcpLayout->setContentsMargins(12, 6, 12, 6);
-    auto* mcpText = new QLabel(QStringLiteral("Configurar MCP pelo agente: o agente ainda não está ligado ao quadro e às atividades da Belka."));
+    auto* mcpText = new QLabel(QStringLiteral("Configurar MCP pelo agente: ainda não está ligado à Belka."));
     d->mcpSend = new QPushButton(QStringLiteral("Enviar ao agente"));
     d->mcpSend->setObjectName(QStringLiteral("mcpSetupSend"));
     d->mcpSend->setCursor(Qt::PointingHandCursor);
