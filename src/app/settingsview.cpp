@@ -7,11 +7,15 @@
 #include "app/island.h"
 #include "app/messagedialog.h"
 #include "app/mcpsetup.h"
+#include "app/serverrestart.h"
 #include "backend/agentbackend.h"
+#include "backend/belkabackend.h"
+#include "protocol/protocol.h"
 #include "herdr/herdrclient.h"
 #include "herdr/herdrtypes.h"
 
 #include <QButtonGroup>
+#include <QCoreApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -445,9 +449,36 @@ void SettingsView::showSection(int row)
     m_sections->setCurrentRow(std::clamp(row, 0, m_sections->count() - 1));
 }
 
+void SettingsView::refreshServerInfo()
+{
+    if (!m_serverVersion)
+        return;
+    const auto* belka = qobject_cast<const backend::BelkaBackend*>(m_backend);
+    m_serverWindow->setText(QCoreApplication::applicationVersion());
+    m_serverSocket->setText(protocol::defaultSocketPath());
+    m_restart->setVisible(belka != nullptr);
+    if (!belka || !belka->isConnected()) {
+        m_serverVersion->setText(QStringLiteral("—"));
+        m_serverLive->setText(QStringLiteral("—"));
+        m_restart->setEnabled(false);
+        return;
+    }
+
+    QString version = belka->serverVersion().isEmpty() ? QStringLiteral("desconhecida") : belka->serverVersion();
+    if (belka->outdated()) {
+        version += QStringLiteral(" <span style='color:#E5A23B'>\u25CF</span> anterior a esta janela");
+    }
+    m_serverVersion->setText(version);
+
+    const LiveTerminals live = liveTerminals(belka->snapshot());
+    m_serverLive->setText(QStringLiteral("%1 (%2 trabalhando)").arg(live.alive).arg(live.working));
+    m_restart->setEnabled(!belka->isRestarting());
+}
+
 void SettingsView::refresh()
 {
     refreshServerStatus();
+    refreshServerInfo();
     refreshMcpStatus();
     refreshAgents();
 
@@ -569,7 +600,47 @@ QWidget* SettingsView::buildServerPage()
 
     auto* grid = new CardGrid(page);
     root->addWidget(grid);
+
     auto* card = grid->addCard(false);
+    auto* info = new QGridLayout;
+    info->setHorizontalSpacing(14);
+    info->setVerticalSpacing(8);
+    const auto addInfoRow = [&](int row, const QString& key, QLabel*& value) {
+        auto* keyLabel = new QLabel(key, page);
+        keyLabel->setStyleSheet(QStringLiteral("color: #7F8691;"));
+        value = new QLabel(page);
+        value->setTextFormat(Qt::RichText);
+        value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        info->addWidget(keyLabel, row, 0);
+        info->addWidget(value, row, 1);
+    };
+    addInfoRow(0, QStringLiteral("Versão em execução"), m_serverVersion);
+    addInfoRow(1, QStringLiteral("Versão desta janela"), m_serverWindow);
+    addInfoRow(2, QStringLiteral("Terminais vivos"), m_serverLive);
+    addInfoRow(3, QStringLiteral("Socket"), m_serverSocket);
+    info->setColumnStretch(1, 1);
+    card->addLayout(info);
+
+    auto* restartRow = new QHBoxLayout;
+    m_restart = new QPushButton(QStringLiteral("Reiniciar servidor…"), page);
+    m_restart->setCursor(Qt::PointingHandCursor);
+    connect(m_restart, &QPushButton::clicked, this, [this] {
+        if (auto* belka = qobject_cast<backend::BelkaBackend*>(m_backend))
+            askRestartServer(this, belka);
+    });
+    restartRow->addWidget(m_restart);
+    auto* restartHint = new QLabel(QStringLiteral("Encerra os terminais abertos; os agentes podem ser retomados depois."), page);
+    restartHint->setStyleSheet(QStringLiteral("color: #7F8691;"));
+    restartRow->addWidget(restartHint);
+    restartRow->addStretch(1);
+    card->addLayout(restartRow);
+
+    if (auto* belka = qobject_cast<backend::BelkaBackend*>(m_backend)) {
+        connect(belka, &backend::BelkaBackend::serverStateChanged, this, [this] { refreshServerInfo(); });
+        connect(belka, &backend::AgentBackend::snapshotChanged, this, [this] { refreshServerInfo(); });
+    }
+    refreshServerInfo();
+
     auto* serverRow = new QHBoxLayout;
     m_importButton = new QPushButton(QStringLiteral("Importar do herdr…"), page);
     m_importButton->setCursor(Qt::PointingHandCursor);

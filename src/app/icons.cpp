@@ -45,6 +45,7 @@ const char* fileName(Icon which)
     case Icon::Trash: return "trash";
     case Icon::Board: return "board";
     case Icon::List: return "list";
+    case Icon::Restart: return "restart";
     }
     return "";
 }

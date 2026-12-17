@@ -22,6 +22,7 @@ add_library(belka_app STATIC
     activityview.h activityview.cpp
     agentinstructions.h agentinstructions.cpp
     messagedialog.h messagedialog.cpp
+    serverrestart.h serverrestart.cpp
     newspacedialog.h newspacedialog.cpp
 )
 target_include_directories(belka_app PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/app)

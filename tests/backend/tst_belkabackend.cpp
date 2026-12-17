@@ -506,6 +506,8 @@ void TstBelkaBackend::outdatedServerIsReportedOnceAndHintsUnknownMethods()
     QTRY_VERIFY(agentBackend.isConnected());
     QTRY_COMPARE(outdated.count(), 1);
     QVERIFY(outdated.first().first().toString().contains(QStringLiteral("versão anterior")));
+    QCOMPARE(agentBackend.serverVersion(), QStringLiteral("0.1.0"));
+    QVERIFY(agentBackend.outdated());
 
     QString listError;
     bool listed = false;
@@ -528,6 +530,7 @@ void TstBelkaBackend::restartServerReconnectsAfterShutdown()
     QSignalSpy shutdown(fixture.server.get(), &server::ControlServer::shutdownRequested);
 
     fixture.agentBackend->restartServer();
+    QVERIFY(fixture.agentBackend->isRestarting());
     QTRY_COMPARE(shutdown.count(), 1);
     fixture.server.reset();
     fixture.state.reset();
@@ -540,6 +543,8 @@ void TstBelkaBackend::restartServerReconnectsAfterShutdown()
     QVERIFY(fixture.server->start(fixture.socketPath, &error));
 
     QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QVERIFY(!fixture.agentBackend->isRestarting());
+    QVERIFY(!fixture.agentBackend->outdated());
     QCOMPARE(outdated.count(), 0);
 }
 

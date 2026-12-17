@@ -85,11 +85,12 @@ private:
     void showCounterMenu(herdr::AgentStatus status);
     void sendReview(const QString& paneId);
     QString agentName(const QString& paneId) const;
-    QString connectionText(bool connected) const;
+    QString connectionText() const;
+    void updateConnectionLabel();
+    void updateServerNotice();
 
     backend::AgentBackend* m_backend = nullptr;
     bool m_serverStarting = false;
-    bool m_outdatedAsked = false;
     git::WorktreeScanner* m_scanner = nullptr;
     QTimer* m_scanTimer = nullptr;
     QHash<QString, QList<protocol::AgentWorktree>> m_agentWorktrees;

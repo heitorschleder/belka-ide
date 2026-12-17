@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QColor>
+#include <QList>
 #include <QString>
 
 class QDialog;
@@ -13,6 +15,13 @@ enum class DialogTone {
     Danger,
 };
 
+struct ConfirmRow {
+    QString label;
+    QColor color;
+    QString status;
+    bool highlighted = false;
+};
+
 struct ConfirmRequest {
     QString title;
     QString text;
@@ -21,6 +30,9 @@ struct ConfirmRequest {
     QString confirmText;
     QString cancelText = QStringLiteral("Cancelar");
     DialogTone tone = DialogTone::Neutral;
+    QString listHeading;
+    QList<ConfirmRow> rows;
+    QString footnote;
 };
 
 QDialog* makeConfirmDialog(QWidget* parent, const ConfirmRequest& request);

@@ -48,6 +48,43 @@ QLabel* wrappedLabel(const QString& text)
     return label;
 }
 
+QWidget* rowWidget(const ConfirmRow& row)
+{
+    auto* line = new QWidget;
+    auto* layout = new QHBoxLayout(line);
+    layout->setContentsMargins(10, 4, 10, 4);
+    layout->setSpacing(8);
+
+    auto* dot = new QLabel(QStringLiteral("\u25CF"));
+    dot->setStyleSheet(QStringLiteral("color: %1;").arg(row.color.name()));
+    layout->addWidget(dot);
+
+    auto* name = new QLabel(row.label);
+    name->setTextFormat(Qt::PlainText);
+    layout->addWidget(name, 1);
+
+    auto* status = new QLabel(row.status);
+    status->setStyleSheet(row.highlighted ? QStringLiteral("color: #8FB2F7;")
+                                          : QStringLiteral("color: #7F8691; font-size: 12px;"));
+    layout->addWidget(status);
+    return line;
+}
+
+QWidget* rowsBox(const QList<ConfirmRow>& rows)
+{
+    auto* box = new QFrame;
+    box->setObjectName(QStringLiteral("confirmRows"));
+    box->setStyleSheet(QStringLiteral("QFrame#confirmRows { background: #232528; border: 1px solid #393B40;"
+                                      " border-radius: 6px; }"));
+    auto* layout = new QVBoxLayout(box);
+    layout->setContentsMargins(0, 4, 0, 4);
+    layout->setSpacing(0);
+    for (const ConfirmRow& row : rows) {
+        layout->addWidget(rowWidget(row));
+    }
+    return box;
+}
+
 }
 
 QDialog* makeConfirmDialog(QWidget* parent, const ConfirmRequest& request)
@@ -70,6 +107,15 @@ QDialog* makeConfirmDialog(QWidget* parent, const ConfirmRequest& request)
         auto* informative = wrappedLabel(request.informative);
         informative->setProperty("dim", true);
         texts->addWidget(informative);
+    }
+    if (!request.listHeading.isEmpty())
+        texts->addWidget(wrappedLabel(request.listHeading));
+    if (!request.rows.isEmpty())
+        texts->addWidget(rowsBox(request.rows));
+    if (!request.footnote.isEmpty()) {
+        auto* footnote = wrappedLabel(request.footnote);
+        footnote->setProperty("dim", true);
+        texts->addWidget(footnote);
     }
     body->addLayout(texts, 1);
     layout->addLayout(body);
