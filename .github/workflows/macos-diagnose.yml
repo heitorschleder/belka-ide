@@ -1,6 +1,8 @@
 name: macos-diagnose
 
 on:
+  push:
+    branches: ['diag/macos']
   workflow_dispatch:
 
 jobs:
