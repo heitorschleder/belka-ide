@@ -160,7 +160,7 @@ QList<StoredTerminal> Store::loadTerminals() const
     QList<StoredTerminal> terminals;
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.exec(QStringLiteral("SELECT id, space_id, name, cwd, command_json, agent, agent_session, ord, "
-                              "can_write_general FROM terminals ORDER BY ord, id"));
+                              "can_write_general, is_manager FROM terminals ORDER BY ord, id"));
     while (query.next()) {
         StoredTerminal stored;
         stored.terminal.id = query.value(0).toString();
@@ -173,6 +173,7 @@ QList<StoredTerminal> Store::loadTerminals() const
         stored.terminal.agentSession = query.value(6).toString();
         stored.terminal.order = query.value(7).toInt();
         stored.terminal.canWriteGeneral = query.value(8).toInt() != 0;
+        stored.terminal.manager = query.value(9).toInt() != 0;
         terminals.append(stored);
     }
     return terminals;
@@ -209,8 +210,8 @@ bool Store::saveTerminal(const StoredTerminal& stored)
     const protocol::Terminal& terminal = stored.terminal;
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral("INSERT OR REPLACE INTO terminals "
-                                 "(id, space_id, name, cwd, command_json, agent, agent_session, ord, can_write_general) "
-                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+                                 "(id, space_id, name, cwd, command_json, agent, agent_session, ord, can_write_general, is_manager) "
+                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     query.addBindValue(terminal.id);
     query.addBindValue(terminal.spaceId);
     query.addBindValue(terminal.name);
@@ -220,6 +221,7 @@ bool Store::saveTerminal(const StoredTerminal& stored)
     query.addBindValue(terminal.agentSession);
     query.addBindValue(terminal.order);
     query.addBindValue(terminal.canWriteGeneral ? 1 : 0);
+    query.addBindValue(terminal.manager ? 1 : 0);
     return query.exec();
 }
 
@@ -547,6 +549,9 @@ bool Store::createSchema()
         return false;
     }
     if (!addColumnIfMissing("terminals", "can_write_general", "INTEGER NOT NULL DEFAULT 0")) {
+        return false;
+    }
+    if (!addColumnIfMissing("terminals", "is_manager", "INTEGER NOT NULL DEFAULT 0")) {
         return false;
     }
     if (!addColumnIfMissing("notes", "queue_position", "INTEGER NOT NULL DEFAULT 0")) {

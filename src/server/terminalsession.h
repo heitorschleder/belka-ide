@@ -39,6 +39,8 @@ public:
     QString agent() const;
     protocol::Status status() const;
     QString foregroundCwd() const;
+    QString foregroundProcess() const;
+    bool shellInForeground() const;
 
 signals:
     void exited(int exitCode);

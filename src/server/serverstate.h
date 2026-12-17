@@ -87,6 +87,10 @@ public:
     Result<protocol::Note> reopenNote(const QString& noteId);
     Result<protocol::Note> undoNote(const QString& undoToken);
     Result<protocol::Terminal> setTerminalPermissions(const QString& terminalId, bool canWriteGeneral);
+    Result<protocol::Terminal> setTerminalManager(const QString& terminalId, bool manager);
+    Result<protocol::Terminal> startAgent(const QString& terminalId);
+    Result<Empty> stopAgent(const QString& terminalId);
+    Result<Empty> clearAgent(const QString& terminalId);
     QString noteBoard(const QString& noteId) const;
     QString undoBoard(const QString& undoToken) const;
     void setUndoWindowMs(int milliseconds);
@@ -148,6 +152,7 @@ private:
     };
 
     bool boardExists(const QString& boardId) const;
+    Result<Empty> typeIntoIdleAgent(const QString& terminalId, const QString& text);
     Result<QList<protocol::Note>> commitQueue(const QList<protocol::Note>& before, const QList<protocol::Note>& after,
                                               const QString& doneNoteId, const QString& doneBy = {});
     void forgetExpiredUndos();

@@ -41,6 +41,7 @@ struct Terminal {
     int order = 0;
     bool canWriteGeneral = false;
     bool mcpConnected = false;
+    bool manager = false;
 };
 
 inline constexpr auto kGeneralBoard = "general";

@@ -3,6 +3,8 @@
 #include <QLocalSocket>
 #include <QRegularExpression>
 
+#include <unistd.h>
+
 #include <utility>
 
 namespace belka::server {
@@ -145,6 +147,16 @@ QString TerminalSession::agent() const
 protocol::Status TerminalSession::status() const
 {
     return m_status;
+}
+
+QString TerminalSession::foregroundProcess() const
+{
+    return isRunning() ? foregroundProcessName(m_pty->masterFd()) : QString();
+}
+
+bool TerminalSession::shellInForeground() const
+{
+    return isRunning() && tcgetpgrp(m_pty->masterFd()) == m_pty->pid();
 }
 
 QString TerminalSession::foregroundCwd() const
