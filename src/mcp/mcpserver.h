@@ -51,6 +51,12 @@ private:
     void listAgents(QString* text, bool* isError) const;
     void readAgent(const QJsonObject& args, QString* text, bool* isError) const;
     void promptAgent(const QJsonObject& args, QString* text, bool* isError) const;
+    void openAgent(const QJsonObject& args, QString* text, bool* isError) const;
+    void startAgent(const QJsonObject& args, QString* text, bool* isError) const;
+    void stopAgent(const QJsonObject& args, QString* text, bool* isError) const;
+    void clearAgent(const QJsonObject& args, QString* text, bool* isError) const;
+    void managerAction(const QString& method, const QJsonObject& args, const QString& done, QString* text,
+                       bool* isError) const;
     QString noteLine(const protocol::Note& note, const Actors& actors) const;
     QString activityLine(const protocol::Activity& activity) const;
     QString worktreeLine(const protocol::AgentWorktree& worktree) const;

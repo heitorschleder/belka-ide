@@ -39,6 +39,7 @@ struct Agent {
     QString agentSession;
     bool canWriteGeneral = false;
     bool mcpConnected = false;
+    bool manager = false;
 };
 
 struct Snapshot {
