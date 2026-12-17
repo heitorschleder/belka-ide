@@ -738,7 +738,9 @@ bool ControlServer::attachTerminal(QLocalSocket* socket, const QJsonValue& id, c
     }
     send(socket, envelope(id, ok({{QStringLiteral("terminal"), protocol::toJson(terminal.value)}})));
 
-    const QByteArray pending = m_clients.take(socket).buffer;
+    const Client client = m_clients.take(socket);
+    releaseMcpClient(client);
+    const QByteArray pending = client.buffer;
     disconnect(socket, nullptr, this, nullptr);
     session->attach(socket, pending);
     return true;
@@ -746,15 +748,20 @@ bool ControlServer::attachTerminal(QLocalSocket* socket, const QJsonValue& id, c
 
 void ControlServer::dropClient(QLocalSocket* socket)
 {
-    const Client client = m_clients.take(socket);
-    if (client.scope.identified && client.kind == QLatin1String("mcp")) {
-        const int remaining = --m_mcpClients[client.scope.terminalId];
-        if (remaining <= 0) {
-            m_mcpClients.remove(client.scope.terminalId);
-            m_state->setMcpConnected(client.scope.terminalId, false);
-        }
-    }
+    releaseMcpClient(m_clients.take(socket));
     socket->deleteLater();
+}
+
+void ControlServer::releaseMcpClient(const Client& client)
+{
+    if (!client.scope.identified || client.kind != QLatin1String("mcp")) {
+        return;
+    }
+    const int remaining = --m_mcpClients[client.scope.terminalId];
+    if (remaining <= 0) {
+        m_mcpClients.remove(client.scope.terminalId);
+        m_state->setMcpConnected(client.scope.terminalId, false);
+    }
 }
 
 void ControlServer::send(QLocalSocket* socket, const QJsonObject& message)

@@ -716,6 +716,15 @@ void TstServer::mcpConnectedFollowsMcpClients()
     }
     QVERIFY(waitUntil([&] { return !mcpConnectedIn(control, agent.terminalId); }));
     QVERIFY(waitUntil([&] { return terminalUpdatedTo(control, agent.terminalId, false); }));
+
+    {
+        TestClient attaching(harness.socketPath);
+        QVERIFY(identifyAs(attaching, agent.token, QStringLiteral("mcp")).contains(QStringLiteral("result")));
+        QVERIFY(mcpConnectedIn(control, agent.terminalId));
+        QVERIFY(attaching.request(QStringLiteral("terminal.attach"), {{QStringLiteral("terminalId"), agent.terminalId}})
+                    .contains(QStringLiteral("result")));
+    }
+    QVERIFY(waitUntil([&] { return !mcpConnectedIn(control, agent.terminalId); }));
 }
 
 void TstServer::identifiedClientSeesOnlyItsSpace()
