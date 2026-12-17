@@ -594,7 +594,7 @@ Result<protocol::Note> ServerState::updateNote(const QString& noteId, const Note
 {
     using R = Result<protocol::Note>;
     std::optional<protocol::Note> current = m_store->loadNote(noteId);
-    if (!current) {
+    if (!current || !current->doneAt.isEmpty()) {
         return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
     }
     protocol::Note note = *current;
@@ -631,7 +631,7 @@ Result<protocol::Note> ServerState::moveNote(const QString& noteId, int x, int y
 {
     using R = Result<protocol::Note>;
     std::optional<protocol::Note> current = m_store->loadNote(noteId);
-    if (!current) {
+    if (!current || !current->doneAt.isEmpty()) {
         return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
     }
     protocol::Note note = *current;
@@ -807,6 +807,10 @@ Result<protocol::Note> ServerState::undoNote(const QString& undoToken)
     protocol::Note note = it->note;
     note.queuePosition = 0;
     m_undos.remove(undoToken);
+    const std::optional<protocol::Note> stored = m_store->loadNote(note.id);
+    if (stored && stored->doneAt.isEmpty()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("desfazer vencido ou inexistente"));
+    }
     if (!m_store->saveNote(note)) {
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
     }
