@@ -37,7 +37,7 @@ QJsonObject noteObject(const QString& id, const QString& boardId, const QString&
 }
 
 QJsonObject agentTerminalObject(const QString& id, const QString& name, const QString& spaceId, protocol::Status status,
-                                const QString& agent, bool alive)
+                                const QString& agent, bool alive, bool manager = false)
 {
     protocol::Terminal terminal;
     terminal.id = id;
@@ -46,6 +46,7 @@ QJsonObject agentTerminalObject(const QString& id, const QString& name, const QS
     terminal.status = status;
     terminal.agent = agent;
     terminal.alive = alive;
+    terminal.manager = manager;
     return protocol::toJson(terminal);
 }
 
@@ -158,6 +159,8 @@ private:
                                                             protocol::Status::Working, {}, true),
                                         agentTerminalObject(QStringLiteral("t12"), QStringLiteral("agent-belka-bloqueado"), QStringLiteral("s1"),
                                                             protocol::Status::Blocked, QStringLiteral("claude"), false),
+                                        agentTerminalObject(QStringLiteral("t30"), QStringLiteral("agent-belka-manager"), QStringLiteral("s1"),
+                                                            protocol::Status::Idle, QStringLiteral("claude"), true, true),
                                         agentTerminalObject(QStringLiteral("t8"), QStringLiteral("agent-outro"), QStringLiteral("s2"),
                                                             protocol::Status::Idle, QStringLiteral("claude"), true)}}});
         }
@@ -234,6 +237,27 @@ private:
         if (method == QLatin1String("worktree.clear")) {
             return resultReply(id, {{QStringLiteral("worktrees"), QJsonArray()}});
         }
+        if (method == QLatin1String("terminal.create")) {
+            protocol::Terminal created;
+            created.id = QStringLiteral("t20");
+            created.spaceId = params.value(QStringLiteral("spaceId")).toString();
+            created.name = params.value(QStringLiteral("name")).toString();
+            return resultReply(id, protocol::toJson(created));
+        }
+        if (method == QLatin1String("agent.start") || method == QLatin1String("agent.stop")
+            || method == QLatin1String("agent.clear")) {
+            const QString terminalId = params.value(QStringLiteral("terminalId")).toString();
+            if (terminalId == QLatin1String("t3")) {
+                return errorReply(id, QStringLiteral("forbidden"), QStringLiteral("só o manager do space pode fazer isso"));
+            }
+            if (method != QLatin1String("agent.start") && terminalId == QLatin1String("t7")) {
+                return errorReply(id, QStringLiteral("agent_busy"), QStringLiteral("o agente está trabalhando"));
+            }
+            if (method != QLatin1String("agent.start") && terminalId == QLatin1String("t12")) {
+                return errorReply(id, QStringLiteral("agent_blocked"), QStringLiteral("agente aguardando confirmação"));
+            }
+            return resultReply(id, {});
+        }
         return errorReply(id, QStringLiteral("bad_request"), QStringLiteral("método desconhecido"));
     }
 };
@@ -305,7 +329,8 @@ private slots:
         QVERIFY(instructions.contains(QStringLiteral("set_worktree")));
         QVERIFY(instructions.contains(QStringLiteral("clear_worktree")));
         QVERIFY(instructions.size() < 2500);
-        for (const char* keyword : {"SendMessage", "FIM", "/clear", "list_agents", "read_agent", "prompt_agent", "diálogo"}) {
+        for (const char* keyword : {"SendMessage", "FIM", "/clear", "list_agents", "read_agent", "prompt_agent", "open_agent",
+                                    "stop_agent", "clear_agent", "diálogo"}) {
             QVERIFY2(instructions.contains(QString::fromUtf8(keyword)), keyword);
         }
 
@@ -324,7 +349,9 @@ private slots:
                                       QStringLiteral("start_activity"), QStringLiteral("done_activity"),
                                       QStringLiteral("set_worktree"), QStringLiteral("clear_worktree"),
                                       QStringLiteral("list_worktrees"), QStringLiteral("list_agents"),
-                                      QStringLiteral("read_agent"), QStringLiteral("prompt_agent")}));
+                                      QStringLiteral("read_agent"), QStringLiteral("prompt_agent"),
+                                      QStringLiteral("open_agent"), QStringLiteral("start_agent"),
+                                      QStringLiteral("stop_agent"), QStringLiteral("clear_agent")}));
     }
 
     void listAgentsShowsOnlyOwnSpaceAndMarksSelf()
@@ -338,6 +365,7 @@ private slots:
             QStringLiteral("agent-belka-worker1 (você) · ocioso · claude · vivo"),
             QStringLiteral("agent-belka-worker2 · trabalhando · — · vivo"),
             QStringLiteral("agent-belka-bloqueado · bloqueado · claude · parado"),
+            QStringLiteral("agent-belka-manager (manager) · ocioso · claude · vivo"),
         }));
     }
 
@@ -378,6 +406,52 @@ private slots:
         const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
         QVERIFY(result.value(QStringLiteral("isError")).toBool());
         QVERIFY(resultText(result).contains(QStringLiteral("diálogo de permissão")));
+    }
+
+    void openAgentCreatesTerminalInOwnSpace()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("open_agent"), {{QStringLiteral("name"), QStringLiteral("agent-belka-worker3")}}),
+        }, kToken);
+        const QJsonObject params = findRequest(QStringLiteral("terminal.create")).value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("spaceId")).toString(), QStringLiteral("s1"));
+        QCOMPARE(params.value(QStringLiteral("name")).toString(), QStringLiteral("agent-belka-worker3"));
+        QVERIFY(!params.contains(QStringLiteral("command")));
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("Agente aberto: agent-belka-worker3."));
+    }
+
+    void openAgentRefusesDuplicateNameWithoutCreating()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("open_agent"), {{QStringLiteral("name"), QStringLiteral("agent-belka-worker2")}}),
+        }, kToken);
+        const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(result.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(result), QStringLiteral("Já existe um terminal com o nome agent-belka-worker2 neste space."));
+        QVERIFY(findRequest(QStringLiteral("terminal.create")).isEmpty());
+    }
+
+    void managerToolsSendTheirMethodsAndShowServerRefusals()
+    {
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("start_agent"), {{QStringLiteral("name"), QStringLiteral("agent-belka-worker2")}}),
+            toolCall(2, QStringLiteral("stop_agent"), {{QStringLiteral("name"), QStringLiteral("agent-belka-worker2")}}),
+            toolCall(3, QStringLiteral("clear_agent"), {{QStringLiteral("name"), QStringLiteral("agent-belka-bloqueado")}}),
+            toolCall(4, QStringLiteral("start_agent"), {{QStringLiteral("name"), QStringLiteral("agent-belka-worker1")}}),
+        }, kToken);
+        const QJsonObject started = run.replyFor(1).value(QStringLiteral("result")).toObject();
+        QVERIFY(!started.value(QStringLiteral("isError")).toBool());
+        QCOMPARE(resultText(started), QStringLiteral("Agente ligado: agent-belka-worker2."));
+        const QJsonObject params = findRequest(QStringLiteral("agent.start")).value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("terminalId")).toString(), QStringLiteral("t7"));
+
+        QCOMPARE(resultText(run.replyFor(2).value(QStringLiteral("result")).toObject()),
+                 QStringLiteral("O agente está trabalhando: espere ele terminar."));
+        QVERIFY(resultText(run.replyFor(3).value(QStringLiteral("result")).toObject()).contains(QStringLiteral("diálogo de permissão")));
+        QCOMPARE(resultText(run.replyFor(4).value(QStringLiteral("result")).toObject()),
+                 QStringLiteral("só o manager do space pode fazer isso"));
     }
 
     void agentOfAnotherSpaceIsNotFoundAndNotContacted()
