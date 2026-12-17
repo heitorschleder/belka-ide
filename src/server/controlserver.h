@@ -38,6 +38,7 @@ private:
     struct Client {
         QByteArray buffer;
         bool subscribed = false;
+        QString kind;
         ClientScope scope;
     };
 
@@ -54,6 +55,7 @@ private:
     QLocalServer m_server;
     std::unique_ptr<QLockFile> m_lock;
     QHash<QLocalSocket*, Client> m_clients;
+    QHash<QString, int> m_mcpClients;
 };
 
 }

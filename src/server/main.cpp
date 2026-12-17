@@ -76,7 +76,7 @@ int runReport(const QStringList& arguments)
     QJsonObject reply;
     QString error = requestOver(socket, {{QStringLiteral("id"), 1},
                                          {QStringLiteral("method"), QStringLiteral("session.identify")},
-                                         {QStringLiteral("params"), QJsonObject {{QStringLiteral("token"), token}}}},
+                                         {QStringLiteral("params"), QJsonObject {{QStringLiteral("token"), token}, {QStringLiteral("client"), QStringLiteral("report")}}}},
                                 &reply);
     if (!error.isEmpty()) {
         return printError(error);

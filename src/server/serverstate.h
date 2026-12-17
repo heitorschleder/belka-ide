@@ -111,6 +111,7 @@ public:
     TerminalSession* liveSession(const QString& terminalId) const;
 
     void shutdown();
+    void setMcpConnected(const QString& terminalId, bool connected);
 
 signals:
     void spaceCreated(const QJsonObject& data);

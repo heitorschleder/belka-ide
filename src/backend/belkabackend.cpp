@@ -196,6 +196,7 @@ herdr::Snapshot toHerdr(const protocol::Snapshot& state)
         agent.status = herdr::agentStatusFromString(protocol::statusToString(terminal.status));
         agent.alive = terminal.alive;
         agent.agentSession = terminal.agentSession;
+        agent.mcpConnected = terminal.mcpConnected;
         agent.canWriteGeneral = terminal.canWriteGeneral;
         snapshot.agents.append(agent);
     }
