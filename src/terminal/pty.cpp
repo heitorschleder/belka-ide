@@ -152,12 +152,13 @@ Pty::~Pty()
     if (d->running) {
         ::kill(-d->pid, SIGKILL);
         ::kill(d->pid, SIGKILL);
-        if (!waitBriefly(d->pid)) {
-            reapInBackground(d->pid);
-        }
     }
     if (d->masterFd >= 0) {
         ::close(d->masterFd);
+        d->masterFd = -1;
+    }
+    if (d->running && !waitBriefly(d->pid)) {
+        reapInBackground(d->pid);
     }
 }
 
