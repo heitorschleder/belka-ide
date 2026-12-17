@@ -63,12 +63,46 @@ private slots:
     void closeButtonEmitsCloseRequested();
     void maximizeButtonEmitsMaximizeToggled();
     void branchIsHiddenWhenEmpty();
+    void serverNoticeShowsOnlyWhenSet();
+    void serverNoticeIgnoresClicksWhileBusy();
     void appButtonUsesLargeLogo();
     void resizerLeavesCursorAloneInCenter();
     void resizerShowsResizeCursorOnEdge();
     void resizerSurvivesDestruction();
     void grabForReview();
 };
+
+void TstTopBar::serverNoticeShowsOnlyWhenSet()
+{
+    TopBar bar;
+    QToolButton* notice = bar.findChild<QToolButton*>(QStringLiteral("ServerNotice"));
+    QVERIFY(notice);
+    QVERIFY(notice->isHidden());
+
+    bar.setServerNotice(QStringLiteral("Servidor 0.1.1 · reiniciar para 0.2.0"));
+    QVERIFY(!notice->isHidden());
+    QCOMPARE(notice->text(), QStringLiteral("Servidor 0.1.1 · reiniciar para 0.2.0"));
+
+    bar.setServerNotice(QString());
+    QVERIFY(notice->isHidden());
+}
+
+void TstTopBar::serverNoticeIgnoresClicksWhileBusy()
+{
+    TopBar bar;
+    QToolButton* notice = bar.findChild<QToolButton*>(QStringLiteral("ServerNotice"));
+    QVERIFY(notice);
+    QSignalSpy clicks(&bar, &TopBar::serverNoticeClicked);
+
+    bar.setServerNotice(QStringLiteral("Reiniciando servidor…"), true);
+    QVERIFY(!notice->isHidden());
+    notice->click();
+    QCOMPARE(clicks.count(), 0);
+
+    bar.setServerNotice(QStringLiteral("Servidor 0.1.1 · reiniciar para 0.2.0"));
+    notice->click();
+    QCOMPARE(clicks.count(), 1);
+}
 
 void TstTopBar::countersShowNumbers()
 {

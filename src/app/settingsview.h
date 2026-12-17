@@ -43,6 +43,7 @@ private:
     QWidget* buildClaudeTab(QWidget* parent);
     void refreshAgents();
     void refreshServerStatus();
+    void refreshServerInfo();
     void refreshMcpStatus();
     void confirmShutdown();
     void refreshInstructions();
@@ -56,6 +57,11 @@ private:
     backend::AgentBackend* m_backend = nullptr;
     QPushButton* m_shutdown = nullptr;
     QPushButton* m_importButton = nullptr;
+    QPushButton* m_restart = nullptr;
+    QLabel* m_serverVersion = nullptr;
+    QLabel* m_serverWindow = nullptr;
+    QLabel* m_serverLive = nullptr;
+    QLabel* m_serverSocket = nullptr;
     QLabel* m_serverStatus = nullptr;
     QLabel* m_mcpLine = nullptr;
     QLabel* m_mcpMissing = nullptr;

@@ -17,6 +17,7 @@
 #include "namedialog.h"
 #include "newagentdialog.h"
 #include "spaceconfigdialog.h"
+#include "serverrestart.h"
 #include "theme/theme.h"
 
 #include "app/mcpsetup.h"
@@ -29,6 +30,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QCursor>
 #include <QDialog>
 #include <QDir>
@@ -221,19 +223,58 @@ void MainWindow::showTool(Tool tool)
     }
 }
 
-QString MainWindow::connectionText(bool connected) const
+QString MainWindow::connectionText() const
 {
-    if (connected)
+    const auto* belka = qobject_cast<const backend::BelkaBackend*>(m_backend);
+    if (belka && belka->isRestarting())
+        return QStringLiteral("reconectando ao belka-server…");
+    if (!m_backend->isConnected())
+        return m_serverStarting ? QStringLiteral("servidor Belka · iniciando…")
+                                : QStringLiteral("servidor Belka · desconectado");
+    if (!belka)
         return QStringLiteral("servidor Belka · conectado");
-    return m_serverStarting ? QStringLiteral("servidor Belka · iniciando…")
-                            : QStringLiteral("servidor Belka · desconectado");
+    QString text = belka->serverVersion().isEmpty()
+        ? QStringLiteral("belka-server conectado")
+        : QStringLiteral("belka-server %1 conectado").arg(belka->serverVersion());
+    if (belka->outdated()) {
+        const QString running = belka->serverVersion().isEmpty() ? QStringLiteral("anterior") : belka->serverVersion();
+        text += QStringLiteral(" <span style='color:#E5A23B'>· servidor %1 · janela %2</span>")
+                    .arg(running, QCoreApplication::applicationVersion());
+    }
+    return text;
+}
+
+void MainWindow::updateConnectionLabel()
+{
+    m_connectionLabel->setText(connectionText());
+}
+
+void MainWindow::updateServerNotice()
+{
+    auto* belka = qobject_cast<backend::BelkaBackend*>(m_backend);
+    if (!belka)
+        return;
+    const ServerNotice notice = serverNotice(belka->isConnected(), belka->isRestarting(), belka->outdated(),
+                                             belka->serverVersion(), QCoreApplication::applicationVersion());
+    m_topBar->setServerNotice(notice.text, notice.busy);
 }
 
 void MainWindow::connectBackend()
 {
-    connect(m_backend, &backend::AgentBackend::connectedChanged, this, [this](bool connected) {
+    connect(m_backend, &backend::AgentBackend::connectedChanged, this, [this](bool) {
         m_serverStarting = false;
-        m_connectionLabel->setText(connectionText(connected));
+        updateConnectionLabel();
+        updateServerNotice();
+    });
+    if (auto* belka = qobject_cast<backend::BelkaBackend*>(m_backend)) {
+        connect(belka, &backend::BelkaBackend::serverStateChanged, this, [this] {
+            updateConnectionLabel();
+            updateServerNotice();
+        });
+    }
+    connect(m_topBar, &TopBar::serverNoticeClicked, this, [this] {
+        if (auto* belka = qobject_cast<backend::BelkaBackend*>(m_backend))
+            askRestartServer(this, belka);
     });
     connect(m_backend, &backend::AgentBackend::snapshotChanged, this, &MainWindow::onSnapshotChanged);
     connect(m_backend, &backend::AgentBackend::agentStatusChanged, this,
@@ -243,25 +284,12 @@ void MainWindow::connectBackend()
             });
     connect(m_backend, &backend::AgentBackend::errorOccurred, this, [this](const QString& message) {
         m_serverStarting = false;
-        m_connectionLabel->setText(connectionText(m_backend->isConnected()));
+        updateConnectionLabel();
         showStatus(m_backend->name() + QStringLiteral(": ") + message, kStatusMessageMs);
     });
 
     connect(m_backend, &backend::AgentBackend::serverOutdated, this, [this](const QString& detail) {
         showStatus(detail, kStatusMessageMs);
-        auto* belka = qobject_cast<backend::BelkaBackend*>(m_backend);
-        if (!belka || m_outdatedAsked)
-            return;
-        m_outdatedAsked = true;
-        ConfirmRequest request;
-        request.title = QStringLiteral("Servidor desatualizado");
-        request.text = QStringLiteral("O belka-server em execução é de uma versão anterior. Reinicie o servidor para usar as novidades.");
-        request.informative = QStringLiteral("Reiniciar encerra os terminais abertos; os agentes podem ser retomados depois.");
-        request.confirmText = QStringLiteral("Reiniciar servidor");
-        request.cancelText = QStringLiteral("Agora não");
-        request.tone = DialogTone::Warning;
-        if (askConfirmation(this, request))
-            belka->restartServer();
     });
 
     connect(m_scanner, &git::WorktreeScanner::finished, this, &MainWindow::onScanFinished);
@@ -972,7 +1000,9 @@ void MainWindow::showAbout()
 
 void MainWindow::buildStatusBar()
 {
-    m_connectionLabel = new QLabel(connectionText(false));
+    m_connectionLabel = new QLabel;
+    m_connectionLabel->setTextFormat(Qt::RichText);
+    m_connectionLabel->setText(connectionText());
     m_messageLabel = new QLabel;
     m_messageLabel->setObjectName(QStringLiteral("statusMessage"));
     m_agentsLabel = new QLabel;
