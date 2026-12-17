@@ -16,6 +16,7 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QWheelEvent>
+#include <QWidget>
 
 using belka::terminal::TerminalWidget;
 
@@ -174,6 +175,7 @@ private slots:
     void dragShowsCopiedToast();
     void multiLineSelectionCountsLines();
     void copiedToastHidesAfterDelay();
+    void startedWidgetFitsShownArea();
     void clickWithoutSelectionShowsNoToast();
     void doubleClickCopiesWord();
     void urlWithTrailingPunctuation();
@@ -834,6 +836,21 @@ void TstTerminalWidget::multiLineSelectionCountsLines()
     QCOMPARE(toast->text(), QStringLiteral("Texto copiado no clipboard (3 linhas)"));
     QCOMPARE(copies.count(), 1);
     QCOMPARE(copies.first().at(1).toInt(), 3);
+}
+
+void TstTerminalWidget::startedWidgetFitsShownArea()
+{
+    QWidget host;
+    host.resize(800, 480);
+    auto* widget = new TerminalWidget(&host);
+    widget->setGeometry(0, 0, 800, 480);
+    QVERIFY(widget->start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("exec sleep 5")},
+                          QString()));
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+    QTRY_VERIFY_WITH_TIMEOUT(widget->gridSize().width() > 80, 3000);
+    QCOMPARE(widget->gridSize().height() > 24, true);
+    widget->terminate();
 }
 
 void TstTerminalWidget::copiedToastHidesAfterDelay()

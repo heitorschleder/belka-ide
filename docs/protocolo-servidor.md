@@ -107,6 +107,8 @@ Ao anexar, o servidor manda bytes que, aplicados num terminal limpo do mesmo tam
 2. As últimas até 1000 linhas do scrollback, depois as linhas da tela, cada célula com SGR de cor (256 cores ou RGB) e atributos (negrito, itálico, sublinhado, inverso) só quando mudam; `\r\n` entre linhas.
 3. Posição do cursor (`ESC[<row>;<col>H`), visibilidade (`ESC[?25h`/`l`) e modos que o programa ativou e que importam para a janela: teclado de aplicação (`ESC[?1h`), colar entre colchetes (`ESC[?2004h`), relato de mouse (`ESC[?1000h`/`1002h`/`1006h`).
 
+Depois de cada `terminal.resize`, o servidor manda o mesmo redesenho a todos os clientes anexados, no tamanho novo. Sem isso, a janela fica com a tela antiga, na grade antiga, e o que o programa desenha depois cai no lugar errado.
+
 ## Pastas de worktree do space
 
 A janela não descobre mais worktrees sozinha: a aba Git lista só as worktrees que os agentes informam pelo `set_worktree` (ver *Worktrees dos agentes* e `docs/plano-worktree-mcp.md`). `Space.worktreePatterns` continua guardado no servidor e editável pelo `space.configure` e pela tela de configuração do space, mas hoje não é usado para listar worktrees.

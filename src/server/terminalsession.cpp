@@ -82,6 +82,10 @@ void TerminalSession::resize(QSize cells)
 {
     m_screen.resize(cells);
     m_pty->resize(cells);
+    const QByteArray repaint = m_screen.redraw();
+    for (QLocalSocket* client : std::as_const(m_clients)) {
+        client->write(repaint);
+    }
 }
 
 void TerminalSession::terminate()
