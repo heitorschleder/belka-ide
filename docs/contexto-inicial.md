@@ -72,7 +72,7 @@ Referência navegável: o protótipo em `docs/prototipo/` (ver *Referências*).
 
 ## Identidade visual
 
-**Logo 1, Clássico (ícone do app):** cachorrinha de frente, creme com orelhas e mancha num olho em caramelo, dentro de um capacete de vidro escuro com reflexo branco e gola azul, sobre quadrado arredondado escuro. É o que continua legível em 16 a 48 px. Arquivo: `assets/logo-classico.svg`.
+**Logo 1, Clássico (ícone do app):** cachorrinha de frente, creme com orelhas e mancha num olho em caramelo, dentro de um capacete de vidro escuro com reflexo branco e gola azul, sem fundo, com uma borda escura fina para marcar em barras claras: o capacete ocupa o ícone todo (decidido em 17/12/2026). É o que continua legível em 16 a 48 px. Arquivo: `assets/logo-classico.svg`.
 
 **Logo 5, Órbita (vitrine):** a mesma cachorrinha de capacete, atravessada por um anel de órbita amarelo, com um Sputnik de quatro antenas e estrelas, sobre azul-noite. Só funciona grande: em ícone pequeno o anel e o Sputnik somem. Arquivo: `assets/logo-orbita.svg`.
 
