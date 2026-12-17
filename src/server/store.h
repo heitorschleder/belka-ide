@@ -37,8 +37,10 @@ public:
     bool deleteTerminal(const QString& terminalId);
 
     QList<protocol::Note> loadNotes(const QString& boardId) const;
+    QList<protocol::Note> loadDoneNotes(const QString& boardId) const;
     std::optional<protocol::Note> loadNote(const QString& noteId) const;
     bool saveNote(const protocol::Note& note);
+    bool markNoteDone(const QString& noteId, const QString& doneAt, const QString& doneBy);
     bool deleteNote(const QString& noteId);
     bool deleteNotesOfBoard(const QString& boardId);
 
@@ -64,6 +66,7 @@ private:
     bool open(const QString& path);
     bool createSchema();
     bool addColumnIfMissing(const QString& table, const QString& column, const QString& definition);
+    QList<protocol::Note> loadNotesByDoneState(const QString& boardId, bool done) const;
 
     QString m_connectionName;
     QString m_error;

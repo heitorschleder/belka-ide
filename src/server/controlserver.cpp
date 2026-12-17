@@ -135,7 +135,8 @@ QString noteDenial(const ServerState& state, const ClientScope& scope, const QSt
                    const QJsonObject& params)
 {
     const QString denied = QStringLiteral("fora do quadro deste terminal");
-    if (method == QLatin1String("note.list") || method == QLatin1String("note.create")) {
+    if (method == QLatin1String("note.list") || method == QLatin1String("note.listDone")
+        || method == QLatin1String("note.create")) {
         return boardAllowed(state, scope, text(params, QStringLiteral("boardId"))) ? QString() : denied;
     }
     const QString board = method == QLatin1String("note.undo")
@@ -410,6 +411,12 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
     const QString author = scope.identified ? scope.terminalId : QStringLiteral("user");
     if (method == QLatin1String("note.list")) {
         return mapped(state.listNotes(text(params, QStringLiteral("boardId"))), notesObject);
+    }
+    if (method == QLatin1String("note.listDone")) {
+        return mapped(state.listDoneNotes(text(params, QStringLiteral("boardId"))), notesObject);
+    }
+    if (method == QLatin1String("note.reopen")) {
+        return mapped(state.reopenNote(text(params, QStringLiteral("noteId"))), noteObject);
     }
     if (method == QLatin1String("note.create")) {
         protocol::Note draft = draftFromParams(params, author);

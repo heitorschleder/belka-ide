@@ -2,6 +2,7 @@
 
 #include "backend/agentbackend.h"
 #include "noteitem.h"
+#include "app/dialogframe.h"
 #include "theme/theme.h"
 
 #include <QAbstractButton>
@@ -10,6 +11,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDialog>
 #include <QEvent>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
@@ -33,6 +35,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 namespace belka::app {
 
@@ -47,8 +50,10 @@ constexpr int kPanelHandleWidth = 6;
 constexpr const char* kPanelWidthKey = "board/panelWidth";
 constexpr int kUndoMs = 10000;
 constexpr int kToastMs = 6000;
+constexpr int kSaveDelayMs = 1500;
 constexpr int kDotSpacing = 24;
 constexpr int kChipsHeight = 30;
+constexpr int kChipsMinWidth = 180;
 constexpr int kStripMargin = 12;
 constexpr int kStripScrollAllowance = 10;
 constexpr const char* kUserAuthor = "user";
@@ -212,6 +217,13 @@ QString boardStyleSheet()
         #noteDoneButton { background: #2E5B3A; color: #FFFFFF; border: none; border-radius: 4px; padding: 6px 14px;
                           font-weight: bold; }
         #noteDoneButton:hover { background: #3A7049; }
+        QLabel#saveStatus { color: #7F8691; font-size: 11.5px; }
+        QLabel#saveStatus[error="true"] { color: #E06C6C; }
+        #doneListButton { background: transparent; color: #7F8691; border: none; padding: 5px 4px; }
+        #doneListButton:hover { color: #C8CCD4; }
+        QFrame#doneRow { background: #23252A; border: 1px solid #393B40; border-radius: 6px; }
+        QLabel#doneTitle { color: #DFE1E5; font-weight: bold; }
+        QLabel#doneMeta { color: #7F8691; font-size: 11.5px; }
         QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
         QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }
         QScrollBar::handle:vertical { background: #4A4D52; border-radius: 4px; min-height: 24px; }
@@ -298,6 +310,15 @@ struct BoardView::Private {
     bool queueHover = false;
     QLabel* queueLabel = nullptr;
     QPushButton* dequeueButton = nullptr;
+
+    QLabel* saveStatus = nullptr;
+    QTimer* saveTimer = nullptr;
+    QString lastSaved;
+    int savesInFlight = 0;
+    QString freshNoteId;
+    bool closeWatched = false;
+    QPushButton* doneListButton = nullptr;
+    QList<protocol::Note> doneNotes;
 };
 
 BoardView::BoardView(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
@@ -316,6 +337,11 @@ BoardView::BoardView(QWidget* parent) : QWidget(parent), d(std::make_unique<Priv
         d->toast->setVisible(false);
         updateFooter();
     });
+
+    d->saveTimer = new QTimer(this);
+    d->saveTimer->setSingleShot(true);
+    d->saveTimer->setInterval(kSaveDelayMs);
+    connect(d->saveTimer, &QTimer::timeout, this, [this] { commitPanel(); });
 
     setUnsupported(false);
     closePanel();
@@ -348,7 +374,7 @@ void BoardView::buildUi()
 
     d->boardBox = new QComboBox;
     d->boardBox->setObjectName(QStringLiteral("boardSelect"));
-    d->boardBox->setMinimumWidth(140);
+    d->boardBox->setMinimumWidth(120);
     barLayout->addWidget(d->boardBox);
     connect(d->boardBox, &QComboBox::currentIndexChanged, this, [this](int) {
         const QString id = d->boardBox->currentData().toString();
@@ -364,7 +390,8 @@ void BoardView::buildUi()
     d->chipsScroll->setObjectName(QStringLiteral("chipsScroll"));
     d->chipsScroll->setWidgetResizable(true);
     d->chipsScroll->setFrameShape(QFrame::NoFrame);
-    d->chipsScroll->setFixedHeight(kChipsHeight);
+    d->chipsScroll->setFixedHeight(kChipsHeight + kStripScrollAllowance);
+    d->chipsScroll->setMinimumWidth(kChipsMinWidth);
     d->chipsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     d->chipsScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     d->chips = new QWidget;
@@ -391,12 +418,18 @@ void BoardView::buildUi()
     d->search->setObjectName(QStringLiteral("boardSearch"));
     d->search->setPlaceholderText(QStringLiteral("Buscar"));
     d->search->setClearButtonEnabled(true);
-    d->search->setMinimumWidth(140);
+    d->search->setMinimumWidth(120);
     barLayout->addWidget(d->search);
     connect(d->search, &QLineEdit::textChanged, this, [this](const QString& text) {
         d->filterText = text.trimmed();
         applyFilters();
     });
+
+    d->doneListButton = new QPushButton(QStringLiteral("Concluídos (0)"));
+    d->doneListButton->setObjectName(QStringLiteral("doneListButton"));
+    d->doneListButton->setCursor(Qt::PointingHandCursor);
+    barLayout->addWidget(d->doneListButton);
+    connect(d->doneListButton, &QPushButton::clicked, this, [this] { showDoneList(); });
 
     d->organizeButton = new QPushButton(QStringLiteral("Organizar"));
     d->organizeButton->setObjectName(QStringLiteral("organizeNotes"));
@@ -580,6 +613,8 @@ void BoardView::buildPanel()
     d->bodyEdit->setMinimumHeight(110);
     d->bodyEdit->installEventFilter(this);
     layout->addWidget(d->bodyEdit, 1);
+    connect(d->titleEdit, &QLineEdit::textChanged, this, [this] { onPanelEdited(); });
+    connect(d->bodyEdit, &QPlainTextEdit::textChanged, this, [this] { onPanelEdited(); });
 
     addLabel(QStringLiteral("Cor"));
     auto* colorRow = new QHBoxLayout;
@@ -684,6 +719,10 @@ void BoardView::buildPanel()
     d->authorLabel = new QLabel;
     d->authorLabel->setObjectName(QStringLiteral("noteAuthor"));
     layout->addWidget(d->authorLabel);
+    d->saveStatus = new QLabel;
+    d->saveStatus->setObjectName(QStringLiteral("saveStatus"));
+    d->saveStatus->hide();
+    layout->addWidget(d->saveStatus);
     d->doneButton = new QPushButton(QStringLiteral("Concluir"));
     d->doneButton->setObjectName(QStringLiteral("noteDoneButton"));
     d->doneButton->setToolTip(QStringLiteral("Marca como feito e tira o post-it do quadro"));
@@ -757,8 +796,14 @@ void BoardView::selectSpace(const QString& workspaceId)
 void BoardView::setActive(bool active)
 {
     d->active = active;
-    if (!active)
+    if (!active) {
+        flushEdits();
         return;
+    }
+    if (!d->closeWatched && window() != this) {
+        window()->installEventFilter(this);
+        d->closeWatched = true;
+    }
     if (d->pendingToastCount > 0) {
         const int others = d->pendingToastCount - 1;
         showToast(others > 0 ? QStringLiteral("%1 (+%2)").arg(d->pendingToast).arg(others) : d->pendingToast);
@@ -806,6 +851,7 @@ void BoardView::loadBoard()
         }
         self->applyNotes(notes);
     });
+    refreshDone();
 }
 
 void BoardView::applyNotes(const QList<protocol::Note>& notes)
@@ -826,6 +872,7 @@ void BoardView::setUnsupported(bool unsupported)
     d->ideasHeader->setVisible(!unsupported);
     d->addButton->setEnabled(!unsupported);
     d->organizeButton->setEnabled(!unsupported);
+    d->doneListButton->setEnabled(!unsupported);
     d->boardBox->setEnabled(!unsupported);
     d->search->setEnabled(!unsupported);
     d->authorChip->setEnabled(!unsupported);
@@ -1090,7 +1137,14 @@ void BoardView::openPanel(const QString& noteId, bool focusTitle)
 {
     if (!findNote(noteId))
         return;
+    if (noteId != d->selectedId) {
+        flushEdits();
+        d->lastSaved.clear();
+        setSaveStatus(QString());
+    }
     d->selectedId = noteId;
+    if (noteId != d->freshNoteId)
+        d->freshNoteId.clear();
     applyPanelWidth();
     d->panelHandle->show();
     d->panel->show();
@@ -1104,7 +1158,11 @@ void BoardView::openPanel(const QString& noteId, bool focusTitle)
 
 void BoardView::closePanel()
 {
+    flushEdits();
     d->selectedId.clear();
+    d->freshNoteId.clear();
+    d->lastSaved.clear();
+    setSaveStatus(QString());
     if (d->panel) {
         d->panelHandle->hide();
         d->panel->hide();
@@ -1120,10 +1178,14 @@ void BoardView::refreshPanel()
         return;
     }
 
-    if (!d->titleEdit->hasFocus())
+    if (!d->titleEdit->hasFocus()) {
+        const QSignalBlocker blocker(d->titleEdit);
         d->titleEdit->setText(note->title);
-    if (!d->bodyEdit->hasFocus() && d->bodyEdit->toPlainText() != note->body)
+    }
+    if (!d->bodyEdit->hasFocus() && d->bodyEdit->toPlainText() != note->body) {
+        const QSignalBlocker blocker(d->bodyEdit);
         d->bodyEdit->setPlainText(note->body);
+    }
 
     {
         const QSignalBlocker blocker(d->colorGroup);
@@ -1195,10 +1257,12 @@ void BoardView::refreshPanel()
     d->queueLabel->setText(QStringLiteral("Priorizado: %1").arg(note->queuePosition));
     d->queueLabel->setVisible(note->queuePosition > 0);
     d->dequeueButton->setVisible(note->queuePosition > 0);
+    d->doneButton->setVisible(note->id != d->freshNoteId);
 }
 
 void BoardView::commitPanel()
 {
+    d->saveTimer->stop();
     const protocol::Note* note = findNote(d->selectedId);
     if (!note)
         return;
@@ -1210,24 +1274,63 @@ void BoardView::commitPanel()
     saveNote(edited);
 }
 
+void BoardView::flushEdits()
+{
+    if (!d->selectedId.isEmpty())
+        commitPanel();
+}
+
+void BoardView::onPanelEdited()
+{
+    if (d->selectedId.isEmpty())
+        return;
+    setSaveStatus(QStringLiteral("salvando…"));
+    d->saveTimer->start();
+}
+
+void BoardView::setSaveStatus(const QString& text, bool error)
+{
+    d->saveStatus->setText(text);
+    d->saveStatus->setProperty("error", error);
+    d->saveStatus->style()->unpolish(d->saveStatus);
+    d->saveStatus->style()->polish(d->saveStatus);
+    d->saveStatus->setVisible(!text.isEmpty());
+}
+
 void BoardView::saveNote(protocol::Note edited)
 {
     const protocol::Note* current = findNote(edited.id);
-    if (!current || !d->backend || sameContent(*current, edited))
+    if (!current || !d->backend)
         return;
+    if (sameContent(*current, edited)) {
+        if (d->savesInFlight == 0 && edited.id == d->selectedId)
+            setSaveStatus(d->lastSaved);
+        return;
+    }
     upsertNote(edited);
+    ++d->savesInFlight;
+    if (edited.id == d->selectedId)
+        setSaveStatus(QStringLiteral("salvando…"));
 
     QPointer<BoardView> self(this);
     const QString noteId = edited.id;
     d->backend->updateNote(edited, [self, noteId](bool ok, const protocol::Note& saved, const QString& error) {
         if (!self)
             return;
+        --self->d->savesInFlight;
+        const bool shown = self->d->selectedId == noteId;
         if (!ok) {
             emit self->statusMessage(error);
-            self->loadBoard();
+            if (shown)
+                self->setSaveStatus(QStringLiteral("Não salvo: %1").arg(error), true);
             return;
         }
         self->upsertNote(saved);
+        if (!shown || self->d->savesInFlight > 0 || self->d->saveTimer->isActive())
+            return;
+        self->d->lastSaved = QStringLiteral("Alterações salvas às %1")
+                                 .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm")));
+        self->setSaveStatus(self->d->lastSaved);
     });
 }
 
@@ -1304,6 +1407,8 @@ void BoardView::addNote()
         }
         self->upsertNote(created);
         self->openPanel(created.id, true);
+        self->d->freshNoteId = created.id;
+        self->refreshPanel();
     });
 }
 
@@ -1322,9 +1427,96 @@ void BoardView::doneNote(const QString& noteId)
         const protocol::Note* note = self->findNote(noteId);
         const QString title = note ? note->title : QString();
         self->removeNote(noteId);
+        self->refreshDone();
         self->d->undoToken = undoToken;
         self->showUndo(title);
     });
+}
+
+void BoardView::refreshDone()
+{
+    if (!d->backend || !d->backend->supportsNotes())
+        return;
+    const QString board = d->boardId;
+    QPointer<BoardView> self(this);
+    d->backend->listDoneNotes(board, [self, board](bool ok, const QList<protocol::Note>& notes, const QString& error) {
+        if (!self || self->d->boardId != board)
+            return;
+        if (!ok) {
+            emit self->statusMessage(error);
+            return;
+        }
+        self->d->doneNotes = notes;
+        self->d->doneListButton->setText(QStringLiteral("Concluídos (%1)").arg(notes.size()));
+    });
+}
+
+void BoardView::showDoneList()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Concluídos"));
+    dialog.setMinimumWidth(460);
+    auto* layout = new QVBoxLayout(&dialog);
+
+    auto* heading = new QLabel(QStringLiteral("Post-its concluídos neste quadro. Reabrir devolve o post-it para Ideias."));
+    heading->setWordWrap(true);
+    layout->addWidget(heading);
+    if (d->doneNotes.isEmpty())
+        layout->addWidget(new QLabel(QStringLiteral("Nenhum post-it concluído.")));
+
+    QPointer<BoardView> self(this);
+    for (const protocol::Note& note : std::as_const(d->doneNotes)) {
+        auto* row = new QFrame;
+        row->setObjectName(QStringLiteral("doneRow"));
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(10, 8, 10, 8);
+        auto* text = new QVBoxLayout;
+        auto* title = new QLabel(note.title);
+        title->setObjectName(QStringLiteral("doneTitle"));
+        title->setWordWrap(true);
+        auto* meta = new QLabel(QStringLiteral("concluído por %1 em %2").arg(doneByText(note), formatStamp(note.doneAt)));
+        meta->setObjectName(QStringLiteral("doneMeta"));
+        text->addWidget(title);
+        text->addWidget(meta);
+        rowLayout->addLayout(text, 1);
+        auto* reopen = new QPushButton(QStringLiteral("Reabrir"));
+        reopen->setObjectName(QStringLiteral("primary"));
+        rowLayout->addWidget(reopen);
+        layout->addWidget(row);
+
+        const QString noteId = note.id;
+        QPointer<QFrame> rowPointer(row);
+        connect(reopen, &QPushButton::clicked, &dialog, [self, noteId, rowPointer] {
+            if (!self || !self->d->backend)
+                return;
+            self->d->backend->reopenNote(noteId, [self, rowPointer](bool ok, const protocol::Note& restored, const QString& error) {
+                if (!self)
+                    return;
+                if (!ok) {
+                    emit self->statusMessage(error);
+                    return;
+                }
+                self->upsertNote(restored);
+                if (rowPointer)
+                    rowPointer->hide();
+                self->refreshDone();
+            });
+        });
+    }
+
+    layout->addStretch(1);
+    auto* close = new QPushButton(QStringLiteral("Fechar"));
+    layout->addWidget(close, 0, Qt::AlignRight);
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    applyDialogFrame(&dialog, DialogSizing::Content);
+    dialog.exec();
+}
+
+QString BoardView::doneByText(const protocol::Note& note) const
+{
+    if (note.doneBy.isEmpty() || note.doneBy == QLatin1String(kUserAuthor))
+        return QStringLiteral("você");
+    return terminalName(note.doneBy);
 }
 
 void BoardView::showUndo(const QString& title)
@@ -1679,8 +1871,10 @@ void BoardView::onNoteDone(const QString& noteId, const QString& boardId, const 
         }
         markAttention();
     }
-    if (boardId == d->boardId)
+    if (boardId == d->boardId) {
         removeNote(noteId);
+        refreshDone();
+    }
 }
 
 bool BoardView::eventFilter(QObject* watched, QEvent* event)
@@ -1740,6 +1934,8 @@ bool BoardView::eventFilter(QObject* watched, QEvent* event)
         commitPanel();
         return false;
     }
+    if (d->closeWatched && watched == window() && event->type() == QEvent::Close)
+        flushEdits();
     return QWidget::eventFilter(watched, event);
 }
 

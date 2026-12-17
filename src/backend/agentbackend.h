@@ -71,6 +71,8 @@ public:
     }
     virtual bool supportsNotes() const { return false; }
     virtual void listNotes(const QString& boardId, NotesDone done) { Q_UNUSED(boardId); done(false, {}, unsupported()); }
+    virtual void listDoneNotes(const QString& boardId, NotesDone done) { Q_UNUSED(boardId); done(false, {}, unsupported()); }
+    virtual void reopenNote(const QString& noteId, NoteDone done) { Q_UNUSED(noteId); done(false, {}, unsupported()); }
     virtual void createNote(const protocol::Note& note, NoteDone done) { Q_UNUSED(note); done(false, {}, unsupported()); }
     virtual void updateNote(const protocol::Note& note, NoteDone done) { Q_UNUSED(note); done(false, {}, unsupported()); }
     virtual void moveNote(const QString& noteId, int x, int y, NoteDone done)

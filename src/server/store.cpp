@@ -7,6 +7,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
+#include <QVariant>
 
 namespace belka::server {
 
@@ -232,9 +233,22 @@ bool Store::deleteTerminal(const QString& terminalId)
 
 QList<protocol::Note> Store::loadNotes(const QString& boardId) const
 {
+    return loadNotesByDoneState(boardId, false);
+}
+
+QList<protocol::Note> Store::loadDoneNotes(const QString& boardId) const
+{
+    return loadNotesByDoneState(boardId, true);
+}
+
+QList<protocol::Note> Store::loadNotesByDoneState(const QString& boardId, bool done) const
+{
     QList<protocol::Note> notes;
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
-    query.prepare(QStringLiteral("SELECT id FROM notes WHERE board_id = ? ORDER BY created_at, id"));
+    query.prepare(QStringLiteral("SELECT id FROM notes WHERE board_id = ? AND done_at IS %1 "
+                                 "ORDER BY %2")
+                      .arg(done ? QLatin1String("NOT NULL") : QLatin1String("NULL"),
+                           done ? QLatin1String("done_at DESC, id") : QLatin1String("created_at, id")));
     query.addBindValue(boardId);
     if (!query.exec()) {
         return notes;
@@ -251,7 +265,7 @@ std::optional<protocol::Note> Store::loadNote(const QString& noteId) const
 {
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral("SELECT id, board_id, title, body, color, tags_json, author, assignee, links_json, "
-                                 "x, y, created_at, updated_at, queue_position FROM notes WHERE id = ?"));
+                                 "x, y, created_at, updated_at, queue_position, done_at, done_by FROM notes WHERE id = ?"));
     query.addBindValue(noteId);
     if (!query.exec() || !query.next()) {
         return std::nullopt;
@@ -271,6 +285,8 @@ std::optional<protocol::Note> Store::loadNote(const QString& noteId) const
     note.createdAt = query.value(11).toString();
     note.updatedAt = query.value(12).toString();
     note.queuePosition = query.value(13).toInt();
+    note.doneAt = query.value(14).toString();
+    note.doneBy = query.value(15).toString();
     return note;
 }
 
@@ -278,8 +294,8 @@ bool Store::saveNote(const protocol::Note& note)
 {
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral("INSERT OR REPLACE INTO notes (id, board_id, title, body, color, tags_json, author, "
-                                 "assignee, links_json, x, y, created_at, updated_at, queue_position) "
-                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+                                 "assignee, links_json, x, y, created_at, updated_at, queue_position, done_at, done_by) "
+                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     query.addBindValue(note.id);
     query.addBindValue(note.boardId);
     query.addBindValue(nonNull(note.title));
@@ -294,6 +310,8 @@ bool Store::saveNote(const protocol::Note& note)
     query.addBindValue(nonNull(note.createdAt));
     query.addBindValue(nonNull(note.updatedAt));
     query.addBindValue(note.queuePosition);
+    query.addBindValue(note.doneAt.isEmpty() ? QVariant() : QVariant(note.doneAt));
+    query.addBindValue(note.doneBy.isEmpty() ? QVariant() : QVariant(note.doneBy));
     return query.exec();
 }
 
@@ -301,6 +319,17 @@ bool Store::deleteNote(const QString& noteId)
 {
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral("DELETE FROM notes WHERE id = ?"));
+    query.addBindValue(noteId);
+    return query.exec();
+}
+
+bool Store::markNoteDone(const QString& noteId, const QString& doneAt, const QString& doneBy)
+{
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("UPDATE notes SET done_at = ?, done_by = ?, updated_at = ? WHERE id = ?"));
+    query.addBindValue(doneAt);
+    query.addBindValue(doneBy);
+    query.addBindValue(doneAt);
     query.addBindValue(noteId);
     return query.exec();
 }
@@ -521,6 +550,12 @@ bool Store::createSchema()
         return false;
     }
     if (!addColumnIfMissing("notes", "queue_position", "INTEGER NOT NULL DEFAULT 0")) {
+        return false;
+    }
+    if (!addColumnIfMissing("notes", "done_at", "TEXT")) {
+        return false;
+    }
+    if (!addColumnIfMissing("notes", "done_by", "TEXT")) {
         return false;
     }
     query.prepare(QStringLiteral("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)"));

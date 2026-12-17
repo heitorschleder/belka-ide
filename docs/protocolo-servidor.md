@@ -71,12 +71,14 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `agent.prompt` | `{ "terminalId", "text" }` | `{}`; escreve o texto e Enter; `agent_blocked` se o status for `blocked`; `bad_request` se não for agente |
 | `agent.report` | `{ "terminalId", "status", "agentSession"? }` | `{}`; usado pelos hooks (ver *Hooks*) |
 | `terminal.setPermissions` | `{ "terminalId", "canWriteGeneral" }` | `Terminal`; só a janela; grava a permissão do quadro Geral (ver *Post-its*) |
-| `note.list` | `{ "boardId" }` | `{ "notes": [Note] }` |
+| `note.list` | `{ "boardId" }` | `{ "notes": [Note] }`; só os abertos (sem `doneAt`) |
+| `note.listDone` | `{ "boardId" }` | `{ "notes": [Note] }`; só os concluídos, do mais recente para o mais antigo |
 | `note.create` | `{ "boardId", "title", "body"?, "color"?, "tags"?, "assignee"?, "links"?, "x"?, "y"? }` | `Note` |
 | `note.update` | `{ "noteId", ...campos presentes }` | `Note` |
 | `note.move` | `{ "noteId", "x", "y" }` | `Note` |
-| `note.done` | `{ "noteId" }` | `{ "undoToken" }`; remove o post-it |
-| `note.undo` | `{ "undoToken" }` | `Note`; recria com o mesmo id, até 10 s depois do `note.done`, fora da fila |
+| `note.done` | `{ "noteId" }` | `{ "undoToken" }`; tira o post-it do quadro e grava `doneAt`/`doneBy` (a linha fica) |
+| `note.reopen` | `{ "noteId" }` | `Note`; só num concluído: limpa `doneAt`/`doneBy` e volta para as Ideias, fora da fila |
+| `note.undo` | `{ "undoToken" }` | `Note`; reabre o mesmo id, até 10 s depois do `note.done`, fora da fila |
 | `note.enqueue` | `{ "noteId" }` | `{ "notes": [Note] }`; só a janela; ver *Fila* |
 | `note.reorder` | `{ "noteId", "position" }` | `{ "notes": [Note] }`; só a janela; ver *Fila* |
 | `note.dequeue` | `{ "noteId", "x", "y" }` | `{ "notes": [Note] }`; só a janela; ver *Fila* |
@@ -132,17 +134,21 @@ Decidido em 16/12/2026 (ver `plano-v3.md`). Um quadro por space, mais o quadro `
 Note { "id": "n1", "boardId": "s1" | "general", "title": "texto", "body": "",
        "color": "yellow" | "blue" | "green" | "pink" | "gray", "tags": ["feature"],
        "author": "user" | "t3", "assignee": null | "t3", "links": ["docs/plano-v3.md"],
-       "x": 0, "y": 0, "createdAt": "2026-12-16T10:00:00.000Z", "updatedAt": "..." }
+       "x": 0, "y": 0, "createdAt": "2026-12-16T10:00:00.000Z", "updatedAt": "...",
+       "doneAt": null | "2026-12-16T12:00:00.000Z", "doneBy": null | "user" | "t3" }
 ```
 
 - Ids `n<n>`, contador no `meta`, como os outros. Datas ISO 8601 em UTC.
 - `author` é `user` quando a janela cria, e o id do terminal quando a conexão está identificada.
 - `title` não pode ficar vazio (`bad_request`); cor fora da paleta é `bad_request`; `boardId` que não é space nem `general` é `not_found`.
 - `note.create` sem `x` ou sem `y` recebe a primeira vaga livre do quadro: grade de 6 colunas por 50 linhas, margem 24, passo de 240 por 180 (cartão 220×160 mais folga 20), varrendo linha a linha. Vaga ocupada é a que cruza o retângulo de algum post-it do mesmo quadro; sem vaga livre, usa (24, 24). `x` e `y` enviados explicitamente, inclusive 0, são respeitados.
-- `note.done` apaga o post-it do banco e guarda uma cópia em memória por 10 s sob `undoToken` (aleatório). Depois disso, ou com token desconhecido, `note.undo` responde `not_found`. Sem histórico.
-- Reinício mantém os post-its (tabela `notes`).
+- `note.done` não apaga o post-it: grava `doneAt` (hora do envio) e `doneBy` (`user` quando foi a janela, o id do terminal quando foi um agente). Além disso guarda uma cópia em memória por 10 s sob `undoToken` (aleatório). Depois disso, ou com token desconhecido, `note.undo` responde `not_found`. `note.done` num post-it já concluído responde `not_found`.
+- `note.list`, `note.enqueue`, `note.reorder` e `note.dequeue` ignoram os concluídos (o `state.snapshot` não traz post-its). `note.listDone` mostra só eles.
+- `note.reopen` responde `not_found` quando o post-it não existe ou não está concluído.
+- Banco antigo: a coluna `doneAt` (`done_at`) e `doneBy` (`done_by`) entram por `ALTER TABLE` no primeiro arranque, sem perder linhas; as que já existem ficam abertas.
+- Reinício mantém os post-its e os concluídos (tabela `notes`).
 
-Escopo, para conexão identificada: `note.list`, `note.create`, `note.update`, `note.move`, `note.done` e `note.undo` só valem para o próprio space. O `general` só vale com `canWriteGeneral` do terminal. Outro quadro → `forbidden`. Eventos `note.*` seguem a mesma regra pelo `boardId`. `terminal.setPermissions` é só da janela (identificada → `forbidden`).
+Escopo, para conexão identificada: `note.list`, `note.listDone`, `note.create`, `note.update`, `note.move`, `note.done`, `note.reopen` e `note.undo` só valem para o próprio space. O `general` só vale com `canWriteGeneral` do terminal. Outro quadro → `forbidden`. Eventos `note.*` seguem a mesma regra pelo `boardId`. `terminal.setPermissions` é só da janela (identificada → `forbidden`).
 
 ## Fila
 
