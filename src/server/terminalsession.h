@@ -32,6 +32,7 @@ public:
     void resize(QSize cells);
     void terminate();
     void typeWhenReady(const QByteArray& input);
+    bool hasPendingInput() const;
     void report(protocol::Status status, const QDateTime& now);
 
     bool isRunning() const;

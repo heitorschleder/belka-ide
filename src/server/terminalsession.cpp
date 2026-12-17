@@ -84,7 +84,7 @@ void TerminalSession::resize(QSize cells)
 {
     m_screen.resize(cells);
     m_pty->resize(cells);
-    const QByteArray repaint = m_screen.redraw();
+    const QByteArray repaint = m_screen.redraw(0);
     for (QLocalSocket* client : std::as_const(m_clients)) {
         client->write(repaint);
     }
@@ -102,6 +102,11 @@ void TerminalSession::typeWhenReady(const QByteArray& input)
     }
     m_pendingInput = input;
     m_inputTimer.start(kTypeDelayMs);
+}
+
+bool TerminalSession::hasPendingInput() const
+{
+    return !m_pendingInput.isEmpty();
 }
 
 void TerminalSession::flushPendingInput()

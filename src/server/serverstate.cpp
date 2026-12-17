@@ -1128,6 +1128,9 @@ Result<protocol::Terminal> ServerState::startAgent(const QString& terminalId)
         if (!it->terminal.agent.isEmpty()) {
             return R::failure(QStringLiteral("bad_request"), QStringLiteral("o agente já está rodando"));
         }
+        if (it->session->hasPendingInput()) {
+            return R::failure(QStringLiteral("bad_request"), QStringLiteral("o agente já está sendo ligado"));
+        }
         if (!it->session->shellInForeground()) {
             return R::failure(QStringLiteral("bad_request"), QStringLiteral("há outro programa rodando nesse terminal"));
         }

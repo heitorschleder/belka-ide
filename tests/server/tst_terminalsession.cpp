@@ -16,6 +16,7 @@ private slots:
     void foregroundCwdFollowsCd();
     void foregroundCwdIsEmptyAfterExit();
     void resizeRepaintsAttachedClients();
+    void pendingInputIsVisibleUntilFlushed();
 };
 
 void TstTerminalSession::foregroundCwdFollowsCd()
@@ -55,7 +56,7 @@ void TstTerminalSession::resizeRepaintsAttachedClients()
 #else
     TerminalSession session;
     QVERIFY(session.start({QStringLiteral("/bin/sh"), QStringLiteral("-c"),
-                           QStringLiteral("printf hello; exec sleep 5")},
+                           QStringLiteral("echo scrollmark; seq 1 60; printf hello; exec sleep 5")},
                           QString(), QSize(80, 24), {}));
     QTRY_VERIFY_WITH_TIMEOUT(session.readText(24).contains(QStringLiteral("hello")), 5000);
 
@@ -78,6 +79,23 @@ void TstTerminalSession::resizeRepaintsAttachedClients()
     const QByteArray repaint = client.readAll();
     QVERIFY2(repaint.contains("\x1b[H\x1b[2J"), "resize sem repintura da tela para o cliente");
     QVERIFY(repaint.contains("hello"));
+    QVERIFY2(!repaint.contains("scrollmark"), "resize reenviou o histórico ao cliente");
+    session.terminate();
+#endif
+}
+
+void TstTerminalSession::pendingInputIsVisibleUntilFlushed()
+{
+#if !defined(Q_OS_LINUX) && !defined(Q_OS_MACOS)
+    QSKIP("pty sessions are implemented for Linux and macOS only");
+#else
+    TerminalSession session;
+    QVERIFY(session.start({QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("exec sleep 5")}, QString(),
+                          QSize(80, 24), {}));
+    QVERIFY(!session.hasPendingInput());
+    session.typeWhenReady("x");
+    QVERIFY(session.hasPendingInput());
+    QTRY_VERIFY_WITH_TIMEOUT(!session.hasPendingInput(), 5000);
     session.terminate();
 #endif
 }
