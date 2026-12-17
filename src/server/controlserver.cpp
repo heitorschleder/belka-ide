@@ -25,6 +25,9 @@ namespace {
 
 using Response = Result<QJsonObject>;
 
+constexpr int kManagerCols = 120;
+constexpr int kManagerRows = 40;
+
 QPoint freeNoteSlot(const QList<protocol::Note>& notes)
 {
     const int stepX = protocol::kNoteWidth + protocol::kNoteGap;
@@ -173,16 +176,41 @@ QString worktreeDenial(const ClientScope& scope, const QString& method, const QJ
                : QStringLiteral("só vale para o próprio terminal");
 }
 
+QString managerDenial(const ServerState& state, const ClientScope& scope, const QString& method,
+                      const QJsonObject& params)
+{
+    const Result<protocol::Terminal> self = state.findTerminal(scope.terminalId);
+    if (!self.ok() || !self.value.manager) {
+        return QStringLiteral("só o manager do space pode fazer isso");
+    }
+    if (method == QLatin1String("terminal.create")) {
+        return text(params, QStringLiteral("spaceId")) == scope.spaceId ? QString()
+                                                                         : QStringLiteral("fora do space deste terminal");
+    }
+    const QString terminalId = text(params, QStringLiteral("terminalId"));
+    if (terminalId == scope.terminalId) {
+        return QStringLiteral("o manager não mexe no próprio terminal");
+    }
+    return inOwnSpace(state, scope, terminalId) ? QString() : QStringLiteral("fora do space deste terminal");
+}
+
 QString forbiddenReason(const ServerState& state, const ClientScope& scope, const QString& method,
                         const QJsonObject& params)
 {
     if (!scope.identified) {
         return {};
     }
+    static const QStringList managerScoped {
+        QStringLiteral("terminal.create"), QStringLiteral("agent.start"), QStringLiteral("agent.stop"),
+        QStringLiteral("agent.clear"),
+    };
+    if (managerScoped.contains(method)) {
+        return managerDenial(state, scope, method, params);
+    }
     static const QStringList windowOnly {
         QStringLiteral("space.create"),     QStringLiteral("space.rename"),    QStringLiteral("space.close"),
-        QStringLiteral("terminal.create"),  QStringLiteral("terminal.close"),  QStringLiteral("terminal.restart"),
-        QStringLiteral("server.shutdown"),  QStringLiteral("space.configure"), QStringLiteral("terminal.setPermissions"),
+        QStringLiteral("terminal.close"),   QStringLiteral("terminal.restart"), QStringLiteral("server.shutdown"),
+        QStringLiteral("space.configure"),  QStringLiteral("terminal.setPermissions"), QStringLiteral("terminal.setManager"),
         QStringLiteral("note.enqueue"),     QStringLiteral("note.reorder"),    QStringLiteral("note.dequeue"),
     };
     if (windowOnly.contains(method)) {
@@ -371,12 +399,29 @@ Response dispatch(ServerState& state, const ClientScope& scope, const QString& m
         return mapped(state.closeSpace(text(params, QStringLiteral("spaceId"))), emptyObject);
     }
     if (method == QLatin1String("terminal.create")) {
-        const QStringList command = stringList(params, QStringLiteral("command"));
+        QStringList command = stringList(params, QStringLiteral("command"));
+        if (scope.identified && command.isEmpty()) {
+            command = {QStringLiteral("claude")};
+        }
         return mapped(state.createTerminal(text(params, QStringLiteral("spaceId")), text(params, QStringLiteral("name")),
                                            text(params, QStringLiteral("cwd")), command,
-                                           integer(params, QStringLiteral("cols")),
-                                           integer(params, QStringLiteral("rows"))),
+                                           integer(params, QStringLiteral("cols"), kManagerCols),
+                                           integer(params, QStringLiteral("rows"), kManagerRows)),
                       terminalObject);
+    }
+    if (method == QLatin1String("terminal.setManager")) {
+        return mapped(state.setTerminalManager(text(params, QStringLiteral("terminalId")),
+                                               params.value(QStringLiteral("manager")).toBool(false)),
+                      terminalObject);
+    }
+    if (method == QLatin1String("agent.start")) {
+        return mapped(state.startAgent(text(params, QStringLiteral("terminalId"))), terminalObject);
+    }
+    if (method == QLatin1String("agent.stop")) {
+        return mapped(state.stopAgent(text(params, QStringLiteral("terminalId"))), emptyObject);
+    }
+    if (method == QLatin1String("agent.clear")) {
+        return mapped(state.clearAgent(text(params, QStringLiteral("terminalId"))), emptyObject);
     }
     if (method == QLatin1String("terminal.setPermissions")) {
         return mapped(state.setTerminalPermissions(text(params, QStringLiteral("terminalId")),
@@ -666,6 +711,13 @@ void ControlServer::identify(QLocalSocket* socket, const QJsonValue& id, const Q
         return;
     }
     client.scope = ClientScope {true, terminal.value.id, terminal.value.spaceId};
+    client.kind = text(params, QStringLiteral("client"));
+    if (client.kind == QLatin1String("mcp") && m_mcpClients.value(terminal.value.id) == 0) {
+        m_state->setMcpConnected(terminal.value.id, true);
+    }
+    if (client.kind == QLatin1String("mcp")) {
+        ++m_mcpClients[terminal.value.id];
+    }
     send(socket, envelope(id, ok({{QStringLiteral("terminalId"), terminal.value.id},
                                   {QStringLiteral("spaceId"), terminal.value.spaceId}})));
 }
@@ -686,7 +738,9 @@ bool ControlServer::attachTerminal(QLocalSocket* socket, const QJsonValue& id, c
     }
     send(socket, envelope(id, ok({{QStringLiteral("terminal"), protocol::toJson(terminal.value)}})));
 
-    const QByteArray pending = m_clients.take(socket).buffer;
+    const Client client = m_clients.take(socket);
+    releaseMcpClient(client);
+    const QByteArray pending = client.buffer;
     disconnect(socket, nullptr, this, nullptr);
     session->attach(socket, pending);
     return true;
@@ -694,8 +748,20 @@ bool ControlServer::attachTerminal(QLocalSocket* socket, const QJsonValue& id, c
 
 void ControlServer::dropClient(QLocalSocket* socket)
 {
-    m_clients.remove(socket);
+    releaseMcpClient(m_clients.take(socket));
     socket->deleteLater();
+}
+
+void ControlServer::releaseMcpClient(const Client& client)
+{
+    if (!client.scope.identified || client.kind != QLatin1String("mcp")) {
+        return;
+    }
+    const int remaining = --m_mcpClients[client.scope.terminalId];
+    if (remaining <= 0) {
+        m_mcpClients.remove(client.scope.terminalId);
+        m_state->setMcpConnected(client.scope.terminalId, false);
+    }
 }
 
 void ControlServer::send(QLocalSocket* socket, const QJsonObject& message)

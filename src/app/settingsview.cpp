@@ -5,9 +5,11 @@
 #include "agentinstructions.h"
 #include "app/importdialog.h"
 #include "app/island.h"
+#include "app/messagedialog.h"
 #include "app/mcpsetup.h"
 #include "backend/agentbackend.h"
 #include "herdr/herdrclient.h"
+#include "herdr/herdrtypes.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -26,12 +28,10 @@
 #include <QPlainTextEdit>
 #include <QShortcut>
 #include <QShowEvent>
-#include <QStandardPaths>
 #include <QTabBar>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QList>
-#include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QListWidget>
@@ -67,9 +67,6 @@ constexpr auto kOtherTargetLabel = "Outro arquivo…";
 constexpr auto kSpaceTargetData = "space";
 constexpr auto kOtherTargetData = "other";
 constexpr int kSnippetPadding = 28;
-constexpr int kClaudeOutputHeight = 96;
-constexpr int kClaudeCheckMs = 5000;
-constexpr int kClaudeAddMs = 60000;
 constexpr auto kSectionKey = "settings/section";
 
 class CardGrid : public QWidget {
@@ -288,7 +285,7 @@ void importFromHerdr(QWidget* dialog, backend::AgentBackend* source, QPushButton
             return;
         }
         if (!snapshot) {
-            QMessageBox::information(guard, title, QStringLiteral("herdr não encontrado ou parado: nada a importar."));
+            showNotice(guard, title, QStringLiteral("herdr não encontrado ou parado: nada a importar."));
             return;
         }
         ImportDialog importer(*snapshot, source, guard);
@@ -451,8 +448,8 @@ void SettingsView::showSection(int row)
 void SettingsView::refresh()
 {
     refreshServerStatus();
-    refreshClaudeStatus();
     refreshMcpStatus();
+    refreshAgents();
 
     m_importButton->setVisible(m_backend != nullptr);
     m_importButton->setEnabled(m_backend && m_backend->isConnected());
@@ -626,6 +623,19 @@ QWidget* SettingsView::buildAgentsPage()
     statusCard->addWidget(m_mcpMissing);
     refreshMcpStatus();
 
+    auto* agentsTitle = new QLabel(QStringLiteral("Agentes do space e MCP"), page);
+    agentsTitle->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold;"));
+    statusCard->addWidget(agentsTitle);
+    m_agentRows = new QWidget(page);
+    auto* agentRowsLayout = new QVBoxLayout(m_agentRows);
+    agentRowsLayout->setContentsMargins(0, 0, 0, 0);
+    agentRowsLayout->setSpacing(6);
+    statusCard->addWidget(m_agentRows);
+    if (m_backend) {
+        connect(m_backend, &backend::AgentBackend::snapshotChanged, this, [this] { refreshAgents(); });
+    }
+    refreshAgents();
+
     auto* snippetCard = grid->addCard(true);
     auto* tabBar = new QTabBar(page);
     tabBar->setExpanding(false);
@@ -743,29 +753,9 @@ QWidget* SettingsView::buildAgentsPage()
 
 QWidget* SettingsView::buildClaudeTab(QWidget* parent)
 {
-    QWidget* block = snippetBlock(QStringLiteral("Rode este comando uma vez, ou use Configurar agora. Ele vale "
-                                                 "para todos os seus projetos."),
-                                  mcp::claudeAddCommandText(mcp::launcher()), parent);
-    auto* layout = static_cast<QVBoxLayout*>(block->layout());
-
-    auto* row = new QHBoxLayout;
-    m_claudeStatus = new QLabel(QStringLiteral("Verificando…"), block);
-    m_configureClaude = new QPushButton(QStringLiteral("Configurar agora"), block);
-    m_configureClaude->setCursor(Qt::PointingHandCursor);
-    row->addWidget(m_claudeStatus, 1);
-    row->addWidget(m_configureClaude);
-    layout->insertLayout(layout->count() - 1, row);
-
-    m_claudeOutput = new QPlainTextEdit(block);
-    m_claudeOutput->setReadOnly(true);
-    m_claudeOutput->setFont(theme::monoFont(10));
-    m_claudeOutput->setFixedHeight(kClaudeOutputHeight);
-    m_claudeOutput->setVisible(false);
-    layout->insertWidget(layout->count() - 1, m_claudeOutput);
-
-    connect(m_configureClaude, &QPushButton::clicked, this, [this] { addClaudeServer(); });
-    refreshClaudeStatus();
-    return block;
+    return snippetBlock(QStringLiteral("Rode este comando uma vez, ou peça ao agente pela lista acima. Ele vale "
+                                       "para todos os seus projetos."),
+                        mcp::claudeAddCommandText(mcp::launcher()), parent);
 }
 
 void SettingsView::refreshServerStatus()
@@ -786,40 +776,55 @@ void SettingsView::refreshMcpStatus()
     m_mcpMissing->setVisible(!mcp::isInstalled(launcher));
 }
 
-void SettingsView::refreshClaudeStatus()
+void SettingsView::refreshAgents()
 {
-    if (QStandardPaths::findExecutable(QStringLiteral("claude")).isEmpty()) {
-        m_claudeStatus->setText(QStringLiteral("Claude Code não encontrado"));
-        m_configureClaude->setEnabled(false);
+    if (!m_agentRows)
+        return;
+    QLayout* rows = m_agentRows->layout();
+    while (QLayoutItem* item = rows->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    if (!m_backend) {
+        rows->addWidget(new QLabel(QStringLiteral("Sem servidor da Belka."), m_agentRows));
         return;
     }
-    m_configureClaude->setEnabled(true);
-    m_claudeStatus->setText(QStringLiteral("Verificando…"));
-    const QPointer<SettingsView> self(this);
-    mcp::runCommand(QStringLiteral("claude"),
-                    {QStringLiteral("mcp"), QStringLiteral("get"), QStringLiteral("belka")}, kClaudeCheckMs,
-                    [self](const mcp::CommandResult& result) {
-                        if (self)
-                            self->m_claudeStatus->setText(result.success ? QStringLiteral("Configurado")
-                                                                         : QStringLiteral("Não configurado"));
-                    });
-}
 
-void SettingsView::addClaudeServer()
-{
-    const QStringList args = mcp::claudeAddArguments(mcp::launcher());
-    m_configureClaude->setEnabled(false);
-    m_claudeOutput->setPlainText(QStringLiteral("Executando: claude %1").arg(args.join(QLatin1Char(' '))));
-    m_claudeOutput->setVisible(true);
-    const QPointer<SettingsView> self(this);
-    mcp::runCommand(QStringLiteral("claude"), args, kClaudeAddMs, [self](const mcp::CommandResult& result) {
-        if (!self)
-            return;
-        self->m_configureClaude->setEnabled(true);
-        self->m_claudeOutput->setPlainText(
-            QStringLiteral("Código de saída: %1\n%2").arg(result.exitCode).arg(result.output));
-        self->refreshClaudeStatus();
-    });
+    const herdr::Snapshot& snapshot = m_backend->snapshot();
+    int shown = 0;
+    for (const herdr::Agent& agent : snapshot.agents) {
+        if (!agent.alive || agent.agent.isEmpty())
+            continue;
+        QString space = agent.workspaceId;
+        for (const herdr::Workspace& workspace : snapshot.workspaces) {
+            if (workspace.id == agent.workspaceId)
+                space = workspace.label;
+        }
+
+        auto* row = new QWidget(m_agentRows);
+        auto* line = new QHBoxLayout(row);
+        line->setContentsMargins(0, 0, 0, 0);
+        auto* name = new QLabel(QStringLiteral("%1 · %2").arg(space, agent.agent), row);
+        auto* state = new QLabel(agent.mcpConnected ? QStringLiteral("MCP conectado")
+                                                    : QStringLiteral("MCP não conectado"),
+                                 row);
+        state->setStyleSheet(agent.mcpConnected ? QStringLiteral("color: #73BD79;")
+                                                : QStringLiteral("color: #E5A23B;"));
+        line->addWidget(name, 1);
+        line->addWidget(state);
+        if (!agent.mcpConnected) {
+            auto* send = new QPushButton(QStringLiteral("Enviar ao agente"), row);
+            send->setCursor(Qt::PointingHandCursor);
+            send->setEnabled(agent.status != herdr::AgentStatus::Blocked);
+            const QString paneId = agent.paneId;
+            connect(send, &QPushButton::clicked, this, [this, paneId] { emit mcpPromptRequested(paneId); });
+            line->addWidget(send);
+        }
+        rows->addWidget(row);
+        ++shown;
+    }
+    if (shown == 0)
+        rows->addWidget(new QLabel(QStringLiteral("Nenhum agente aberto. Os agentes do space aparecem aqui."), m_agentRows));
 }
 
 void SettingsView::setSpaceFolder(const QString& folder)
@@ -909,7 +914,7 @@ void SettingsView::writeInstructions(const QString& path, const QString& content
 {
     QString error;
     if (!agentinstructions::writeFile(path, content, &error)) {
-        QMessageBox::warning(this, QStringLiteral("Instruções para os agentes"), error);
+        showNotice(this, QStringLiteral("Instruções para os agentes"), error, DialogTone::Warning);
         return;
     }
     QSettings stored(QStringLiteral("belka"), QStringLiteral("belka-ide"));
@@ -919,16 +924,14 @@ void SettingsView::writeInstructions(const QString& path, const QString& content
 
 bool SettingsView::confirmInstructions(const QString& question, const QString& path, const QString& preview)
 {
-    QMessageBox box(this);
-    box.setWindowTitle(QStringLiteral("Instruções para os agentes"));
-    box.setText(question.arg(path));
-    box.setInformativeText(QStringLiteral("Só o trecho entre os marcadores da Belka muda. O resto do arquivo fica como está."));
-    box.setDetailedText(preview);
-    box.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
-    box.button(QMessageBox::Ok)->setText(QStringLiteral("Confirmar"));
-    box.button(QMessageBox::Cancel)->setText(QStringLiteral("Cancelar"));
-    box.setDefaultButton(QMessageBox::Cancel);
-    return box.exec() == QMessageBox::Ok;
+    ConfirmRequest request;
+    request.title = QStringLiteral("Instruções para os agentes");
+    request.text = question.arg(path);
+    request.informative = QStringLiteral("Só o trecho entre os marcadores da Belka muda. O resto do arquivo fica como está.");
+    request.detail = preview;
+    request.confirmText = QStringLiteral("Confirmar");
+    request.tone = DialogTone::Warning;
+    return askConfirmation(this, request);
 }
 
 void SettingsView::chooseOtherInstructionsFile()
@@ -943,15 +946,17 @@ void SettingsView::chooseOtherInstructionsFile()
 void SettingsView::confirmShutdown()
 {
     const QString title = QStringLiteral("Encerrar servidor");
-    const auto answer = QMessageBox::question(this, title,
-                                              QStringLiteral("Todos os terminais do servidor serão encerrados."),
-                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (answer != QMessageBox::Yes)
+    ConfirmRequest request;
+    request.title = title;
+    request.text = QStringLiteral("Todos os terminais do servidor serão encerrados.");
+    request.confirmText = title;
+    request.tone = DialogTone::Danger;
+    if (!askConfirmation(this, request))
         return;
     QPointer<SettingsView> guard(this);
     m_backend->shutdownServer([guard, title](bool ok, const QString&, const QString& error) {
         if (!ok && guard)
-            QMessageBox::warning(guard, title, error);
+            showNotice(guard, title, error, DialogTone::Warning);
     });
 }
 

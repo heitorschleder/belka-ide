@@ -38,6 +38,7 @@ private:
     struct Client {
         QByteArray buffer;
         bool subscribed = false;
+        QString kind;
         ClientScope scope;
     };
 
@@ -47,6 +48,7 @@ private:
     void identify(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& params);
     bool attachTerminal(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& params);
     void dropClient(QLocalSocket* socket);
+    void releaseMcpClient(const Client& client);
     void send(QLocalSocket* socket, const QJsonObject& message);
     void broadcast(const QString& event, const QJsonObject& data);
 
@@ -54,6 +56,7 @@ private:
     QLocalServer m_server;
     std::unique_ptr<QLockFile> m_lock;
     QHash<QLocalSocket*, Client> m_clients;
+    QHash<QString, int> m_mcpClients;
 };
 
 }

@@ -7,17 +7,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
 #include <QRegularExpression>
-#include <QTimer>
-
-#include <memory>
 
 namespace belka::app::mcp {
 
 namespace {
 
 constexpr auto kServerName = "belka";
+constexpr auto kClaudeAgent = "claude";
 
 QString tomlString(const QString& value)
 {
@@ -82,13 +79,6 @@ QString commandText(const Launcher& launcher)
     return parts.join(QLatin1Char(' '));
 }
 
-QStringList claudeAddArguments(const Launcher& launcher)
-{
-    QStringList args{QStringLiteral("mcp"), QStringLiteral("add"), QStringLiteral("--scope"), QStringLiteral("user"),
-                     QLatin1String(kServerName), QStringLiteral("--"), launcher.program};
-    return args + launcher.args;
-}
-
 QString claudeAddCommandText(const Launcher& launcher)
 {
     return QStringLiteral("claude mcp add --scope user %1 -- %2").arg(QLatin1String(kServerName), commandText(launcher));
@@ -132,44 +122,42 @@ QString hooksSnippet()
 )");
 }
 
-void runCommand(const QString& program, const QStringList& args, int timeoutMs, CommandDone done)
+QString serverExecutable()
 {
-    auto* process = new QProcess;
-    process->setProcessChannelMode(QProcess::MergedChannels);
-    auto settled = std::make_shared<bool>(false);
+    const QString appDir = QCoreApplication::applicationDirPath();
+    if (!qEnvironmentVariable("APPIMAGE").isEmpty() || backend::installed::runsFromInstall(appDir)) {
+        const QString fixed = backend::installed::executable(QStringLiteral("belka-server"));
+        if (!fixed.isEmpty())
+            return fixed;
+    }
+    return appDir + QStringLiteral("/belka-server");
+}
 
-    auto settle = [process, done, settled](const CommandResult& result) {
-        if (*settled)
-            return;
-        *settled = true;
-        done(result);
-        process->deleteLater();
-    };
+QString agentSetupPromptText(const Launcher& launcher, const QString& agent)
+{
+    QString command = QStringLiteral("o comando %1").arg(shellQuoted(launcher.program));
+    if (launcher.args.isEmpty())
+        command += QStringLiteral(" e nenhum argumento");
+    else
+        command += QStringLiteral(" e os argumentos %1").arg(launcher.args.join(QLatin1Char(' ')));
 
-    QObject::connect(process, &QProcess::finished, process,
-                     [process, settle](int exitCode, QProcess::ExitStatus status) {
-                         CommandResult result;
-                         result.exitCode = exitCode;
-                         result.success = status == QProcess::NormalExit && exitCode == 0;
-                         result.output = QString::fromLocal8Bit(process->readAll()).trimmed();
-                         settle(result);
-                     });
-    QObject::connect(process, &QProcess::errorOccurred, process,
-                     [program, settle](QProcess::ProcessError error) {
-                         if (error != QProcess::FailedToStart)
-                             return;
-                         CommandResult result;
-                         result.output = QStringLiteral("Não foi possível executar %1.").arg(program);
-                         settle(result);
-                     });
-    QTimer::singleShot(timeoutMs, process, [process, settle] {
-        CommandResult result;
-        result.output = QStringLiteral("Tempo esgotado.");
-        settle(result);
-        process->kill();
-    });
-
-    process->start(program, args);
+    QString prompt = QStringLiteral(
+        "Configure o servidor MCP da Belka IDE neste cliente de agente. Na configuração de MCP do seu cliente, "
+        "em escopo de usuário (vale para todos os projetos), registre um servidor chamado belka, do tipo stdio, "
+        "com %1. Não mexa em mais nada da configuração. Depois de registrar, avise a pessoa de que esta sessão "
+        "precisa ser reiniciada para carregar o servidor.")
+                      .arg(command);
+    if (agent == QLatin1String(kClaudeAgent)) {
+        const QString server = shellQuoted(serverExecutable());
+        prompt += QStringLiteral(
+            " Como este agente é o Claude Code, acrescente também em ~/.claude/settings.json, dentro de hooks, "
+            "estas três entradas, somando às que já existirem e sem apagar nada; cada uma é um grupo "
+            "{\"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]} na lista do evento. Notification: "
+            "%1 report --status blocked. Stop: %1 report --status done. UserPromptSubmit: "
+            "%1 report --status working. Se alguma já existir, não duplique.")
+                      .arg(server);
+    }
+    return prompt;
 }
 
 }

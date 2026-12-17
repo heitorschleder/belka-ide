@@ -40,7 +40,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
            "cols": 120, "rows": 40, "alive": true, "exitCode": null,
            "agent": "claude" | null, "status": "idle" | "working" | "blocked" | "done" | "unknown",
            "agentSession": "uuid" | null, "title": "texto da janela do terminal", "order": 0,
-           "canWriteGeneral": false }
+           "canWriteGeneral": false, "mcpConnected": false, "manager": false }
 ```
 
 - Ids são gerados pelo servidor (`s<n>`, `t<n>`) e nunca reaproveitados, mesmo depois de reiniciar (o contador fica no banco).
@@ -61,7 +61,7 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `space.rename` | `{ "spaceId", "name" }` | `Space` |
 | `space.configure` | `{ "spaceId", "worktreePatterns": [string] }` | `Space` |
 | `space.close` | `{ "spaceId" }` | `{}`; encerra os terminais dele e apaga os post-its do quadro dele |
-| `terminal.create` | `{ "spaceId", "name"?, "cwd"?, "command"?: ["claude"], "cols", "rows" }` | `Terminal`; o terminal sempre roda o shell do usuário (`$SHELL`); com `command`, a linha é digitada nesse shell interativo logo depois de subir, e o programa sai de volta ao prompt; sem `cwd`, a do space |
+| `terminal.create` | `{ "spaceId", "name"?, "cwd"?, "command"?: ["claude"], "cols"?: 120, "rows"?: 40 }` | `Terminal`; o terminal sempre roda o shell do usuário (`$SHELL`); com `command`, a linha é digitada nesse shell interativo logo depois de subir, e o programa sai de volta ao prompt; sem `cwd`, a do space; conexão identificada sem `command` usa `["claude"]`; só a janela e o manager do space (ver *Manager do space*) |
 | `terminal.rename` | `{ "terminalId", "name" }` | `Terminal` |
 | `terminal.close` | `{ "terminalId" }` | `{}`; manda SIGHUP ao processo e remove |
 | `terminal.resize` | `{ "terminalId", "cols", "rows" }` | `{}` |
@@ -70,7 +70,11 @@ Terminal { "id": "t3", "spaceId": "s1", "name": "claude", "cwd": "/home/user/src
 | `terminal.read` | `{ "terminalId", "lines"?: 50 }` | `{ "text": "..." }`; texto da tela, sem cor |
 | `agent.prompt` | `{ "terminalId", "text" }` | `{}`; escreve o texto e Enter; `agent_blocked` se o status for `blocked`; `bad_request` se não for agente |
 | `agent.report` | `{ "terminalId", "status", "agentSession"? }` | `{}`; usado pelos hooks (ver *Hooks*) |
+| `agent.start` | `{ "terminalId" }` | `Terminal`; só o manager do space (ver *Manager do space*); terminal vivo sem agente: digita o `command` gravado; terminal parado: `terminal.restart`, com `resume` se houver `agentSession`; `bad_request` se já há agente rodando, se o terminal não tem comando de agente, ou se outro programa está em primeiro plano (`há outro programa rodando nesse terminal`; só o shell do terminal pode receber o comando) ou se o comando de abertura do terminal ainda não foi digitado (`o agente já está sendo ligado`) |
+| `agent.stop` | `{ "terminalId" }` | `{}`; só o manager do space; digita `/exit` e Enter; `agent_busy` se `working`, `agent_blocked` se `blocked`; `bad_request` sem agente rodando, ou se o primeiro plano não é o agente detectado (`há outro programa rodando nesse terminal`) |
+| `agent.clear` | `{ "terminalId" }` | `{}`; só o manager do space; digita `/clear` e Enter; mesmas recusas do `agent.stop`, inclusive o primeiro plano |
 | `terminal.setPermissions` | `{ "terminalId", "canWriteGeneral" }` | `Terminal`; só a janela; grava a permissão do quadro Geral (ver *Post-its*) |
+| `terminal.setManager` | `{ "terminalId", "manager" }` | `Terminal`; só a janela; marca ou desmarca o manager do space (um por space: marcar um desmarca o anterior) |
 | `note.list` | `{ "boardId" }` | `{ "notes": [Note] }`; só os abertos (sem `doneAt`) |
 | `note.listDone` | `{ "boardId" }` | `{ "notes": [Note] }`; só os concluídos, do mais recente para o mais antigo |
 | `note.create` | `{ "boardId", "title", "body"?, "color"?, "tags"?, "assignee"?, "links"?, "x"?, "y"? }` | `Note` |
@@ -107,6 +111,8 @@ Ao anexar, o servidor manda bytes que, aplicados num terminal limpo do mesmo tam
 2. As últimas até 1000 linhas do scrollback, depois as linhas da tela, cada célula com SGR de cor (256 cores ou RGB) e atributos (negrito, itálico, sublinhado, inverso) só quando mudam; `\r\n` entre linhas.
 3. Posição do cursor (`ESC[<row>;<col>H`), visibilidade (`ESC[?25h`/`l`) e modos que o programa ativou e que importam para a janela: teclado de aplicação (`ESC[?1h`), colar entre colchetes (`ESC[?2004h`), relato de mouse (`ESC[?1000h`/`1002h`/`1006h`).
 
+Depois de cada `terminal.resize`, o servidor manda o mesmo redesenho a todos os clientes anexados, no tamanho novo. Sem isso, a janela fica com a tela antiga, na grade antiga, e o que o programa desenha depois cai no lugar errado.
+
 ## Pastas de worktree do space
 
 A janela não descobre mais worktrees sozinha: a aba Git lista só as worktrees que os agentes informam pelo `set_worktree` (ver *Worktrees dos agentes* e `docs/plano-worktree-mcp.md`). `Space.worktreePatterns` continua guardado no servidor e editável pelo `space.configure` e pela tela de configuração do space, mas hoje não é usado para listar worktrees.
@@ -121,10 +127,36 @@ Decidido em 16/12/2026: um agente só fala com agentes do próprio space. É uma
   - `terminal.read`, `terminal.attach`, `terminal.resize`, `agent.prompt` e `terminal.rename` em terminal de outro space → `forbidden`;
   - `space.*`, `terminal.create`, `terminal.close`, `terminal.restart` e `server.shutdown` → `forbidden` (criar, fechar e encerrar é da pessoa, pela janela);
   - `agent.report` só vale para o próprio terminal.
+  - `terminal.create`, `agent.start`, `agent.stop` e `agent.clear` só o manager do space pode usar (ver *Manager do space*); para os outros, `forbidden`.
 - Conexão sem `session.identify` (a janela) tem acesso total.
-- `belka-server report` manda `session.identify` com `BELKA_TERMINAL_TOKEN` antes do `agent.report`.
+- `session.identify` aceita `client` opcional: `"mcp"` (o `belka-mcp`), `"report"` (o `belka-server report`) ou `"ctl"`; ausente = desconhecido.
+- `belka-server report` manda `session.identify` com `BELKA_TERMINAL_TOKEN` (e `client: "report"`) antes do `agent.report`.
+- `mcpConnected` do `Terminal` (só em memória, não vai ao banco): `true` enquanto houver ao menos uma conexão identificada com `client: "mcp"` daquele terminal. Ao abrir a primeira, e ao fechar a última, o servidor emite `terminal.updated`. `report` e `ctl` não contam. Serve para a Belka saber se o agente já está ligado ao MCP (ver *Configurar MCP pelo agente*).
 - Exceção futura, se precisar: opção por space "pode falar com: X", desligada por padrão.
 - O MCP da V3 segue a mesma regra.
+
+## Agentes do space (MCP)
+
+Decidido em 17/12/2026 (brief 177): o `belka-mcp` ensina a coordenação. As instructions do `initialize` trazem as regras (post-its, atividades, worktrees, reporte entre sessões, limites e workers sem memória), e a pessoa não precisa de nada no CLAUDE.md. O BELKA.md do autor deixa de ser necessário.
+
+- `list_agents`: `state.snapshot`, filtrado pelo space da conexão. Uma linha por terminal: `[id] nome · estado · agente · vivo ou parado`, com `(você)` no próprio. Sem a tela. As ferramentas que miram um agente aceitam o nome ou o id; nome repetido no space é recusado e pede o id. O `cwd` do `open_agent` é resolvido contra a pasta do agente, como no `set_worktree`.
+- `read_agent {name, lines?: 30}`: `terminal.read` com `lines` limitado a 200. O nome é resolvido só entre os terminais do próprio space.
+- `prompt_agent {name, text}`: `agent.prompt`. `agent_blocked` vira a frase "o agente está num diálogo de permissão: quem responde é a pessoa".
+- Nome inexistente ou de outro space: "Agente não encontrado neste space: <nome>", sem revelar outros spaces e sem chamar o servidor para ler ou digitar.
+- `open_agent {name, cwd?, command?}`: `terminal.create` no próprio space, com `command` padrão `["claude"]`. Só o manager; nome repetido no space é recusado antes de chamar o servidor.
+- `start_agent {name}`, `stop_agent {name}`, `clear_agent {name}`: `agent.start`, `agent.stop` e `agent.clear`. Só o manager. `agent_busy` vira "O agente está trabalhando: espere ele terminar."
+- `list_agents` marca `(manager)` no terminal manager do space.
+
+## Manager do space
+
+Decidido em 16/12/2026 (brief 181). Um terminal por space pode ser o manager: quem coordena os agentes desse space. A pessoa marca pela janela (menu de contexto do agente, "Marcar como manager do space"); o MCP não marca nem desmarca.
+
+- Só a janela grava o papel: `terminal.setManager`. Marcar um terminal desmarca o manager anterior do space. Fica no banco (`terminals.is_manager`) e vai no `Terminal` como `manager`.
+- Com o papel, a conexão identificada desse terminal pode, só no próprio space: `terminal.create`, `agent.start`, `agent.stop` e `agent.clear`. Ela não mexe no próprio terminal com `agent.*` (recusa `forbidden`).
+- O que continua só da janela: `terminal.close`, `terminal.restart`, `space.*`, `server.shutdown`, o quadro Geral e o próprio `terminal.setManager`.
+- Desligar (`agent.stop`) só com agente ocioso (`agent_busy` se trabalhando, `agent_blocked` num diálogo). Limpar (`agent.clear`) segue a mesma regra.
+- Nenhum comando é digitado com outro programa em primeiro plano (um editor, um `cat`, um `sh -c` de outra tarefa): o primeiro plano é lido como no detector de agentes (`tcgetpgrp` do pty). `agent.start` exige o próprio shell em primeiro plano; `agent.stop` e `agent.clear` exigem o agente detectado em primeiro plano. A pessoa pede; o manager não desliga nada por conta própria.
+- Nenhum terminal marcado: as quatro rotas dão `forbidden` para todos. Quem precisa da ação pede à pessoa.
 
 ## Post-its
 

@@ -20,6 +20,8 @@ private slots:
     void keepsNotesAndWriteGeneralPermissionAcrossReopen();
     void keepsActivitiesAcrossReopen();
     void migratesVersionOneNotesToQueuePositionZero();
+    void keepsManagerFlagAcrossReopen();
+    void migratesTerminalsWithoutManagerColumn();
     void migratesNotesWithoutDoneAtAsActive();
     void keepsDoneNotesAcrossReopen();
 };
@@ -227,6 +229,55 @@ void TstStore::migratesVersionOneNotesToQueuePositionZero()
     QVERIFY(note.has_value());
     QCOMPARE(note->title, QStringLiteral("antigo"));
     QCOMPARE(note->queuePosition, 0);
+}
+
+void TstStore::keepsManagerFlagAcrossReopen()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    {
+        Store store(dir.path());
+        QVERIFY(store.isOpen());
+        StoredTerminal stored;
+        stored.terminal.id = QStringLiteral("t1");
+        stored.terminal.spaceId = QStringLiteral("s1");
+        stored.terminal.name = QStringLiteral("manager");
+        stored.terminal.cwd = QStringLiteral("/tmp/demo");
+        stored.terminal.manager = true;
+        QVERIFY(store.saveTerminal(stored));
+    }
+    Store reopened(dir.path());
+    QVERIFY(reopened.isOpen());
+    QVERIFY(reopened.loadTerminals().first().terminal.manager);
+}
+
+void TstStore::migratesTerminalsWithoutManagerColumn()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString connection = QStringLiteral("legacy-terminals");
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        db.setDatabaseName(dir.path() + QStringLiteral("/belka.db"));
+        QVERIFY(db.open());
+        QSqlQuery query(db);
+        QVERIFY(query.exec(QStringLiteral("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")));
+        QVERIFY(query.exec(QStringLiteral("INSERT INTO meta (key, value) VALUES ('schema_version', '1')")));
+        QVERIFY(query.exec(QStringLiteral("CREATE TABLE terminals (id TEXT PRIMARY KEY, space_id TEXT NOT NULL, "
+                                          "name TEXT NOT NULL, cwd TEXT NOT NULL, command_json TEXT NOT NULL, "
+                                          "agent TEXT, agent_session TEXT, ord INTEGER NOT NULL)")));
+        QVERIFY(query.exec(QStringLiteral("INSERT INTO terminals VALUES ('t1', 's1', 'antigo', '/tmp/demo', "
+                                          "'[\"claude\"]', NULL, NULL, 0)")));
+    }
+    QSqlDatabase::removeDatabase(connection);
+
+    Store store(dir.path());
+    QVERIFY(store.isOpen());
+    const QList<StoredTerminal> terminals = store.loadTerminals();
+    QCOMPARE(terminals.size(), 1);
+    QCOMPARE(terminals.first().terminal.name, QStringLiteral("antigo"));
+    QVERIFY(!terminals.first().terminal.manager);
+    QVERIFY(!terminals.first().terminal.canWriteGeneral);
 }
 
 void TstStore::migratesNotesWithoutDoneAtAsActive()

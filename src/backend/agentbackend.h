@@ -69,6 +69,12 @@ public:
         Q_UNUSED(paneId); Q_UNUSED(canWriteGeneral);
         done(false, {}, unsupported());
     }
+    virtual bool supportsAgentManager() const { return false; }
+    virtual void setTerminalManager(const QString& paneId, bool manager, Done done)
+    {
+        Q_UNUSED(paneId); Q_UNUSED(manager);
+        done(false, {}, unsupported());
+    }
     virtual bool supportsNotes() const { return false; }
     virtual void listNotes(const QString& boardId, NotesDone done) { Q_UNUSED(boardId); done(false, {}, unsupported()); }
     virtual void listDoneNotes(const QString& boardId, NotesDone done) { Q_UNUSED(boardId); done(false, {}, unsupported()); }

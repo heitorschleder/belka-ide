@@ -51,16 +51,20 @@ QString defaultShell()
     return shell.isEmpty() ? QStringLiteral("/bin/sh") : shell;
 }
 
-bool isPlainShell(const QStringList& command)
+bool isShellName(const QString& name)
 {
     static const QStringList shells {QStringLiteral("sh"),   QStringLiteral("bash"), QStringLiteral("zsh"),
                                      QStringLiteral("fish"), QStringLiteral("dash"), QStringLiteral("ksh"),
                                      QStringLiteral("tcsh"), QStringLiteral("csh")};
+    return !name.isEmpty() && (name == QFileInfo(defaultShell()).fileName() || shells.contains(name));
+}
+
+bool isPlainShell(const QStringList& command)
+{
     if (command.isEmpty()) {
         return true;
     }
-    return command.size() == 1
-           && (command.first() == defaultShell() || shells.contains(QFileInfo(command.first()).fileName()));
+    return command.size() == 1 && (command.first() == defaultShell() || isShellName(QFileInfo(command.first()).fileName()));
 }
 
 QString shellQuoted(const QString& argument)
@@ -1080,6 +1084,100 @@ Result<protocol::Terminal> ServerState::setTerminalPermissions(const QString& te
     return R::success(it->terminal);
 }
 
+Result<protocol::Terminal> ServerState::setTerminalManager(const QString& terminalId, bool manager)
+{
+    using R = Result<protocol::Terminal>;
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (it->terminal.manager == manager) {
+        return R::success(it->terminal);
+    }
+    if (manager) {
+        for (auto other = m_terminals.begin(); other != m_terminals.end(); ++other) {
+            if (other.key() == terminalId || other->terminal.spaceId != it->terminal.spaceId || !other->terminal.manager) {
+                continue;
+            }
+            other->terminal.manager = false;
+            if (!persist(*other)) {
+                return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+            }
+            emit terminalUpdated(protocol::toJson(other->terminal));
+        }
+    }
+    it->terminal.manager = manager;
+    if (!persist(*it)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit terminalUpdated(protocol::toJson(it->terminal));
+    return R::success(it->terminal);
+}
+
+Result<protocol::Terminal> ServerState::startAgent(const QString& terminalId)
+{
+    using R = Result<protocol::Terminal>;
+    const auto it = m_terminals.constFind(terminalId);
+    if (it == m_terminals.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (isPlainShell(it->command)) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("o terminal não tem comando de agente"));
+    }
+    if (it->session) {
+        if (!it->terminal.agent.isEmpty()) {
+            return R::failure(QStringLiteral("bad_request"), QStringLiteral("o agente já está rodando"));
+        }
+        if (it->session->hasPendingInput()) {
+            return R::failure(QStringLiteral("bad_request"), QStringLiteral("o agente já está sendo ligado"));
+        }
+        if (!it->session->shellInForeground()) {
+            return R::failure(QStringLiteral("bad_request"), QStringLiteral("há outro programa rodando nesse terminal"));
+        }
+        it->session->write(shellLine(it->command));
+        return R::success(it->terminal);
+    }
+    const bool resume = !it->terminal.agentSession.isEmpty();
+    return restartTerminal(terminalId, resume, it->terminal.cols, it->terminal.rows);
+}
+
+Result<Empty> ServerState::stopAgent(const QString& terminalId)
+{
+    return typeIntoIdleAgent(terminalId, QStringLiteral("/exit"));
+}
+
+Result<Empty> ServerState::clearAgent(const QString& terminalId)
+{
+    return typeIntoIdleAgent(terminalId, QStringLiteral("/clear"));
+}
+
+Result<Empty> ServerState::typeIntoIdleAgent(const QString& terminalId, const QString& text)
+{
+    using R = Result<Empty>;
+    const auto it = m_terminals.constFind(terminalId);
+    if (it == m_terminals.constEnd()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("terminal não encontrado"));
+    }
+    if (!it->session) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("o terminal não tem agente rodando"));
+    }
+    if (it->session->shellInForeground()) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("o terminal não tem agente rodando"));
+    }
+    if (it->terminal.agent.isEmpty() || it->session->foregroundProcess() != it->terminal.agent) {
+        return R::failure(QStringLiteral("bad_request"), QStringLiteral("há outro programa rodando nesse terminal"));
+    }
+    if (it->terminal.status == protocol::Status::Working) {
+        return R::failure(QStringLiteral("agent_busy"), QStringLiteral("o agente está trabalhando"));
+    }
+    if (it->terminal.status == protocol::Status::Blocked) {
+        return R::failure(QStringLiteral("agent_blocked"), QStringLiteral("agente aguardando confirmação"));
+    }
+    it->session->write(text.toUtf8());
+    it->session->write(QByteArrayLiteral("\r"));
+    return R::success(Empty {});
+}
+
 Result<protocol::Terminal> ServerState::findTerminal(const QString& terminalId) const
 {
     using R = Result<protocol::Terminal>;
@@ -1192,6 +1290,16 @@ void ServerState::onStatusChanged(const QString& terminalId, TerminalSession* se
         {QStringLiteral("status"), protocol::statusToString(status)},
         {QStringLiteral("agent"), nullableText(agent)},
     });
+}
+
+void ServerState::setMcpConnected(const QString& terminalId, bool connected)
+{
+    auto it = m_terminals.find(terminalId);
+    if (it == m_terminals.end() || it->terminal.mcpConnected == connected) {
+        return;
+    }
+    it->terminal.mcpConnected = connected;
+    emit terminalUpdated(protocol::toJson(it->terminal));
 }
 
 void ServerState::onTitleChanged(const QString& terminalId, TerminalSession* session, const QString& title)

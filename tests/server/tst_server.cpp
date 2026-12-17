@@ -222,6 +222,35 @@ QJsonObject identify(TestClient& client, const QString& token)
     return client.request(QStringLiteral("session.identify"), {{QStringLiteral("token"), token}});
 }
 
+QJsonObject identifyAs(TestClient& client, const QString& token, const QString& kind)
+{
+    return client.request(QStringLiteral("session.identify"),
+                          {{QStringLiteral("token"), token}, {QStringLiteral("client"), kind}});
+}
+
+bool mcpConnectedIn(TestClient& client, const QString& terminalId)
+{
+    const QJsonArray terminals = resultOf(client.request(QStringLiteral("state.snapshot"))).value(QStringLiteral("terminals")).toArray();
+    for (const QJsonValue& terminal : terminals) {
+        if (terminal.toObject().value(QStringLiteral("id")).toString() == terminalId)
+            return terminal.toObject().value(QStringLiteral("mcpConnected")).toBool();
+    }
+    return false;
+}
+
+bool terminalUpdatedTo(const TestClient& client, const QString& terminalId, bool connected)
+{
+    for (const QJsonObject& event : client.events()) {
+        const QJsonObject data = event.value(QStringLiteral("data")).toObject();
+        if (event.value(QStringLiteral("event")).toString() == QLatin1String("terminal.updated")
+            && data.value(QStringLiteral("id")).toString() == terminalId
+            && data.value(QStringLiteral("mcpConnected")).toBool() == connected) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QJsonObject createNoteOn(TestClient& client, const QString& boardId, const QString& title)
 {
     return resultOf(client.request(QStringLiteral("note.create"),
@@ -304,8 +333,15 @@ private slots:
     void agentIsRecognizedAsChildOfShell();
     void attachedClientReachesProcess();
     void promptIsRefusedWhenAgentBlocked();
+    void onlyWindowMarksManagerAndOnePerSpace();
+    void managerActsOnlyInItsSpaceAndOnItsWorkers();
+    void agentStopAndClearRespectWorkingAndBlocked();
+    void agentStartTypesCommandOnLiveTerminal();
+    void agentStartResumesStoppedTerminalAfterRestart();
+    void agentRefusesWhenOtherProgramIsInFront();
     void stateSurvivesRestartWithTerminalsDead();
     void identifyRequiresValidToken();
+    void mcpConnectedFollowsMcpClients();
     void identifiedClientSeesOnlyItsSpace();
     void identifiedClientIsRefusedOutsideItsSpace();
     void identifiedClientReceivesOnlyItsEvents();
@@ -647,6 +683,48 @@ void TstServer::identifyRequiresValidToken()
     QCOMPARE(resultOf(identified).value(QStringLiteral("terminalId")).toString(), agent.terminalId);
     QCOMPARE(resultOf(identified).value(QStringLiteral("spaceId")).toString(), spaceId);
     QCOMPARE(errorCodeOf(identify(rogue, agent.token)), QStringLiteral("forbidden"));
+}
+
+void TstServer::mcpConnectedFollowsMcpClients()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    QVERIFY(control.request(QStringLiteral("events.subscribe")).contains(QStringLiteral("result")));
+    const QString spaceId = createSpace(control, harness);
+    const Spawned agent = spawnAgentTerminal(control, harness, spaceId, QStringLiteral("mcp"));
+    QVERIFY(!agent.token.isEmpty());
+    QVERIFY(!mcpConnectedIn(control, agent.terminalId));
+
+    {
+        TestClient report(harness.socketPath);
+        QVERIFY(identifyAs(report, agent.token, QStringLiteral("report")).contains(QStringLiteral("result")));
+    }
+    QVERIFY(!mcpConnectedIn(control, agent.terminalId));
+
+    {
+        TestClient first(harness.socketPath);
+        QVERIFY(identifyAs(first, agent.token, QStringLiteral("mcp")).contains(QStringLiteral("result")));
+        QVERIFY(mcpConnectedIn(control, agent.terminalId));
+        QVERIFY(waitUntil([&] { return terminalUpdatedTo(control, agent.terminalId, true); }));
+        {
+            TestClient second(harness.socketPath);
+            QVERIFY(identifyAs(second, agent.token, QStringLiteral("mcp")).contains(QStringLiteral("result")));
+            QVERIFY(mcpConnectedIn(control, agent.terminalId));
+        }
+        QTest::qWait(200);
+        QVERIFY(mcpConnectedIn(control, agent.terminalId));
+    }
+    QVERIFY(waitUntil([&] { return !mcpConnectedIn(control, agent.terminalId); }));
+    QVERIFY(waitUntil([&] { return terminalUpdatedTo(control, agent.terminalId, false); }));
+
+    {
+        TestClient attaching(harness.socketPath);
+        QVERIFY(identifyAs(attaching, agent.token, QStringLiteral("mcp")).contains(QStringLiteral("result")));
+        QVERIFY(mcpConnectedIn(control, agent.terminalId));
+        QVERIFY(attaching.request(QStringLiteral("terminal.attach"), {{QStringLiteral("terminalId"), agent.terminalId}})
+                    .contains(QStringLiteral("result")));
+    }
+    QVERIFY(waitUntil([&] { return !mcpConnectedIn(control, agent.terminalId); }));
 }
 
 void TstServer::identifiedClientSeesOnlyItsSpace()
@@ -1704,6 +1782,257 @@ void TstServer::worktreesSurviveRestart()
     QCOMPARE(list.size(), 1);
     QCOMPARE(list.first().toObject().value(QStringLiteral("path")).toString(), repo);
     QCOMPARE(list.first().toObject().value(QStringLiteral("base")).toString(), QStringLiteral("main"));
+}
+
+QJsonObject terminalInSnapshot(TestClient& client, const QString& terminalId)
+{
+    for (const QJsonValue& value : resultOf(client.request(QStringLiteral("state.snapshot")))
+                                       .value(QStringLiteral("terminals"))
+                                       .toArray()) {
+        if (value.toObject().value(QStringLiteral("id")).toString() == terminalId) {
+            return value.toObject();
+        }
+    }
+    return {};
+}
+
+QString writeFakeClaude(const Harness& harness)
+{
+    const QString fakeAgent = harness.workDir + QStringLiteral("/claude");
+    QFile script(fakeAgent);
+    script.open(QIODevice::WriteOnly);
+    script.write("#!/bin/sh\nsleep 30\n");
+    script.close();
+    QFile::setPermissions(fakeAgent, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return fakeAgent;
+}
+
+bool isManagerInSnapshot(TestClient& client, const QString& terminalId)
+{
+    const QJsonArray terminals = resultOf(client.request(QStringLiteral("state.snapshot")))
+                                     .value(QStringLiteral("terminals"))
+                                     .toArray();
+    for (const QJsonValue& value : terminals) {
+        if (value.toObject().value(QStringLiteral("id")).toString() == terminalId) {
+            return value.toObject().value(QStringLiteral("manager")).toBool();
+        }
+    }
+    return false;
+}
+
+void TstServer::onlyWindowMarksManagerAndOnePerSpace()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceId = createSpace(control, harness);
+    const Spawned a = spawnAgentTerminal(control, harness, spaceId, QStringLiteral("ma"));
+    const Spawned b = spawnAgentTerminal(control, harness, spaceId, QStringLiteral("mb"));
+
+    TestClient agent(harness.socketPath);
+    QVERIFY(identify(agent, a.token).contains(QStringLiteral("result")));
+    QCOMPARE(errorCodeOf(agent.request(QStringLiteral("terminal.setManager"),
+                                       {{QStringLiteral("terminalId"), a.terminalId},
+                                        {QStringLiteral("manager"), true}})),
+             QStringLiteral("forbidden"));
+
+    QVERIFY(resultOf(control.request(QStringLiteral("terminal.setManager"),
+                                     {{QStringLiteral("terminalId"), a.terminalId},
+                                      {QStringLiteral("manager"), true}}))
+                .value(QStringLiteral("manager"))
+                .toBool());
+    QVERIFY(isManagerInSnapshot(control, a.terminalId));
+
+    QVERIFY(resultOf(control.request(QStringLiteral("terminal.setManager"),
+                                     {{QStringLiteral("terminalId"), b.terminalId},
+                                      {QStringLiteral("manager"), true}}))
+                .value(QStringLiteral("manager"))
+                .toBool());
+    QVERIFY(!isManagerInSnapshot(control, a.terminalId));
+    QVERIFY(isManagerInSnapshot(control, b.terminalId));
+
+    harness.stop();
+    harness.start();
+    QVERIFY(harness.started);
+    TestClient reopened(harness.socketPath);
+    QVERIFY(!isManagerInSnapshot(reopened, a.terminalId));
+    QVERIFY(isManagerInSnapshot(reopened, b.terminalId));
+}
+
+void TstServer::managerActsOnlyInItsSpaceAndOnItsWorkers()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceA = createSpace(control, harness);
+    const QString spaceB = createSpace(control, harness);
+    const Spawned manager = spawnAgentTerminal(control, harness, spaceA, QStringLiteral("mgr"));
+    const Spawned worker = spawnAgentTerminal(control, harness, spaceA, QStringLiteral("wrk"));
+    const Spawned other = spawnAgentTerminal(control, harness, spaceB, QStringLiteral("oth"));
+    QVERIFY(resultOf(control.request(QStringLiteral("terminal.setManager"),
+                                     {{QStringLiteral("terminalId"), manager.terminalId},
+                                      {QStringLiteral("manager"), true}}))
+                .value(QStringLiteral("manager"))
+                .toBool());
+
+    TestClient asManager(harness.socketPath);
+    QVERIFY(identify(asManager, manager.token).contains(QStringLiteral("result")));
+    const QJsonObject created = asManager.request(QStringLiteral("terminal.create"),
+                                                  {{QStringLiteral("spaceId"), spaceA},
+                                                   {QStringLiteral("name"), QStringLiteral("novo")},
+                                                   {QStringLiteral("command"), QJsonArray {QStringLiteral("/bin/sh"),
+                                                                                           QStringLiteral("-c"),
+                                                                                           QStringLiteral("sleep 5")}}});
+    QVERIFY(created.contains(QStringLiteral("result")));
+    QCOMPARE(resultOf(created).value(QStringLiteral("spaceId")).toString(), spaceA);
+    QCOMPARE(errorCodeOf(asManager.request(QStringLiteral("terminal.create"),
+                                           {{QStringLiteral("spaceId"), spaceB},
+                                            {QStringLiteral("name"), QStringLiteral("fora")}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(asManager.request(QStringLiteral("agent.start"),
+                                           {{QStringLiteral("terminalId"), other.terminalId}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(asManager.request(QStringLiteral("agent.stop"),
+                                           {{QStringLiteral("terminalId"), other.terminalId}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(asManager.request(QStringLiteral("agent.clear"),
+                                           {{QStringLiteral("terminalId"), manager.terminalId}})),
+             QStringLiteral("forbidden"));
+
+    TestClient asWorker(harness.socketPath);
+    QVERIFY(identify(asWorker, worker.token).contains(QStringLiteral("result")));
+    QCOMPARE(errorCodeOf(asWorker.request(QStringLiteral("terminal.create"),
+                                          {{QStringLiteral("spaceId"), spaceA},
+                                           {QStringLiteral("name"), QStringLiteral("nao")}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(asWorker.request(QStringLiteral("agent.stop"),
+                                          {{QStringLiteral("terminalId"), worker.terminalId}})),
+             QStringLiteral("forbidden"));
+    QCOMPARE(errorCodeOf(asWorker.request(QStringLiteral("agent.start"),
+                                          {{QStringLiteral("terminalId"), worker.terminalId}})),
+             QStringLiteral("forbidden"));
+}
+
+void TstServer::agentStopAndClearRespectWorkingAndBlocked()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceId = createSpace(control, harness);
+    const Spawned manager = spawnAgentTerminal(control, harness, spaceId, QStringLiteral("stp"));
+    const QString plainId = createTerminal(control, spaceId, {});
+    const QString workerId = createTerminal(control, spaceId, {writeFakeClaude(harness)});
+    QVERIFY(waitUntil([&] { return terminalInSnapshot(control, workerId).value(QStringLiteral("agent")).toString() == QStringLiteral("claude"); }));
+    QVERIFY(control.request(QStringLiteral("terminal.setManager"),
+                            {{QStringLiteral("terminalId"), manager.terminalId},
+                             {QStringLiteral("manager"), true}})
+                .contains(QStringLiteral("result")));
+
+    TestClient asManager(harness.socketPath);
+    QVERIFY(identify(asManager, manager.token).contains(QStringLiteral("result")));
+    QCOMPARE(errorCodeOf(asManager.request(QStringLiteral("agent.stop"),
+                                           {{QStringLiteral("terminalId"), plainId}})),
+             QStringLiteral("bad_request"));
+
+    QVERIFY(control.request(QStringLiteral("agent.report"),
+                            {{QStringLiteral("terminalId"), workerId},
+                             {QStringLiteral("status"), QStringLiteral("working")}})
+                .contains(QStringLiteral("result")));
+    QCOMPARE(errorCodeOf(asManager.request(QStringLiteral("agent.stop"),
+                                           {{QStringLiteral("terminalId"), workerId}})),
+             QStringLiteral("agent_busy"));
+    QCOMPARE(errorCodeOf(asManager.request(QStringLiteral("agent.clear"),
+                                           {{QStringLiteral("terminalId"), workerId}})),
+             QStringLiteral("agent_busy"));
+
+    QVERIFY(control.request(QStringLiteral("agent.report"),
+                            {{QStringLiteral("terminalId"), workerId},
+                             {QStringLiteral("status"), QStringLiteral("blocked")}})
+                .contains(QStringLiteral("result")));
+    QCOMPARE(errorCodeOf(asManager.request(QStringLiteral("agent.stop"),
+                                           {{QStringLiteral("terminalId"), workerId}})),
+             QStringLiteral("agent_blocked"));
+    QCOMPARE(errorCodeOf(asManager.request(QStringLiteral("agent.clear"),
+                                           {{QStringLiteral("terminalId"), workerId}})),
+             QStringLiteral("agent_blocked"));
+
+    QVERIFY(control.request(QStringLiteral("agent.report"),
+                            {{QStringLiteral("terminalId"), workerId},
+                             {QStringLiteral("status"), QStringLiteral("idle")}})
+                .contains(QStringLiteral("result")));
+    QVERIFY(asManager.request(QStringLiteral("agent.clear"),
+                              {{QStringLiteral("terminalId"), workerId}})
+                .contains(QStringLiteral("result")));
+    QVERIFY(asManager.request(QStringLiteral("agent.stop"),
+                              {{QStringLiteral("terminalId"), workerId}})
+                .contains(QStringLiteral("result")));
+}
+
+void TstServer::agentStartTypesCommandOnLiveTerminal()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceId = createSpace(control, harness);
+    const QString marker = harness.workDir + QStringLiteral("/start-runs");
+    const QString terminalId = createTerminal(control, spaceId,
+                                              {QStringLiteral("/bin/sh"), QStringLiteral("-c"),
+                                               QStringLiteral("echo run >> \"$0\""), marker});
+    QVERIFY(waitUntil([&] { return readTokenFile(marker) == QStringLiteral("run\n"); }));
+
+    QVERIFY(waitUntil([&] {
+        return control.request(QStringLiteral("agent.start"), {{QStringLiteral("terminalId"), terminalId}})
+            .contains(QStringLiteral("result"));
+    }));
+    QVERIFY(waitUntil([&] { return readTokenFile(marker) == QStringLiteral("run\nrun\n"); }));
+
+    const QString plainId = createTerminal(control, spaceId, {});
+    QCOMPARE(errorCodeOf(control.request(QStringLiteral("agent.start"),
+                                         {{QStringLiteral("terminalId"), plainId}})),
+             QStringLiteral("bad_request"));
+}
+
+void TstServer::agentRefusesWhenOtherProgramIsInFront()
+{
+    Harness harness;
+    TestClient control(harness.socketPath);
+    const QString spaceId = createSpace(control, harness);
+    const QString terminalId = createTerminal(control, spaceId,
+                                              {QStringLiteral("/bin/sh"), QStringLiteral("-c"),
+                                               QStringLiteral("echo ready; exec cat")});
+    QVERIFY(waitUntil([&] { return readText(control, terminalId).contains(QStringLiteral("ready")); }));
+    QTest::qWait(200);
+
+    const QString busy = QStringLiteral("há outro programa rodando nesse terminal");
+    const QJsonObject started = control.request(QStringLiteral("agent.start"), {{QStringLiteral("terminalId"), terminalId}});
+    QCOMPARE(errorCodeOf(started), QStringLiteral("bad_request"));
+    QCOMPARE(started.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString(), busy);
+    const QJsonObject stopped = control.request(QStringLiteral("agent.stop"), {{QStringLiteral("terminalId"), terminalId}});
+    QCOMPARE(stopped.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString(), busy);
+    const QJsonObject cleared = control.request(QStringLiteral("agent.clear"), {{QStringLiteral("terminalId"), terminalId}});
+    QCOMPARE(cleared.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString(), busy);
+}
+
+void TstServer::agentStartResumesStoppedTerminalAfterRestart()
+{
+    Harness harness;
+    QString terminalId;
+    {
+        TestClient control(harness.socketPath);
+        const QString spaceId = createSpace(control, harness);
+        terminalId = createTerminal(control, spaceId,
+                                    {QStringLiteral("/bin/sh"), QStringLiteral("-c"), QStringLiteral("sleep 5")});
+        QVERIFY(control.request(QStringLiteral("agent.report"),
+                                {{QStringLiteral("terminalId"), terminalId},
+                                 {QStringLiteral("status"), QStringLiteral("idle")},
+                                 {QStringLiteral("agentSession"), QStringLiteral("sessao-181")}})
+                    .contains(QStringLiteral("result")));
+    }
+    harness.stop();
+    harness.start();
+    QVERIFY(harness.started);
+
+    TestClient control(harness.socketPath);
+    const QJsonObject started = resultOf(control.request(QStringLiteral("agent.start"),
+                                                         {{QStringLiteral("terminalId"), terminalId}}));
+    QVERIFY(started.value(QStringLiteral("alive")).toBool());
+    QVERIFY(waitUntil([&] { return readText(control, terminalId).contains(QStringLiteral("--resume sessao-181")); }));
 }
 
 QTEST_GUILESS_MAIN(TstServer)

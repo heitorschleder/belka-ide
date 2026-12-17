@@ -3,7 +3,6 @@
 #include "dialogframe.h"
 
 #include <QComboBox>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -59,13 +58,7 @@ NewAgentDialog::NewAgentDialog(const QString& defaultFolder, QWidget* parent, bo
     form->addRow(QStringLiteral("Tipo"), m_kind);
     form->addRow(QStringLiteral("Pasta"), folderRow);
 
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Criar"));
-    buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("primary"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
-    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    form->addRow(buttons);
+    form->addRow(dialogFooter(this, QStringLiteral("Criar")));
 
     applyDialogFrame(this, DialogSizing::Content);
 }

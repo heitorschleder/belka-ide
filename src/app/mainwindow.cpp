@@ -6,6 +6,8 @@
 #include "boardview.h"
 #include "consoleview.h"
 #include "frameless.h"
+#include "messagedialog.h"
+#include "newspacedialog.h"
 #include "icons.h"
 #include "settingsview.h"
 #include "toolrail.h"
@@ -17,6 +19,7 @@
 #include "spaceconfigdialog.h"
 #include "theme/theme.h"
 
+#include "app/mcpsetup.h"
 #include "backend/belkabackend.h"
 #include "protocol/protocol.h"
 #include "review/commentpopover.h"
@@ -28,9 +31,7 @@
 #include <QComboBox>
 #include <QCursor>
 #include <QDialog>
-#include <QMessageBox>
 #include <QDir>
-#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QLineEdit>
@@ -252,11 +253,14 @@ void MainWindow::connectBackend()
         if (!belka || m_outdatedAsked)
             return;
         m_outdatedAsked = true;
-        QMessageBox box(QMessageBox::Warning, QStringLiteral("Servidor desatualizado"), detail, QMessageBox::NoButton, this);
-        auto* restart = box.addButton(QStringLiteral("Reiniciar servidor"), QMessageBox::AcceptRole);
-        box.addButton(QStringLiteral("Agora não"), QMessageBox::RejectRole);
-        box.exec();
-        if (box.clickedButton() == restart)
+        ConfirmRequest request;
+        request.title = QStringLiteral("Servidor desatualizado");
+        request.text = QStringLiteral("O belka-server em execução é de uma versão anterior. Reinicie o servidor para usar as novidades.");
+        request.informative = QStringLiteral("Reiniciar encerra os terminais abertos; os agentes podem ser retomados depois.");
+        request.confirmText = QStringLiteral("Reiniciar servidor");
+        request.cancelText = QStringLiteral("Agora não");
+        request.tone = DialogTone::Warning;
+        if (askConfirmation(this, request))
             belka->restartServer();
     });
 
@@ -291,6 +295,12 @@ void MainWindow::connectBackend()
     connect(m_activity, &ActivityView::terminalRequested, this, [this](const QString& paneId) {
         m_console->selectAgent(paneId);
         showTool(Tool::Console);
+    });
+    connect(m_console, &ConsoleView::mcpPromptRequested, this, [this](const QString& paneId) { sendMcpPrompt(paneId); });
+    connect(m_settings, &SettingsView::mcpPromptRequested, this, [this](const QString& paneId) {
+        sendMcpPrompt(paneId);
+        showTool(Tool::Console);
+        m_console->selectAgent(paneId);
     });
     connect(m_activity, &ActivityView::activityPromptRequested, this, [this](const QString& paneId) {
         m_backend->prompt(paneId, agentinstructions::activityPromptText(), [this](bool ok, const QString&, const QString& error) {
@@ -593,13 +603,7 @@ void MainWindow::addWorktree()
     folderRow->addWidget(browse);
     form->addRow(QStringLiteral("Agente"), agents);
     form->addRow(QStringLiteral("Pasta"), folderRow);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Adicionar"));
-    buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("primary"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form->addRow(buttons);
+    form->addRow(dialogFooter(&dialog, QStringLiteral("Adicionar")));
     applyDialogFrame(&dialog, DialogSizing::Content);
     if (dialog.exec() != QDialog::Accepted || folder->text().trimmed().isEmpty())
         return;
@@ -847,35 +851,11 @@ void MainWindow::renameAgent(const QString& paneId)
 
 void MainWindow::createSpace()
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Novo space"));
-    auto* form = new QFormLayout(&dialog);
-    auto* label = new QLineEdit;
-    label->setPlaceholderText(QStringLiteral("Nome do space"));
-    auto* folder = new QLineEdit(QDir::homePath());
-    auto* browse = new QPushButton(QStringLiteral("Escolher…"));
-    connect(browse, &QPushButton::clicked, &dialog, [&dialog, folder] {
-        const QString dir = QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Pasta do space"), folder->text());
-        if (!dir.isEmpty())
-            folder->setText(dir);
-    });
-    auto* folderRow = new QHBoxLayout;
-    folderRow->addWidget(folder, 1);
-    folderRow->addWidget(browse);
-    form->addRow(QStringLiteral("Nome"), label);
-    form->addRow(QStringLiteral("Pasta"), folderRow);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Criar"));
-    buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("primary"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form->addRow(buttons);
-    applyDialogFrame(&dialog, DialogSizing::Content);
-    if (dialog.exec() != QDialog::Accepted || label->text().trimmed().isEmpty())
+    NewSpaceDialog dialog(QDir::homePath(), this);
+    if (dialog.exec() != QDialog::Accepted || dialog.spaceName().isEmpty())
         return;
 
-    m_backend->createSpace(label->text().trimmed(), folder->text(),
+    m_backend->createSpace(dialog.spaceName(), dialog.folder(),
                            [this](bool ok, const QString& id, const QString& error) {
         if (ok)
             m_console->selectWorkspace(id);
@@ -958,6 +938,16 @@ void MainWindow::showSpaceMenu(const QPoint& globalPos)
     menu.exec(globalPos);
 }
 
+void MainWindow::sendMcpPrompt(const QString& paneId)
+{
+    const herdr::Agent* agent = m_backend->snapshot().findAgent(paneId);
+    const QString prompt = mcp::agentSetupPromptText(mcp::launcher(), agent ? agent->agent : QString());
+    m_backend->prompt(paneId, prompt, [this](bool ok, const QString&, const QString& error) {
+        if (!ok)
+            showStatus(QStringLiteral("Falha ao enviar ao agente: %1").arg(error), kStatusMessageMs);
+    });
+}
+
 void MainWindow::showAbout()
 {
     QDialog dialog(this);
@@ -973,7 +963,7 @@ void MainWindow::showAbout()
                                 .arg(QCoreApplication::applicationVersion()));
     name->setAlignment(Qt::AlignCenter);
     layout->addWidget(name);
-    auto* text = makeLabel(QStringLiteral("Agentes de código em terminais que sobrevivem à janela, e a revisão do diff de cada um.\nLicença MIT."), true);
+    auto* text = makeLabel(QStringLiteral("Ambiente para acompanhar, coordenar e revisar agentes de código.\nLicença MIT."), true);
     text->setAlignment(Qt::AlignCenter);
     layout->addWidget(text);
     applyDialogFrame(&dialog, DialogSizing::Content);

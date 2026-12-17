@@ -32,6 +32,7 @@ public:
     void resize(QSize cells);
     void terminate();
     void typeWhenReady(const QByteArray& input);
+    bool hasPendingInput() const;
     void report(protocol::Status status, const QDateTime& now);
 
     bool isRunning() const;
@@ -39,6 +40,8 @@ public:
     QString agent() const;
     protocol::Status status() const;
     QString foregroundCwd() const;
+    QString foregroundProcess() const;
+    bool shellInForeground() const;
 
 signals:
     void exited(int exitCode);

@@ -3,12 +3,12 @@
 #include <QString>
 
 class QDialog;
+class QWidget;
 
 namespace belka::app {
 
 inline constexpr int kDialogWidth = 640;
 inline constexpr int kDialogHeight = 400;
-inline constexpr int kDialogMinimumContentHeight = 200;
 
 enum class DialogSizing {
     Content,
@@ -16,5 +16,6 @@ enum class DialogSizing {
 };
 
 void applyDialogFrame(QDialog* dialog, DialogSizing sizing, const QString& settingsKey = {});
+QWidget* dialogFooter(QDialog* dialog, const QString& confirmText);
 
 }

@@ -3,6 +3,8 @@
 #include <QLocalSocket>
 #include <QRegularExpression>
 
+#include <unistd.h>
+
 #include <utility>
 
 namespace belka::server {
@@ -82,6 +84,10 @@ void TerminalSession::resize(QSize cells)
 {
     m_screen.resize(cells);
     m_pty->resize(cells);
+    const QByteArray repaint = m_screen.redraw(0);
+    for (QLocalSocket* client : std::as_const(m_clients)) {
+        client->write(repaint);
+    }
 }
 
 void TerminalSession::terminate()
@@ -96,6 +102,11 @@ void TerminalSession::typeWhenReady(const QByteArray& input)
     }
     m_pendingInput = input;
     m_inputTimer.start(kTypeDelayMs);
+}
+
+bool TerminalSession::hasPendingInput() const
+{
+    return !m_pendingInput.isEmpty();
 }
 
 void TerminalSession::flushPendingInput()
@@ -141,6 +152,16 @@ QString TerminalSession::agent() const
 protocol::Status TerminalSession::status() const
 {
     return m_status;
+}
+
+QString TerminalSession::foregroundProcess() const
+{
+    return isRunning() ? foregroundProcessName(m_pty->masterFd()) : QString();
+}
+
+bool TerminalSession::shellInForeground() const
+{
+    return isRunning() && tcgetpgrp(m_pty->masterFd()) == m_pty->pid();
 }
 
 QString TerminalSession::foregroundCwd() const
