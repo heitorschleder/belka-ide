@@ -28,12 +28,13 @@ IDE leve em Qt 6/C++ para acompanhar agentes de código e revisar o diff de cada
 
 ### Linux
 
-Baixe `Belka_IDE-x86_64.AppImage` na página de releases do GitHub, dê permissão de execução e rode:
+Instale com uma linha. O script copia a versão para `~/.local` e cria os comandos `belka-ide`, `belka-server` e `belka-mcp`:
 
 ```
-chmod +x Belka_IDE-x86_64.AppImage
-./Belka_IDE-x86_64.AppImage
+curl -fsSL https://github.com/thiemmerich/belka-ide/releases/latest/download/install.sh | bash
 ```
+
+Rodar a mesma linha de novo atualiza. Para desinstalar, `bash install.sh --uninstall` (os dados em `~/.local/share/belka` são mantidos). Detalhes e a opção de AppImage direto em [docs/instalacao.md](docs/instalacao.md).
 
 ### macOS
 
