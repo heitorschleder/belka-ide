@@ -5,6 +5,7 @@
 #include "perf/perflog.h"
 #include "icons.h"
 #include "island.h"
+#include "app/mcpsetup.h"
 #include "terminal/terminalwidget.h"
 #include "theme/theme.h"
 
@@ -13,6 +14,8 @@
 #include <algorithm>
 #include <QEvent>
 #include <QFrame>
+#include <QGuiApplication>
+#include <QClipboard>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QKeyEvent>
@@ -112,6 +115,7 @@ const QColor kIdleSpaceDot(0x3A, 0x3E, 0x46);
 const QString kSidebarCollapsedKey = QStringLiteral("console/sidebarCollapsed");
 const QString kExpandedPrefix = QStringLiteral("console/expanded/");
 const QString kSidebarWidthKey = QStringLiteral("console/sidebarWidth");
+const auto kMcpHiddenSpacesKey = "mcpSetup/hiddenSpaces";
 
 QString hex(const QColor& color)
 {
@@ -278,6 +282,21 @@ QString elided(const QFontMetrics& metrics, const QString& text, int width)
 QSettings sidebarSettings()
 {
     return QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
+}
+
+QStringList mcpHiddenSpaces()
+{
+    return sidebarSettings().value(QLatin1String(kMcpHiddenSpacesKey)).toStringList();
+}
+
+void hideMcpSetup(const QString& spaceId)
+{
+    QStringList hidden = mcpHiddenSpaces();
+    if (hidden.contains(spaceId))
+        return;
+    hidden.append(spaceId);
+    QSettings settings = sidebarSettings();
+    settings.setValue(QLatin1String(kMcpHiddenSpacesKey), hidden);
 }
 
 QWidget* styledWidget(const QString& name)
@@ -744,6 +763,10 @@ struct ConsoleView::Private {
     QLabel* reviewLabel = nullptr;
     QPushButton* reviewButton = nullptr;
     QPushButton* activityButton = nullptr;
+    QWidget* mcpBar = nullptr;
+    QPushButton* mcpSend = nullptr;
+    QPushButton* mcpCopy = nullptr;
+    QPushButton* mcpLater = nullptr;
     QWidget* tabStrip = nullptr;
     backend::AgentBackend* agentBackend = nullptr;
     QWidget* noTerminals = nullptr;
@@ -1285,6 +1308,11 @@ struct ConsoleView::Private {
 
         shellBanner->setVisible(!plain() && paneId.isEmpty() && hasWorkspace(workspaceId) && !shellNoticeDismissed);
 
+        const bool showMcp = current && current->alive && !current->agent.isEmpty() && !current->mcpConnected
+                             && !mcpHiddenSpaces().contains(workspaceId);
+        mcpBar->setVisible(showMcp);
+        mcpSend->setEnabled(current && current->status != herdr::AgentStatus::Blocked);
+
         const int changes = changeCounts.value(paneId);
         const int activities = activityCounts.value(paneId);
         const bool activitySupported = agentBackend && agentBackend->supportsActivities();
@@ -1625,6 +1653,28 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->reviewBar->setVisible(false);
     mainLayout->addWidget(d->reviewBar);
 
+    d->mcpBar = new QWidget;
+    d->mcpBar->setObjectName(QStringLiteral("mcpSetupBar"));
+    d->mcpBar->setStyleSheet(QStringLiteral("QWidget#mcpSetupBar { background: #2B2D30; border-top: 1px solid #393B40; } QLabel { color: #C8CCD4; }"));
+    auto* mcpLayout = new QHBoxLayout(d->mcpBar);
+    mcpLayout->setContentsMargins(12, 6, 12, 6);
+    auto* mcpText = new QLabel(QStringLiteral("Configurar MCP pelo agente: o agente ainda não está ligado ao quadro e às atividades da Belka."));
+    d->mcpSend = new QPushButton(QStringLiteral("Enviar ao agente"));
+    d->mcpSend->setObjectName(QStringLiteral("mcpSetupSend"));
+    d->mcpSend->setCursor(Qt::PointingHandCursor);
+    d->mcpCopy = new QPushButton(QStringLiteral("Copiar"));
+    d->mcpCopy->setObjectName(QStringLiteral("mcpSetupCopy"));
+    d->mcpCopy->setCursor(Qt::PointingHandCursor);
+    d->mcpLater = new QPushButton(QStringLiteral("Agora não"));
+    d->mcpLater->setObjectName(QStringLiteral("mcpSetupLater"));
+    d->mcpLater->setCursor(Qt::PointingHandCursor);
+    mcpLayout->addWidget(mcpText, 1);
+    mcpLayout->addWidget(d->mcpSend);
+    mcpLayout->addWidget(d->mcpCopy);
+    mcpLayout->addWidget(d->mcpLater);
+    d->mcpBar->setVisible(false);
+    mainLayout->addWidget(d->mcpBar);
+
     d->leftPane = new QWidget;
     auto* leftLayout = new QHBoxLayout(d->leftPane);
     leftLayout->setContentsMargins(0, 0, 0, 0);
@@ -1708,6 +1758,16 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(d->plusButton, &QToolButton::clicked, this, [this] { emit newAgentRequested(d->workspaceId); });
     connect(d->reviewButton, &QPushButton::clicked, this, [this] { emit reviewRequested(d->paneId); });
     connect(d->activityButton, &QPushButton::clicked, this, [this] { emit activitiesRequested(d->paneId); });
+    connect(d->mcpSend, &QPushButton::clicked, this, [this] { emit mcpPromptRequested(d->paneId); });
+    connect(d->mcpCopy, &QPushButton::clicked, this, [this] {
+        const herdr::Agent* current = d->agent(d->paneId);
+        QGuiApplication::clipboard()->setText(
+            mcp::agentSetupPromptText(mcp::launcher(), current ? current->agent : QString()));
+    });
+    connect(d->mcpLater, &QPushButton::clicked, this, [this] {
+        hideMcpSetup(d->workspaceId);
+        d->mcpBar->setVisible(false);
+    });
     connect(d->shellBannerClose, &QToolButton::clicked, this, [this] {
         d->shellNoticeDismissed = true;
         d->shellBanner->setVisible(false);

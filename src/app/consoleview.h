@@ -51,6 +51,7 @@ signals:
     void currentAgentChanged(const QString& paneId);
     void reviewRequested(const QString& paneId);
     void activitiesRequested(const QString& paneId);
+    void mcpPromptRequested(const QString& paneId);
     void sidebarCollapsedChanged(bool collapsed);
 
 private:

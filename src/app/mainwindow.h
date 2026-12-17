@@ -58,6 +58,7 @@ private:
     void connectChrome();
     void showSpaceMenu(const QPoint& globalPos);
     void showAbout();
+    void sendMcpPrompt(const QString& paneId);
     void createSpace();
     void renameSpace(const QString& workspaceId);
     void closeSpace(const QString& workspaceId);

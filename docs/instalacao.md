@@ -45,7 +45,7 @@ Remove `~/.local/opt/belka-ide`, os comandos, o atalho e o ícone. **Não** apag
 
 ## Claude Code e MCP
 
-O instalador não mexe no Claude Code: não altera MCP, hooks nem `~/.claude`. Para ligar os agentes ao quadro e às atividades, abra **Configurações → Agentes e MCP** na Belka. A tela mostra o comando `claude mcp add` já com o caminho de `~/.local/bin/belka-mcp`.
+O instalador não mexe no Claude Code: não altera MCP, hooks nem `~/.claude`, e a Belka também não escreve na configuração de agente nenhum. Para ligar um agente ao quadro e às atividades, abra o agente no Console: quando o MCP dele não estiver conectado, aparece a linha **Configurar MCP pelo agente**. **Enviar ao agente** manda um prompt pronto (com o caminho de `~/.local/bin/belka-mcp`); aprove no diálogo de permissão do próprio agente e reinicie a sessão dele. A Belka confirma sozinha quando o MCP conecta. Em **Configurações → Agentes e MCP** você vê os agentes do space e o estado do MCP de cada um, e os blocos para copiar (`claude mcp add`, Codex, JSON genérico e hooks).
 
 ## Se o belka-server rodar do AppImage
 

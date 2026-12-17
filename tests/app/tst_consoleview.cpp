@@ -200,6 +200,8 @@ private slots:
     void initialSelection();
     void selectWorkspaceSwitchesTabsAndBanner();
     void selectAgentAcrossWorkspaces();
+    void mcpSetupBarFollowsAgent();
+    void mcpSetupLaterHidesForSpace();
     void reviewBarAndButton();
     void activityButtonShowsCountAndEmitsPane();
     void activityButtonNeedsBackendSupport();
@@ -280,6 +282,7 @@ void TestConsoleView::init()
     settings.remove(QStringLiteral("console/sidebarCollapsed"));
     settings.remove(QStringLiteral("console/expanded"));
     settings.remove(QStringLiteral("console/sidebarWidth"));
+    settings.remove(QStringLiteral("mcpSetup/hiddenSpaces"));
 }
 
 void TestConsoleView::initialSelection()
@@ -1746,6 +1749,70 @@ void TestConsoleView::consoleTerminalsSnapshot()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QTest::qWait(50);
     QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("56-console-terminals.png"))));
+}
+
+void TestConsoleView::mcpSetupBarFollowsAgent()
+{
+    herdr::Snapshot snapshot = makeSnapshot(false);
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(snapshot);
+
+    auto* bar = view.findChild<QWidget*>(QStringLiteral("mcpSetupBar"));
+    auto* send = view.findChild<QPushButton*>(QStringLiteral("mcpSetupSend"));
+    QVERIFY(bar && send);
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p1"));
+    QVERIFY(!bar->isHidden());
+    QVERIFY(send->isEnabled());
+
+    QSignalSpy requested(&view, &ConsoleView::mcpPromptRequested);
+    send->click();
+    QCOMPARE(requested.count(), 1);
+    QCOMPARE(requested.first().first().toString(), QStringLiteral("w1:p1"));
+
+    snapshot.agents[0].mcpConnected = true;
+    view.setSnapshot(snapshot);
+    QVERIFY(bar->isHidden());
+
+    const QString dir = qEnvironmentVariable("BELKA_SCREENSHOT_DIR");
+    if (!dir.isEmpty()) {
+        view.setSnapshot(makeSnapshot(false));
+        view.resize(1200, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QVERIFY(view.grab().save(QDir(dir).filePath(QStringLiteral("179-console-mcp-agora.png"))));
+        view.findChild<QPushButton*>(QStringLiteral("mcpSetupLater"))->click();
+        view.setSnapshot(snapshot);
+        view.selectAgent(QStringLiteral("w2:p1"));
+    }
+    view.selectAgent(QStringLiteral("w2:p1"));
+    QVERIFY(!bar->isHidden());
+    QVERIFY(!send->isEnabled());
+
+    view.selectAgent(QString());
+    QVERIFY(bar->isHidden());
+}
+
+void TestConsoleView::mcpSetupLaterHidesForSpace()
+{
+    {
+        ConsoleView view;
+        view.setAttachEnabled(false);
+        view.setSnapshot(makeSnapshot(false));
+        auto* bar = view.findChild<QWidget*>(QStringLiteral("mcpSetupBar"));
+        QVERIFY(!bar->isHidden());
+        view.findChild<QPushButton*>(QStringLiteral("mcpSetupLater"))->click();
+        QVERIFY(bar->isHidden());
+    }
+    {
+        ConsoleView view;
+        view.setAttachEnabled(false);
+        view.setSnapshot(makeSnapshot(false));
+        auto* bar = view.findChild<QWidget*>(QStringLiteral("mcpSetupBar"));
+        QVERIFY(bar->isHidden());
+        view.selectAgent(QStringLiteral("w2:p1"));
+        QVERIFY(!bar->isHidden());
+    }
 }
 
 QTEST_MAIN(TestConsoleView)
