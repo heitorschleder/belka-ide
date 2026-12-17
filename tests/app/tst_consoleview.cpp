@@ -157,8 +157,17 @@ public:
         done(true, paneId, {});
     }
 
+    bool supportsAgentManager() const override { return managerSupported; }
+    void setTerminalManager(const QString& paneId, bool manager, belka::backend::Done done) override
+    {
+        managers.append({paneId, manager});
+        done(true, paneId, {});
+    }
+    bool managerSupported = true;
+
     QList<QPair<QString, bool>> restarts;
     QList<QPair<QString, bool>> permissions;
+    QList<QPair<QString, bool>> managers;
     QStringList closes;
     QStringList closedSpaces;
     bool spaceClose = true;
@@ -264,6 +273,8 @@ void closedTerminalSelectsNextOrEmpty();
     void closeSpaceNeedsBackendSupport();
     void generalPermissionMenuTogglesBackend();
     void generalPermissionNeedsBackendSupport();
+    void managerMenuTogglesBackend();
+    void managerMenuNeedsBackendSupport();
     void closingCurrentSpaceSelectsNeighbor();
     void closeSpaceSnapshot();
     void consoleTerminalsSnapshot();
@@ -1684,6 +1695,55 @@ void TestConsoleView::generalPermissionNeedsBackendSupport()
     emit tree->customContextMenuRequested(tree->visualItemRect(itemWithId(tree, QStringLiteral("w1:p1"))).center());
     QVERIFY(!findAction(tree, QStringLiteral("Pode escrever no quadro Geral")));
     QVERIFY(backend.permissions.isEmpty());
+}
+
+void TestConsoleView::managerMenuTogglesBackend()
+{
+    FakeBackend backend;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    QTreeWidget* tree = consoleTree(view);
+
+    emit tree->customContextMenuRequested(tree->visualItemRect(itemWithId(tree, QStringLiteral("w1:p1"))).center());
+    QAction* mark = findAction(tree, QStringLiteral("Marcar como manager do space"));
+    QVERIFY(mark);
+    mark->trigger();
+    QCOMPARE(backend.managers.size(), 1);
+    QCOMPARE(backend.managers.first().first, QStringLiteral("w1:p1"));
+    QCOMPARE(backend.managers.first().second, true);
+
+    FakeBackend managedBackend;
+    ConsoleView managedView;
+    managedView.setAttachEnabled(false);
+    managedView.setBackend(&managedBackend);
+    herdr::Snapshot managed = makeSnapshot();
+    managed.agents[0].manager = true;
+    managedView.setSnapshot(managed);
+    QTreeWidget* managedTree = consoleTree(managedView);
+    emit managedTree->customContextMenuRequested(
+        managedTree->visualItemRect(itemWithId(managedTree, QStringLiteral("w1:p1"))).center());
+    QAction* unmark = findAction(managedTree, QStringLiteral("Desmarcar manager"));
+    QVERIFY(unmark);
+    unmark->trigger();
+    QCOMPARE(managedBackend.managers.size(), 1);
+    QCOMPARE(managedBackend.managers.first().second, false);
+}
+
+void TestConsoleView::managerMenuNeedsBackendSupport()
+{
+    FakeBackend backend;
+    backend.managerSupported = false;
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setBackend(&backend);
+    view.setSnapshot(makeSnapshot());
+    QTreeWidget* tree = consoleTree(view);
+
+    emit tree->customContextMenuRequested(tree->visualItemRect(itemWithId(tree, QStringLiteral("w1:p1"))).center());
+    QVERIFY(!findAction(tree, QStringLiteral("Marcar como manager do space")));
+    QVERIFY(backend.managers.isEmpty());
 }
 
 void TestConsoleView::closingCurrentSpaceSelectsNeighbor()

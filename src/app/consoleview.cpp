@@ -1098,7 +1098,7 @@ struct ConsoleView::Private {
         else if (waiting)
             state = statusName(a->status);
         item->setText(0, a->title);
-        item->setData(0, kLeadRole, a->title);
+        item->setData(0, kLeadRole, a->manager ? a->title + QStringLiteral(" · manager") : a->title);
         item->setData(0, kRestRole, state);
         item->setData(0, kDeadRole, dead);
         item->setData(0, kPlainRole, plain() && a->agent.isEmpty());
@@ -1227,11 +1227,30 @@ struct ConsoleView::Private {
             QObject::connect(permission, &QAction::triggered, tree,
                              [this, id](bool checked) { setGeneralPermission(id, checked); });
         }
+        if (!space && agentBackend && agentBackend->supportsAgentManager()) {
+            const herdr::Agent* row = agent(id);
+            const bool manager = row && row->manager;
+            QAction* managerAction = menu->addAction(manager ? QStringLiteral("Desmarcar manager")
+                                                             : QStringLiteral("Marcar como manager do space"));
+            QObject::connect(managerAction, &QAction::triggered, tree,
+                             [this, id, manager] { setManager(id, !manager); });
+        }
         if (!space && plain()) {
             QAction* close = menu->addAction(QStringLiteral("Fechar terminal"));
             QObject::connect(close, &QAction::triggered, tree, [this, id] { closeTerminal(id); });
         }
         menu->popup(tree->viewport()->mapToGlobal(pos));
+    }
+
+    void setManager(const QString& pane, bool manager)
+    {
+        if (!agentBackend)
+            return;
+        const QPointer<ConsoleView> owner(q);
+        agentBackend->setTerminalManager(pane, manager, [owner](bool ok, const QString&, const QString& error) {
+            if (!ok && owner)
+                QMessageBox::warning(owner, QStringLiteral("Manager do space"), error);
+        });
     }
 
     void setGeneralPermission(const QString& pane, bool canWrite)
