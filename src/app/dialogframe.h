@@ -3,6 +3,7 @@
 #include <QString>
 
 class QDialog;
+class QWidget;
 
 namespace belka::app {
 
@@ -15,5 +16,6 @@ enum class DialogSizing {
 };
 
 void applyDialogFrame(QDialog* dialog, DialogSizing sizing, const QString& settingsKey = {});
+QWidget* dialogFooter(QDialog* dialog, const QString& confirmText);
 
 }

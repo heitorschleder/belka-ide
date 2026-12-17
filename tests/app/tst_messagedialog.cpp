@@ -70,6 +70,7 @@ private slots:
     void noticeHasSingleCloseButton();
     void contentDialogFitsItsContent();
     void newSpaceDialogReturnsTrimmedName();
+    void footerPutsCancelOnLeft();
     void dialogSnapshots();
     void noSystemMessageBoxesInApp();
 };
@@ -158,6 +159,17 @@ void TstMessageDialog::contentDialogFitsItsContent()
     QCOMPARE(dialog->height(), dialog->sizeHint().height());
 }
 
+void TstMessageDialog::footerPutsCancelOnLeft()
+{
+    QDialog dialog;
+    dialogFooter(&dialog, QStringLiteral("Criar"));
+    const QList<QPushButton*> buttons = dialog.findChildren<QPushButton*>();
+    QCOMPARE(buttons.size(), 2);
+    QCOMPARE(buttons.at(0)->text(), QStringLiteral("Cancelar"));
+    QCOMPARE(buttons.at(1)->text(), QStringLiteral("Criar"));
+    QVERIFY(buttons.at(1)->isDefault());
+}
+
 void TstMessageDialog::newSpaceDialogReturnsTrimmedName()
 {
     NewSpaceDialog dialog(QStringLiteral("/tmp"));
@@ -183,7 +195,8 @@ void TstMessageDialog::dialogSnapshots()
 
     ConfirmRequest outdated;
     outdated.title = QStringLiteral("Servidor desatualizado");
-    outdated.text = QStringLiteral("O belka-server é mais antigo que a janela. Reinicie para usar a versão nova.");
+    outdated.text = QStringLiteral("O belka-server em execução é de uma versão anterior. Reinicie o servidor para usar as novidades.");
+    outdated.informative = QStringLiteral("Reiniciar encerra os terminais abertos; os agentes podem ser retomados depois.");
     outdated.confirmText = QStringLiteral("Reiniciar servidor");
     outdated.cancelText = QStringLiteral("Agora não");
     outdated.tone = DialogTone::Warning;
