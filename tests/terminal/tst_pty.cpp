@@ -22,7 +22,30 @@ private slots:
     void destroyDoesNotWaitForChildIgnoringSigterm();
     void destroyAfterExitDoesNotBlock();
     void finishedWithChildStillAliveReportsUnknownExit();
+    void childEnvironmentDropsAppImageVariables();
 };
+
+namespace {
+
+bool hasVariable(const QByteArray& output, const char* key)
+{
+    const QByteArray prefix = QByteArray(key) + '=';
+    for (const QByteArray& line : output.split('\n')) {
+        if (line.trimmed().startsWith(prefix))
+            return true;
+    }
+    return false;
+}
+
+struct EnvironmentGuard {
+    ~EnvironmentGuard()
+    {
+        for (const char* key : {"APPIMAGE", "APPDIR", "ARGV0", "OWD", "BELKA_TEST_KEEP"})
+            qunsetenv(key);
+    }
+};
+
+}
 
 void TstPty::echoPrintsOutputAndExitsZero()
 {
@@ -147,6 +170,29 @@ void TstPty::finishedWithChildStillAliveReportsUnknownExit()
     QVERIFY(finished.wait(10000));
     QCOMPARE(finished.at(0).at(0).toInt(), -1);
     ::kill(static_cast<pid_t>(pty.pid()), SIGKILL);
+}
+
+void TstPty::childEnvironmentDropsAppImageVariables()
+{
+    EnvironmentGuard guard;
+    qputenv("APPIMAGE", "/tmp/Belka_IDE.AppImage");
+    qputenv("APPDIR", "/tmp/.mount_Belka");
+    qputenv("ARGV0", "belka-ide");
+    qputenv("OWD", "/home/someone");
+    qputenv("BELKA_TEST_KEEP", "yes");
+
+    Pty pty;
+    QByteArray output;
+    QObject::connect(&pty, &Pty::dataReceived, [&output](const QByteArray& chunk) { output += chunk; });
+    QSignalSpy finished(&pty, &Pty::finished);
+
+    QVERIFY(pty.start(QStringLiteral("/usr/bin/env"), {}, QString(), QSize(80, 24)));
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(hasVariable(output, "BELKA_TEST_KEEP"));
+    QVERIFY(!hasVariable(output, "APPIMAGE"));
+    QVERIFY(!hasVariable(output, "APPDIR"));
+    QVERIFY(!hasVariable(output, "ARGV0"));
+    QVERIFY(!hasVariable(output, "OWD"));
 }
 
 QTEST_GUILESS_MAIN(TstPty)

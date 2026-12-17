@@ -103,6 +103,7 @@ private:
     int m_nextId = 0;
     bool m_connected = false;
     bool m_warned = false;
+    bool m_installWarned = false;
 };
 
 }

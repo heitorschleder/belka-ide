@@ -1,5 +1,7 @@
 #include "app/mcpsetup.h"
 
+#include "backend/installedtools.h"
+
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -46,8 +48,12 @@ QString tomlArgs(const Launcher& launcher)
 Launcher launcher()
 {
     const QString appImage = qEnvironmentVariable("APPIMAGE");
-    if (!appImage.isEmpty())
+    if (!appImage.isEmpty()) {
+        const QString fixed = backend::installed::executable(QStringLiteral("belka-mcp"));
+        if (!fixed.isEmpty())
+            return {fixed, {}};
         return {appImage, {QStringLiteral("mcp")}};
+    }
     return {QCoreApplication::applicationDirPath() + QStringLiteral("/belka-mcp"), {}};
 }
 

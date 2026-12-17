@@ -67,6 +67,9 @@ std::vector<QByteArray> childEnvironment(const std::vector<std::pair<QByteArray,
             values[keyValue.left(separator)] = keyValue.mid(separator + 1);
         }
     }
+    for (const char* key : {"APPIMAGE", "APPDIR", "ARGV0", "OWD"}) {
+        values.erase(QByteArray(key));
+    }
     values["TERM"] = "xterm-256color";
     values["COLORTERM"] = "truecolor";
     for (const auto& [key, value] : extra) {

@@ -5,3 +5,4 @@ belka_add_test(tst_herdrimport SOURCES tst_herdrimport.cpp LIBS belka_backend be
 belka_add_test(tst_activitybackend SOURCES tst_activitybackend.cpp LIBS belka_backend)
 belka_add_test(tst_queuebackend SOURCES tst_queuebackend.cpp LIBS belka_backend)
 belka_add_test(tst_worktreebackend SOURCES tst_worktreebackend.cpp LIBS belka_backend)
+belka_add_test(tst_installedtools SOURCES tst_installedtools.cpp LIBS belka_backend)
