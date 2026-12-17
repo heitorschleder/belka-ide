@@ -8,9 +8,9 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
 #include <QFile>
 #include <QLabel>
-#include <QMessageBox>
 #include <QTimer>
 #include <QListWidget>
 #include <QPlainTextEdit>
@@ -126,11 +126,11 @@ private:
 
 namespace {
 
-void confirmNextMessageBox()
+void confirmNextDialog()
 {
     QTimer::singleShot(0, [] {
-        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
-            box->button(QMessageBox::Ok)->click();
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+            dialog->findChild<QPushButton*>(QStringLiteral("primary"))->click();
     });
 }
 
@@ -382,18 +382,18 @@ void TstSettingsView::instructionsInstallAndRemoveKeepRestOfFile()
     QCOMPARE(state->text(), QStringLiteral("não instalado"));
     QVERIFY(!remove->isEnabled());
 
-    confirmNextMessageBox();
+    confirmNextDialog();
     install->click();
     QCOMPARE(state->text(), QStringLiteral("instalado"));
     QCOMPARE(app::agentinstructions::blockState(app::agentinstructions::readFile(path)),
              app::agentinstructions::BlockState::Installed);
     QVERIFY(remove->isEnabled());
 
-    confirmNextMessageBox();
+    confirmNextDialog();
     install->click();
     QCOMPARE(app::agentinstructions::readFile(path).count(QStringLiteral("<!-- belka:begin -->")), 1);
 
-    confirmNextMessageBox();
+    confirmNextDialog();
     remove->click();
     QCOMPARE(state->text(), QStringLiteral("não instalado"));
     QVERIFY(!app::agentinstructions::readFile(path).contains(QStringLiteral("belka:begin")));
@@ -416,7 +416,7 @@ void TstSettingsView::instructionsOutdatedBlockIsReplaced()
 
     target->setEditText(path);
     QCOMPARE(state->text(), QStringLiteral("desatualizado"));
-    confirmNextMessageBox();
+    confirmNextDialog();
     install->click();
     QCOMPARE(state->text(), QStringLiteral("instalado"));
     const QString content = app::agentinstructions::readFile(path);
@@ -437,7 +437,7 @@ void TstSettingsView::instructionsSpaceTargetFollowsSpaceFolder()
     QCOMPARE(state->text(), QStringLiteral("escolha um space na Console"));
     view.setSpaceFolder(dir.path());
     QCOMPARE(state->text(), QStringLiteral("não instalado"));
-    confirmNextMessageBox();
+    confirmNextDialog();
     view.findChild<QPushButton*>(QStringLiteral("instructionsInstall"))->click();
     QVERIFY(QFile::exists(dir.filePath(QStringLiteral("AGENTS.md"))));
     QCOMPARE(state->text(), QStringLiteral("instalado"));

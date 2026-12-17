@@ -1,8 +1,9 @@
 #include "app/closespacedialog.h"
 
+#include "app/dialogframe.h"
 #include "theme/theme.h"
 
-#include <QDialogButtonBox>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -12,18 +13,6 @@ namespace belka::app {
 namespace {
 
 constexpr int kListLimit = 8;
-
-QString dialogStyleSheet()
-{
-    return QStringLiteral("QDialog { background: #191A1C; } QLabel { color: #DFE1E5; } "
-                          "QLabel#closeSpaceFiles { color: #7F8691; }");
-}
-
-QString confirmStyleSheet()
-{
-    return QStringLiteral("QPushButton { background: #B9534F; color: #FFFFFF; border: none; border-radius: 4px; "
-                          "padding: 4px 12px; }");
-}
 
 QString terminalLine(const herdr::Agent& agent)
 {
@@ -80,10 +69,9 @@ CloseSpaceDialog::CloseSpaceDialog(const QString& spaceName, const QList<herdr::
     : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("Fechar o space %1?").arg(spaceName));
-    setStyleSheet(dialogStyleSheet());
-    setMinimumWidth(440);
 
     auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(20, 20, 20, 20);
     layout->setSpacing(12);
 
     const QString terminalsHtml = closeSpaceTerminalsHtml(terminals);
@@ -105,20 +93,27 @@ CloseSpaceDialog::CloseSpaceDialog(const QString& spaceName, const QList<herdr::
 
     auto* files = new QLabel(QStringLiteral("Os arquivos e worktrees no disco não são apagados."));
     files->setObjectName(QStringLiteral("closeSpaceFiles"));
+    files->setProperty("dim", true);
     files->setWordWrap(true);
     layout->addWidget(files);
 
-    auto* buttons = new QDialogButtonBox;
-    auto* confirm = buttons->addButton(QStringLiteral("Fechar space"), QDialogButtonBox::AcceptRole);
-    confirm->setObjectName(QStringLiteral("confirmCloseSpace"));
-    confirm->setStyleSheet(confirmStyleSheet());
-    confirm->setAutoDefault(false);
-    auto* cancel = buttons->addButton(QStringLiteral("Cancelar"), QDialogButtonBox::RejectRole);
+    auto* footer = new QHBoxLayout;
+    footer->setSpacing(8);
+    footer->addStretch(1);
+    auto* cancel = new QPushButton(QStringLiteral("Cancelar"), this);
     cancel->setObjectName(QStringLiteral("cancelCloseSpace"));
     cancel->setDefault(true);
+    auto* confirm = new QPushButton(QStringLiteral("Fechar space"), this);
+    confirm->setObjectName(QStringLiteral("confirmCloseSpace"));
+    confirm->setProperty("tone", QStringLiteral("danger"));
+    confirm->setAutoDefault(false);
     connect(confirm, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-    layout->addWidget(buttons);
+    footer->addWidget(cancel);
+    footer->addWidget(confirm);
+    layout->addLayout(footer);
+
+    applyDialogFrame(this, DialogSizing::Content);
 }
 
 }

@@ -5,6 +5,7 @@
 #include "agentinstructions.h"
 #include "app/importdialog.h"
 #include "app/island.h"
+#include "app/messagedialog.h"
 #include "app/mcpsetup.h"
 #include "backend/agentbackend.h"
 #include "herdr/herdrclient.h"
@@ -31,7 +32,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QList>
-#include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QListWidget>
@@ -285,7 +285,7 @@ void importFromHerdr(QWidget* dialog, backend::AgentBackend* source, QPushButton
             return;
         }
         if (!snapshot) {
-            QMessageBox::information(guard, title, QStringLiteral("herdr não encontrado ou parado: nada a importar."));
+            showNotice(guard, title, QStringLiteral("herdr não encontrado ou parado: nada a importar."));
             return;
         }
         ImportDialog importer(*snapshot, source, guard);
@@ -914,7 +914,7 @@ void SettingsView::writeInstructions(const QString& path, const QString& content
 {
     QString error;
     if (!agentinstructions::writeFile(path, content, &error)) {
-        QMessageBox::warning(this, QStringLiteral("Instruções para os agentes"), error);
+        showNotice(this, QStringLiteral("Instruções para os agentes"), error, DialogTone::Warning);
         return;
     }
     QSettings stored(QStringLiteral("belka"), QStringLiteral("belka-ide"));
@@ -924,16 +924,14 @@ void SettingsView::writeInstructions(const QString& path, const QString& content
 
 bool SettingsView::confirmInstructions(const QString& question, const QString& path, const QString& preview)
 {
-    QMessageBox box(this);
-    box.setWindowTitle(QStringLiteral("Instruções para os agentes"));
-    box.setText(question.arg(path));
-    box.setInformativeText(QStringLiteral("Só o trecho entre os marcadores da Belka muda. O resto do arquivo fica como está."));
-    box.setDetailedText(preview);
-    box.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
-    box.button(QMessageBox::Ok)->setText(QStringLiteral("Confirmar"));
-    box.button(QMessageBox::Cancel)->setText(QStringLiteral("Cancelar"));
-    box.setDefaultButton(QMessageBox::Cancel);
-    return box.exec() == QMessageBox::Ok;
+    ConfirmRequest request;
+    request.title = QStringLiteral("Instruções para os agentes");
+    request.text = question.arg(path);
+    request.informative = QStringLiteral("Só o trecho entre os marcadores da Belka muda. O resto do arquivo fica como está.");
+    request.detail = preview;
+    request.confirmText = QStringLiteral("Confirmar");
+    request.tone = DialogTone::Warning;
+    return askConfirmation(this, request);
 }
 
 void SettingsView::chooseOtherInstructionsFile()
@@ -948,15 +946,17 @@ void SettingsView::chooseOtherInstructionsFile()
 void SettingsView::confirmShutdown()
 {
     const QString title = QStringLiteral("Encerrar servidor");
-    const auto answer = QMessageBox::question(this, title,
-                                              QStringLiteral("Todos os terminais do servidor serão encerrados."),
-                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (answer != QMessageBox::Yes)
+    ConfirmRequest request;
+    request.title = title;
+    request.text = QStringLiteral("Todos os terminais do servidor serão encerrados.");
+    request.confirmText = title;
+    request.tone = DialogTone::Danger;
+    if (!askConfirmation(this, request))
         return;
     QPointer<SettingsView> guard(this);
     m_backend->shutdownServer([guard, title](bool ok, const QString&, const QString& error) {
         if (!ok && guard)
-            QMessageBox::warning(guard, title, error);
+            showNotice(guard, title, error, DialogTone::Warning);
     });
 }
 
