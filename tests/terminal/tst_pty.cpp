@@ -1,7 +1,11 @@
 #include "terminal/pty.h"
 
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTest>
+
+#include <csignal>
+#include <sys/types.h>
 
 using belka::terminal::Pty;
 
@@ -14,6 +18,9 @@ private slots:
     void windowSizeReachesChild();
     void catEchoesWriteAndTerminates();
     void bulkOutputIsDrainedBeforeFinished();
+    void destroyDoesNotWaitForChildIgnoringSigterm();
+    void destroyAfterExitDoesNotBlock();
+    void finishedWithChildStillAliveReportsUnknownExit();
 };
 
 void TstPty::echoPrintsOutputAndExitsZero()
@@ -80,6 +87,42 @@ void TstPty::bulkOutputIsDrainedBeforeFinished()
     QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("seq 1 20000")}, QString(), QSize(80, 24)));
     QTRY_COMPARE(finished.count(), 1);
     QVERIFY(outputAtFinish.trimmed().endsWith("20000"));
+}
+
+void TstPty::destroyDoesNotWaitForChildIgnoringSigterm()
+{
+    QElapsedTimer timer;
+    {
+        Pty pty;
+        QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("trap \"\" TERM; sleep 30")}, QString(), QSize(80, 24)));
+        QVERIFY(pty.isRunning());
+        timer.start();
+    }
+    QVERIFY(timer.elapsed() < 1000);
+}
+
+void TstPty::destroyAfterExitDoesNotBlock()
+{
+    QElapsedTimer timer;
+    {
+        Pty pty;
+        QSignalSpy finished(&pty, &Pty::finished);
+        QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("exit 0")}, QString(), QSize(80, 24)));
+        QTRY_COMPARE(finished.count(), 1);
+        timer.start();
+    }
+    QVERIFY(timer.elapsed() < 1000);
+}
+
+void TstPty::finishedWithChildStillAliveReportsUnknownExit()
+{
+    Pty pty;
+    QSignalSpy finished(&pty, &Pty::finished);
+    QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("exec 0<&- 1>&- 2>&-; exec sleep 30")}, QString(), QSize(80, 24)));
+
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(finished.at(0).at(0).toInt(), -1);
+    ::kill(static_cast<pid_t>(pty.pid()), SIGKILL);
 }
 
 QTEST_GUILESS_MAIN(TstPty)

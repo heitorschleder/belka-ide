@@ -49,8 +49,8 @@ jobs:
                 sampled=1
               fi
             done
-            wait "$pid"
-            status=$?
+            status=0
+            wait "$pid" || status=$?
             echo "exit=$status after $(( $(date +%s) - start ))s"
             tail -n 40 "$log"
             if [[ -f "diag/$function.sample.txt" ]]; then

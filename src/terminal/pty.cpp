@@ -2,12 +2,16 @@
 
 #include <QSocketNotifier>
 
+#include <QTimer>
+
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <fcntl.h>
 #include <functional>
 #include <map>
+#include <optional>
 #include <poll.h>
 #include <pthread.h>
 #ifdef __APPLE__
@@ -18,6 +22,7 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -30,6 +35,11 @@ namespace {
 constexpr std::size_t kReadChunk = 65536;
 constexpr int kWriteRetryMs = 100;
 constexpr int kWriteMaxRetries = 20;
+constexpr int kReapPollMs = 50;
+constexpr int kReapMaxPolls = 100;
+constexpr int kDestroyWaitMs = 200;
+constexpr int kDestroyPollMs = 10;
+constexpr int kUnknownExit = -1;
 
 bool drainMaster(int fd, const std::function<void(const QByteArray&)>& onChunk)
 {
@@ -85,12 +95,50 @@ void resetSignalsForChild(const sigset_t& mask)
     ::sigprocmask(SIG_SETMASK, &mask, nullptr);
 }
 
+std::optional<int> reapNow(pid_t pid)
+{
+    int status = 0;
+    pid_t reaped = 0;
+    do {
+        reaped = ::waitpid(pid, &status, WNOHANG);
+    } while (reaped == -1 && errno == EINTR);
+    if (reaped == 0) {
+        return std::nullopt;
+    }
+    if (reaped == -1) {
+        return kUnknownExit;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+bool waitBriefly(pid_t pid)
+{
+    for (int waited = 0; waited < kDestroyWaitMs; waited += kDestroyPollMs) {
+        if (reapNow(pid)) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kDestroyPollMs));
+    }
+    return reapNow(pid).has_value();
+}
+
+void reapInBackground(pid_t pid)
+{
+    std::thread([pid] {
+        int status = 0;
+        while (::waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+        }
+    }).detach();
+}
+
 }
 
 struct Pty::Private {
     int masterFd = -1;
     pid_t pid = -1;
     QSocketNotifier* notifier = nullptr;
+    QTimer* reaper = nullptr;
+    int reapPolls = 0;
     bool running = false;
     std::vector<std::pair<QByteArray, QByteArray>> extraEnvironment;
 };
@@ -102,8 +150,11 @@ Pty::~Pty()
     delete d->notifier;
     d->notifier = nullptr;
     if (d->running) {
+        ::kill(-d->pid, SIGKILL);
         ::kill(d->pid, SIGKILL);
-        ::waitpid(d->pid, nullptr, 0);
+        if (!waitBriefly(d->pid)) {
+            reapInBackground(d->pid);
+        }
     }
     if (d->masterFd >= 0) {
         ::close(d->masterFd);
@@ -181,12 +232,26 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
         d->notifier->deleteLater();
         d->notifier = nullptr;
 
-        int status = 0;
-        ::waitpid(d->pid, &status, 0);
-        d->running = false;
-        ::close(d->masterFd);
-        d->masterFd = -1;
-        emit finished(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+        d->reaper = new QTimer(this);
+        d->reaper->setInterval(kReapPollMs);
+        connect(d->reaper, &QTimer::timeout, this, [this] {
+            std::optional<int> code = reapNow(d->pid);
+            if (!code && ++d->reapPolls < kReapMaxPolls) {
+                return;
+            }
+            d->reaper->stop();
+            d->reaper->deleteLater();
+            d->reaper = nullptr;
+            if (!code) {
+                reapInBackground(d->pid);
+                code = kUnknownExit;
+            }
+            d->running = false;
+            ::close(d->masterFd);
+            d->masterFd = -1;
+            emit finished(*code);
+        });
+        d->reaper->start();
     });
 
     return true;
