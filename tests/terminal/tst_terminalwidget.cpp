@@ -848,8 +848,14 @@ void TstTerminalWidget::startedWidgetFitsShownArea()
                           QString()));
     host.show();
     QVERIFY(QTest::qWaitForWindowExposed(&host));
-    QTRY_VERIFY_WITH_TIMEOUT(widget->gridSize().width() > 80, 3000);
-    QCOMPARE(widget->gridSize().height() > 24, true);
+    QTRY_VERIFY_WITH_TIMEOUT(widget->gridSize().width() > 0, 3000);
+    const QSize small = widget->gridSize();
+
+    widget->resize(1600, 960);
+    QTRY_VERIFY_WITH_TIMEOUT(widget->gridSize().width() > small.width(), 3000);
+    const QSize large = widget->gridSize();
+    QVERIFY(large.width() == 2 * small.width() || large.width() == 2 * small.width() + 1);
+    QVERIFY(large.height() == 2 * small.height() || large.height() == 2 * small.height() + 1);
     widget->terminate();
 }
 
