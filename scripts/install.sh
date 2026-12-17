@@ -109,11 +109,16 @@ belka_wrapper_points_here() {
     [[ -f "$1" ]] && grep -qF "$opt_root/" "$1"
 }
 
-write_wrapper() {
-    local name="$1" target="$bin_dir/$1"
+check_wrapper_free() {
+    local target="$bin_dir/$1"
     if [[ -e "$target" ]] && ! belka_wrapper_points_here "$target"; then
         die "$target já existe e não é da Belka IDE; mova-o e rode de novo"
     fi
+}
+
+write_wrapper() {
+    local name="$1" target="$bin_dir/$1"
+    check_wrapper_free "$name"
     cat >"$target.new" <<EOF
 #!/usr/bin/env bash
 root='$opt_root/current'
@@ -198,7 +203,10 @@ activate() {
     fi
     touch "$dest"
     ln -sfn "$dest" "$opt_root/.current.new"
-    mv -Tf "$opt_root/.current.new" "$opt_root/current"
+    if ! mv -Tf "$opt_root/.current.new" "$opt_root/current" 2>/dev/null; then
+        rm -f "$opt_root/current"
+        mv -f "$opt_root/.current.new" "$opt_root/current"
+    fi
     say "  atual: $opt_root/current -> $ver"
     if [[ -n "$previous" && "$previous" != "$ver" ]]; then
         say "Atualizado de $previous para $ver."
@@ -206,17 +214,38 @@ activate() {
     fi
 }
 
+versions_in_use() {
+    local real_root link target
+    real_root="$(readlink -f "$opt_root")"
+    for link in "${BELKA_PROC_DIR:-/proc}"/[0-9]*/exe; do
+        target="$(readlink "$link" 2>/dev/null)" || continue
+        case "$target" in
+            "$real_root"/*)
+                target="${target#"$real_root"/}"
+                printf '%s\n' "${target%%/*}"
+                ;;
+        esac
+    done | sort -u
+}
+
 prune() {
-    local current count=0 dir
-    current="$(readlink -f "$opt_root/current")"
+    local current count=0 dir in_use
+    current="$(basename "$(readlink -f "$opt_root/current")")"
+    in_use="$(versions_in_use)"
     while IFS= read -r dir; do
+        dir="${dir%/}"
+        [[ -L "$dir" ]] && continue
         count=$((count + 1))
-        if (( count > KEEP_VERSIONS )) && [[ "$dir" != "$current" ]]; then
-            rm -rf "$dir"
-            say "  versão antiga removida: $dir"
+        if (( count <= KEEP_VERSIONS )) || [[ "$(basename "$dir")" == "$current" ]]; then
+            continue
         fi
-    done < <(find "$opt_root" -mindepth 1 -maxdepth 1 -type d ! -name '.staging-*' -printf '%T@ %p\n' \
-        | sort -rn | cut -d' ' -f2-)
+        if grep -qxF "$(basename "$dir")" <<<"$in_use"; then
+            say "  versão antiga mantida porque está em uso: $dir"
+            continue
+        fi
+        rm -rf "$dir"
+        say "  versão antiga removida: $dir"
+    done < <(ls -1dt -- "$opt_root"/*/ 2>/dev/null)
 }
 
 check_path() {
@@ -238,6 +267,10 @@ do_install() {
     dest="$opt_root/$ver"
 
     say "Instalando Belka IDE $ver em $HOME/.local"
+    local name
+    for name in "${BINARIES[@]}"; do
+        check_wrapper_free "$name"
+    done
     mkdir -p "$opt_root" "$bin_dir"
 
     if [[ -x "$dest/usr/bin/belka-server" ]]; then
@@ -246,12 +279,11 @@ do_install() {
         install_version
     fi
 
-    local name
+    activate
     for name in "${BINARIES[@]}"; do
         write_wrapper "$name"
     done
     install_desktop
-    activate
     prune
     check_path
 

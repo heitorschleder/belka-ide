@@ -56,6 +56,21 @@ check() {
 make_fake v0.1.0 "$work/fake/v0.1.0.AppImage"
 make_fake v0.2.0 "$work/fake/v0.2.0.AppImage"
 make_fake v0.3.0 "$work/fake/v0.3.0.AppImage"
+make_fake v0.4.0 "$work/fake/v0.4.0.AppImage"
+
+mkdir -p "$bin"
+printf '#!/bin/sh\necho outro\n' >"$bin/belka-mcp"
+chmod +x "$bin/belka-mcp"
+if bash "$script" --appimage "$work/fake/v0.1.0.AppImage" --version v0.1.0 >"$work/taken.log" 2>&1; then
+    fail "instalação com belka-mcp alheio deveria falhar"
+fi
+check "comando alheio citado" grep -q "$bin/belka-mcp" "$work/taken.log"
+check "comando alheio preservado" test "$("$bin/belka-mcp")" = "outro"
+check "nada extraído com comando alheio" test ! -e "$opt"
+for name in belka-ide belka-server; do
+    check "comando $name não criado com comando alheio" test ! -e "$bin/$name"
+done
+rm -f "$bin/belka-mcp"
 
 bash "$script" --appimage "$work/fake/v0.1.0.AppImage" --version v0.1.0 >"$work/first.log"
 
@@ -88,6 +103,14 @@ check "terceira versão vira current" test "$(readlink "$opt/current")" = "$opt/
 check "guarda só duas versões" test "$(find "$opt" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 2
 check "v0.1.0 foi removida" test ! -e "$opt/v0.1.0"
 check "v0.2.0 mantida" test -d "$opt/v0.2.0"
+
+mkdir -p "$work/proc/4242"
+ln -s "$(cd "$opt" && pwd -P)/v0.2.0/usr/bin/belka-server" "$work/proc/4242/exe"
+BELKA_PROC_DIR="$work/proc" bash "$script" --appimage "$work/fake/v0.4.0.AppImage" --version v0.4.0 >"$work/update3.log"
+check "quarta versão vira current" test "$(readlink "$opt/current")" = "$opt/v0.4.0"
+check "versão em uso mantida" test -d "$opt/v0.2.0"
+check "versão em uso citada" grep -q "em uso: $opt/v0.2.0" "$work/update3.log"
+check "v0.3.0 mantida como anterior" test -d "$opt/v0.3.0"
 
 mkdir -p "$home/.local/share/belka"
 touch "$home/.local/share/belka/marcador"
