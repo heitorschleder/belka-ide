@@ -22,6 +22,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include "app/menustyle.h"
 #include <QPointer>
 #include <QMouseEvent>
 #include <QPainter>
@@ -764,6 +765,7 @@ struct ConsoleView::Private {
     QPushButton* reviewButton = nullptr;
     QPushButton* activityButton = nullptr;
     QWidget* mcpBar = nullptr;
+    QLabel* mcpText = nullptr;
     QPushButton* mcpSend = nullptr;
     QPushButton* mcpCopy = nullptr;
     QPushButton* mcpLater = nullptr;
@@ -975,13 +977,13 @@ struct ConsoleView::Private {
         columns->setSizes({leftSize, total - leftSize});
     }
 
-    QString structureKey() const
+    static QString structureKeyOf(const herdr::Snapshot& state)
     {
         QStringList parts;
-        for (const herdr::Workspace& ws : snapshot.workspaces)
+        for (const herdr::Workspace& ws : state.workspaces)
             parts << ws.id << ws.label;
         parts << QStringLiteral("|");
-        for (const herdr::Agent& a : snapshot.agents)
+        for (const herdr::Agent& a : state.agents)
             parts << a.paneId << a.workspaceId << a.title;
         return parts.join(QLatin1Char('\n'));
     }
@@ -989,7 +991,7 @@ struct ConsoleView::Private {
     void syncTree()
     {
         const QSignalBlocker blocker(tree);
-        const QString key = structureKey();
+        const QString key = structureKeyOf(snapshot);
         if (key != structure) {
             structure = key;
             rebuildTree();
@@ -1165,11 +1167,21 @@ struct ConsoleView::Private {
             break;
         case RowKind::Agent:
             q->selectAgent(id);
+            focusAgentTerminal(id);
             break;
         case RowKind::Create:
             emit q->newAgentRequested(id);
             break;
         }
+    }
+
+    void focusAgentTerminal(const QString& pane)
+    {
+        QWidget* view = agentViews.value(pane, nullptr);
+        if (!view)
+            return;
+        if (auto* term = view->findChild<terminal::TerminalWidget*>())
+            term->setFocus();
     }
 
     void toggleItem(QTreeWidgetItem* item)
@@ -1208,6 +1220,7 @@ struct ConsoleView::Private {
         const bool space = kindOf(item->data(0, kKindRole)) == RowKind::Space;
         const QString id = item->data(0, kIdRole).toString();
         auto* menu = new QMenu(tree);
+        applyMenuStyle(menu);
         menu->setAttribute(Qt::WA_DeleteOnClose);
         QAction* rename = menu->addAction(space ? QStringLiteral("Renomear space") : QStringLiteral("Renomear agente"));
         QObject::connect(rename, &QAction::triggered, tree, [this, space, id] { requestRename(space, id); });
@@ -1235,11 +1248,31 @@ struct ConsoleView::Private {
             QObject::connect(managerAction, &QAction::triggered, tree,
                              [this, id, manager] { setManager(id, !manager); });
         }
+        if (!space && agentBackend && agentBackend->supportsAgentManager()) {
+            const herdr::Agent* row = agent(id);
+            if (row && !row->agentCommand.isEmpty()) {
+                QAction* saved = menu->addAction(QStringLiteral("Comando do agente: %1").arg(row->agentCommand));
+                saved->setEnabled(false);
+                QAction* forget = menu->addAction(QStringLiteral("Esquecer comando do agente"));
+                QObject::connect(forget, &QAction::triggered, tree, [this, id] { forgetAgentCommand(id); });
+            }
+        }
         if (!space && plain()) {
             QAction* close = menu->addAction(QStringLiteral("Fechar terminal"));
             QObject::connect(close, &QAction::triggered, tree, [this, id] { closeTerminal(id); });
         }
         menu->popup(tree->viewport()->mapToGlobal(pos));
+    }
+
+    void forgetAgentCommand(const QString& pane)
+    {
+        if (!agentBackend)
+            return;
+        const QPointer<ConsoleView> owner(q);
+        agentBackend->forgetAgentCommand(pane, [owner](bool ok, const QString&, const QString& error) {
+            if (!ok && owner)
+                showNotice(owner, QStringLiteral("Comando do agente"), error, DialogTone::Warning);
+        });
     }
 
     void setManager(const QString& pane, bool manager)
@@ -1264,39 +1297,97 @@ struct ConsoleView::Private {
         });
     }
 
+    struct TabEntry {
+        QString key;
+        QIcon icon;
+        int look = 0;
+        QString text;
+        bool dim = false;
+        bool enabled = true;
+        QString tooltip;
+    };
+    QList<TabEntry> shownTabs;
+
+    QList<TabEntry> tabEntries() const
+    {
+        constexpr int kNoIcon = -1;
+        constexpr int kPlusLook = -2;
+        QList<TabEntry> entries;
+        for (const herdr::Agent& a : panesOf(workspaceId)) {
+            const bool shell = plain() && a.agent.isEmpty();
+            const int look = shell ? 1000 + !a.alive : static_cast<int>(a.status);
+            entries.append({a.paneId, shell ? terminalIcon(!a.alive) : statusDot(a.status), look,
+                            a.alive ? a.title : a.title + QStringLiteral(" · parado"), !a.alive, true, {}});
+        }
+        const bool shellEntry = !plain() && !workspaceId.isEmpty();
+        if (shellEntry)
+            entries.append({QString(), {}, kNoIcon, QStringLiteral("Shell local"), false, true, {}});
+        if (!paneId.isEmpty() || shellEntry)
+            entries.append({QStringLiteral("+"), {}, kPlusLook, QStringLiteral("+ Terminal"), false,
+                            !workspaceId.isEmpty(), QStringLiteral("Novo terminal neste space")});
+        return entries;
+    }
+
+    bool tabsMatch(const QList<TabEntry>& entries) const
+    {
+        if (entries.size() != tabs->count())
+            return false;
+        for (int i = 0; i < entries.size(); ++i) {
+            if (tabs->tabData(i).toString() != entries[i].key)
+                return false;
+        }
+        return true;
+    }
+
+    // Qt refreshes the bar on every tab change and scrolls back to the current tab,
+    // so only the fields that changed are written.
+    void updateTab(int index, const TabEntry& e, const TabEntry& shown)
+    {
+        if (e.look != shown.look)
+            tabs->setTabIcon(index, e.icon);
+        if (e.text != shown.text)
+            tabs->setTabText(index, e.text);
+        if (e.dim != shown.dim)
+            tabs->setTabTextColor(index, e.dim ? theme::textDim : QColor());
+        if (e.tooltip != shown.tooltip)
+            tabs->setTabToolTip(index, e.tooltip);
+        if (e.enabled != shown.enabled)
+            tabs->setTabEnabled(index, e.enabled);
+    }
+
     void rebuildTabs()
     {
         const QSignalBlocker blocker(tabs);
-        while (tabs->count() > 0)
-            tabs->removeTab(0);
+        const QList<TabEntry> entries = tabEntries();
+        if (tabsMatch(entries)) {
+            for (int i = 0; i < entries.size(); ++i)
+                updateTab(i, entries[i], shownTabs[i]);
+        } else {
+            while (tabs->count() > 0)
+                tabs->removeTab(0);
+            for (const TabEntry& e : entries) {
+                const int index = tabs->addTab(e.icon, e.text);
+                tabs->setTabData(index, e.key);
+                tabs->setTabTextColor(index, e.dim ? theme::textDim : QColor());
+                tabs->setTabToolTip(index, e.tooltip);
+                tabs->setTabEnabled(index, e.enabled);
+            }
+        }
+        shownTabs = entries;
 
-        int current = -1;
-        for (const herdr::Agent& a : panesOf(workspaceId)) {
-            const bool shell = plain() && a.agent.isEmpty();
-            const QIcon icon = shell ? terminalIcon(!a.alive) : statusDot(a.status);
-            const QString title = a.alive ? a.title : a.title + QStringLiteral(" · parado");
-            const int index = tabs->addTab(icon, title);
-            tabs->setTabData(index, a.paneId);
-            if (!a.alive)
-                tabs->setTabTextColor(index, theme::textDim);
-            if (a.paneId == paneId)
-                current = index;
+        int target = -1;
+        for (int i = 0; i < entries.size(); ++i) {
+            if (entries[i].key == paneId) {
+                target = i;
+                break;
+            }
         }
-        int term = -1;
-        if (!plain() && !workspaceId.isEmpty()) {
-            term = tabs->addTab(QStringLiteral("Shell local"));
-            tabs->setTabData(term, QString());
-        }
-        const bool plusAsTab = !paneId.isEmpty() || term >= 0;
-        if (plusAsTab) {
-            const int plus = tabs->addTab(QStringLiteral("+ Terminal"));
-            tabs->setTabData(plus, QStringLiteral("+"));
-            tabs->setTabToolTip(plus, QStringLiteral("Novo terminal neste space"));
-            tabs->setTabEnabled(plus, !workspaceId.isEmpty());
-        }
+        if (tabs->currentIndex() != target)
+            tabs->setCurrentIndex(target);
+
+        const bool plusAsTab = !entries.isEmpty() && entries.last().key == QLatin1String("+");
         plusButton->setVisible(!plusAsTab);
         plusButton->setEnabled(!workspaceId.isEmpty());
-        tabs->setCurrentIndex(paneId.isEmpty() ? term : current);
         tabs->setVisible(tabs->count() > 0);
     }
 
@@ -1330,6 +1421,10 @@ struct ConsoleView::Private {
         const bool showMcp = current && current->alive && !current->agent.isEmpty() && !current->mcpConnected
                              && !mcpHiddenSpaces().contains(workspaceId);
         mcpBar->setVisible(showMcp);
+        const bool install = mcp::installNeeded();
+        mcpText->setText(install ? mcp::installNoticeText() + QLatin1Char(' ') + mcp::installCommandText()
+                                 : QStringLiteral("Configurar MCP pelo agente: ainda não está ligado à Belka."));
+        mcpSend->setVisible(!install);
         mcpSend->setEnabled(current && current->status != herdr::AgentStatus::Blocked);
 
         const int changes = changeCounts.value(paneId);
@@ -1687,7 +1782,8 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
         .arg(theme::accent().name(), theme::accentText().name(), theme::accentHover().name()));
     auto* mcpLayout = new QHBoxLayout(d->mcpBar);
     mcpLayout->setContentsMargins(12, 6, 12, 6);
-    auto* mcpText = new QLabel(QStringLiteral("Configurar MCP pelo agente: ainda não está ligado à Belka."));
+    d->mcpText = new QLabel(QStringLiteral("Configurar MCP pelo agente: ainda não está ligado à Belka."));
+    d->mcpText->setWordWrap(true);
     d->mcpSend = new QPushButton(QStringLiteral("Enviar ao agente"));
     d->mcpSend->setObjectName(QStringLiteral("mcpSetupSend"));
     d->mcpSend->setCursor(Qt::PointingHandCursor);
@@ -1697,7 +1793,7 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     d->mcpLater = new QPushButton(QStringLiteral("Agora não"));
     d->mcpLater->setObjectName(QStringLiteral("mcpSetupLater"));
     d->mcpLater->setCursor(Qt::PointingHandCursor);
-    mcpLayout->addWidget(mcpText, 1);
+    mcpLayout->addWidget(d->mcpText, 1);
     mcpLayout->addWidget(d->mcpSend);
     mcpLayout->addWidget(d->mcpCopy);
     mcpLayout->addWidget(d->mcpLater);
@@ -1789,6 +1885,10 @@ ConsoleView::ConsoleView(QWidget* parent) : QWidget(parent), d(std::make_unique<
     connect(d->activityButton, &QPushButton::clicked, this, [this] { emit activitiesRequested(d->paneId); });
     connect(d->mcpSend, &QPushButton::clicked, this, [this] { emit mcpPromptRequested(d->paneId); });
     connect(d->mcpCopy, &QPushButton::clicked, this, [this] {
+        if (mcp::installNeeded()) {
+            QGuiApplication::clipboard()->setText(mcp::installCommandText());
+            return;
+        }
         const herdr::Agent* current = d->agent(d->paneId);
         QGuiApplication::clipboard()->setText(
             mcp::agentSetupPromptText(mcp::launcher(), current ? current->agent : QString()));
@@ -1852,6 +1952,25 @@ void ConsoleView::setSnapshot(const herdr::Snapshot& snapshot)
         d->pendingWorkspace.clear();
     }
     d->moveTo(ws, d->paneAfterSnapshot(ws));
+}
+
+void ConsoleView::setAgentsChanged(const herdr::Snapshot& snapshot, const QSet<QString>& paneIds)
+{
+    if (Private::structureKeyOf(snapshot) != d->structure) {
+        setSnapshot(snapshot);
+        return;
+    }
+    const QSet<QString> blockedBefore = d->blockedPanes();
+    const bool currentChanged = paneIds.contains(d->paneId);
+    d->snapshot = snapshot;
+    d->expandNewlyBlocked(blockedBefore);
+    {
+        const QSignalBlocker blocker(d->tree);
+        d->refreshItems();
+    }
+    d->rebuildTabs();
+    if (currentChanged)
+        d->showCurrent();
 }
 
 void ConsoleView::setAgentStatus(const QString& paneId, herdr::AgentStatus status)

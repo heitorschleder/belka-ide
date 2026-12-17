@@ -224,6 +224,13 @@ QWidget* snippetBlock(const QString& description, const QString& text, QWidget* 
     return block;
 }
 
+QWidget* mcpSnippetBlock(const QString& description, const QString& text, QWidget* parent)
+{
+    if (mcp::installNeeded())
+        return snippetBlock(mcp::installNoticeText(), mcp::installCommandText(), parent);
+    return snippetBlock(description, text, parent);
+}
+
 int storedSection()
 {
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
@@ -638,6 +645,7 @@ QWidget* SettingsView::buildServerPage()
     if (auto* belka = qobject_cast<backend::BelkaBackend*>(m_backend)) {
         connect(belka, &backend::BelkaBackend::serverStateChanged, this, [this] { refreshServerInfo(); });
         connect(belka, &backend::AgentBackend::snapshotChanged, this, [this] { refreshServerInfo(); });
+        connect(belka, &backend::AgentBackend::terminalChanged, this, [this] { refreshServerInfo(); });
         connect(belka, &backend::AgentBackend::connectedChanged, this, [this](bool) { refreshServerInfo(); });
     }
     refreshServerInfo();
@@ -704,7 +712,12 @@ QWidget* SettingsView::buildAgentsPage()
     agentRowsLayout->setSpacing(6);
     statusCard->addWidget(m_agentRows);
     if (m_backend) {
-        connect(m_backend, &backend::AgentBackend::snapshotChanged, this, [this] { refreshAgents(); });
+        const auto refreshWhenVisible = [this] {
+            if (isVisible())
+                refreshAgents();
+        };
+        connect(m_backend, &backend::AgentBackend::snapshotChanged, this, refreshWhenVisible);
+        connect(m_backend, &backend::AgentBackend::terminalChanged, this, refreshWhenVisible);
     }
     refreshAgents();
 
@@ -726,9 +739,9 @@ QWidget* SettingsView::buildAgentsPage()
         panelLayout->addWidget(content);
     };
     addPage(QStringLiteral("Claude Code"), buildClaudeTab(panel));
-    addPage(QStringLiteral("Codex"), snippetBlock(QStringLiteral("Cole este trecho em ~/.codex/config.toml:"),
+    addPage(QStringLiteral("Codex"), mcpSnippetBlock(QStringLiteral("Cole este trecho em ~/.codex/config.toml:"),
                                                   mcp::codexSnippet(launcher), panel));
-    addPage(QStringLiteral("Gemini"), snippetBlock(QStringLiteral("Cole este trecho em ~/.gemini/settings.json. Se o arquivo já "
+    addPage(QStringLiteral("Gemini"), mcpSnippetBlock(QStringLiteral("Cole este trecho em ~/.gemini/settings.json. Se o arquivo já "
                                                                   "tiver mcpServers, acrescente só o belka dentro dele."),
                                                    mcp::geminiSnippet(launcher), panel));
     const auto showPage = [pages](int index) {
@@ -825,7 +838,7 @@ QWidget* SettingsView::buildAgentsPage()
 
 QWidget* SettingsView::buildClaudeTab(QWidget* parent)
 {
-    return snippetBlock(QStringLiteral("Rode este comando uma vez, ou peça ao agente pela lista acima. Ele vale "
+    return mcpSnippetBlock(QStringLiteral("Rode este comando uma vez, ou peça ao agente pela lista acima. Ele vale "
                                        "para todos os seus projetos."),
                         mcp::claudeAddCommandText(mcp::launcher()), parent);
 }
@@ -843,6 +856,11 @@ void SettingsView::refreshServerStatus()
 
 void SettingsView::refreshMcpStatus()
 {
+    if (mcp::installNeeded()) {
+        m_mcpLine->setText(QStringLiteral("MCP: ainda não instalado pelo install.sh"));
+        m_mcpMissing->setVisible(true);
+        return;
+    }
     const mcp::Launcher launcher = mcp::launcher();
     m_mcpLine->setText(QStringLiteral("MCP: %1").arg(mcp::commandText(launcher)));
     m_mcpMissing->setVisible(!mcp::isInstalled(launcher));

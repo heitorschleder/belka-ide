@@ -3,8 +3,10 @@
 #include "backend/agentbackend.h"
 #include "herdr/herdrtypes.h"
 #include "island.h"
+#include "terminal/terminalwidget.h"
 #include "theme/theme.h"
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QImage>
 #include <QMouseEvent>
@@ -25,6 +27,7 @@
 #include <QTreeWidgetItemIterator>
 
 namespace herdr = belka::herdr;
+namespace terminal = belka::terminal;
 using belka::app::ConsoleView;
 
 namespace {
@@ -235,6 +238,7 @@ void closedTerminalSelectsNextOrEmpty();
     void agentRightTextFollowsStatus();
     void spaceDotShowsMostUrgentStatus();
     void clickAgentEmitsCurrentAgentChanged();
+    void clickAgentFocusesItsTerminal();
     void clickChevronCollapsesSpace();
     void selectedSpaceCollapsesAndStaysCollapsed();
     void f2AndMenuRequestRename();
@@ -248,6 +252,8 @@ void closedTerminalSelectsNextOrEmpty();
     void treePolishSnapshot();
     void columnsSplitSidebarFromMain();
     void columnsAreIslands();
+    void tabScrollSurvivesStatusChange();
+    void recreatedTabsKeepCurrentVisible();
     void collapseKeepsSidebarWidth();
     void sidebarWidthIsRestored();
     void splitterSnapshot();
@@ -278,6 +284,7 @@ void closedTerminalSelectsNextOrEmpty();
     void closingCurrentSpaceSelectsNeighbor();
     void closeSpaceSnapshot();
     void consoleTerminalsSnapshot();
+    void agentsChangedKeepsTreeAndTabs();
 };
 
 void TestConsoleView::initTestCase()
@@ -294,6 +301,36 @@ void TestConsoleView::init()
     settings.remove(QStringLiteral("console/expanded"));
     settings.remove(QStringLiteral("console/sidebarWidth"));
     settings.remove(QStringLiteral("mcpSetup/hiddenSpaces"));
+}
+
+void TestConsoleView::agentsChangedKeepsTreeAndTabs()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.setSnapshot(makeSnapshot());
+
+    QTreeWidget* tree = consoleTree(view);
+    QVERIFY(tree);
+    QTreeWidgetItem* alphaItem = itemWithId(tree, QStringLiteral("w1:p1"));
+    QVERIFY(alphaItem);
+    auto* tabs = view.findChild<QTabBar*>();
+    QVERIFY(tabs);
+
+    herdr::Snapshot changed = makeSnapshot();
+    for (int i = 0; i < 50; ++i) {
+        changed.agents[0].status = i % 2 ? herdr::AgentStatus::Idle : herdr::AgentStatus::Working;
+        view.setAgentsChanged(changed, {QStringLiteral("w1:p1")});
+    }
+    QCOMPARE(itemWithId(tree, QStringLiteral("w1:p1")), alphaItem);
+    QCOMPARE(tabs->count(), 4);
+    QCOMPARE(tabs->tabText(0), QStringLiteral("alpha"));
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p1"));
+
+    changed.agents.append(makeAgent(QStringLiteral("w1:p3"), QStringLiteral("w1"), QStringLiteral("gamma"),
+                                    herdr::AgentStatus::Working));
+    view.setAgentsChanged(changed, {QStringLiteral("w1:p3")});
+    QVERIFY(itemWithId(tree, QStringLiteral("w1:p3")));
+    QCOMPARE(tabs->count(), 5);
 }
 
 void TestConsoleView::initialSelection()
@@ -914,6 +951,32 @@ void TestConsoleView::clickAgentEmitsCurrentAgentChanged()
     QCOMPARE(agentSpy.first().first().toString(), QStringLiteral("w1:p2"));
     QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
     QCOMPARE(tree->currentItem(), beta);
+}
+
+void TestConsoleView::clickAgentFocusesItsTerminal()
+{
+    ConsoleView view;
+    view.setAttachEnabled(true);
+    view.setAttachCommand([](const QString&) { return QStringList {QStringLiteral("/bin/cat")}; });
+    view.setSnapshot(makeSnapshot());
+    view.resize(1200, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QVERIFY(QTest::qWaitForWindowActive(&view));
+
+    QTreeWidget* tree = consoleTree(view);
+    QTreeWidgetItem* beta = itemWithId(tree, QStringLiteral("w1:p2"));
+    QVERIFY(beta);
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualItemRect(beta).center());
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p2"));
+
+    terminal::TerminalWidget* shown = nullptr;
+    for (terminal::TerminalWidget* term : view.findChildren<terminal::TerminalWidget*>()) {
+        if (term->isVisibleTo(&view))
+            shown = term;
+    }
+    QVERIFY(shown);
+    QTRY_COMPARE(QApplication::focusWidget(), static_cast<QWidget*>(shown));
 }
 
 void TestConsoleView::clickChevronCollapsesSpace()
@@ -1873,6 +1936,74 @@ void TestConsoleView::mcpSetupLaterHidesForSpace()
         view.selectAgent(QStringLiteral("w2:p1"));
         QVERIFY(!bar->isHidden());
     }
+}
+
+namespace {
+
+herdr::Snapshot makeManyAgents(int count)
+{
+    herdr::Snapshot snapshot = makeSnapshot(false);
+    snapshot.agents.clear();
+    for (int i = 1; i <= count; ++i) {
+        snapshot.agents.append(makeAgent(QStringLiteral("w1:p%1").arg(i), QStringLiteral("w1"),
+                                         QStringLiteral("agent %1").arg(i), herdr::AgentStatus::Idle));
+    }
+    return snapshot;
+}
+
+QToolButton* scrollRightButton(QTabBar* tabs)
+{
+    return tabs->findChild<QToolButton*>(QStringLiteral("ScrollRightButton"));
+}
+
+}
+
+void TestConsoleView::tabScrollSurvivesStatusChange()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.resize(480, 320);
+    view.setSnapshot(makeManyAgents(30));
+    view.selectAgent(QStringLiteral("w1:p1"));
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    auto* tabs = view.findChild<QTabBar*>(QStringLiteral("consoleTabs"));
+    QVERIFY(tabs);
+    QToolButton* right = scrollRightButton(tabs);
+    QVERIFY(right);
+    QVERIFY(right->isVisible());
+    for (int i = 0; i < 200 && right->isEnabled(); ++i)
+        QTest::mouseClick(right, Qt::LeftButton);
+    QVERIFY(!right->isEnabled());
+    QVERIFY(tabs->tabRect(0).right() < 0);
+    const QRect firstBefore = tabs->tabRect(0);
+
+    view.setAgentStatus(QStringLiteral("w1:p3"), herdr::AgentStatus::Working);
+    QCOMPARE(tabs->tabRect(0), firstBefore);
+}
+
+void TestConsoleView::recreatedTabsKeepCurrentVisible()
+{
+    ConsoleView view;
+    view.setAttachEnabled(false);
+    view.resize(1000, 320);
+    view.setSnapshot(makeManyAgents(30));
+    view.selectAgent(QStringLiteral("w1:p30"));
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    auto* tabs = view.findChild<QTabBar*>(QStringLiteral("consoleTabs"));
+    QVERIFY(tabs);
+    QCOMPARE(tabs->currentIndex(), 29);
+
+    view.setSnapshot(makeManyAgents(31));
+    QCOMPARE(tabs->count(), 33);
+    const int current = tabs->currentIndex();
+    QCOMPARE(view.currentPaneId(), QStringLiteral("w1:p30"));
+    const QRect rect = tabs->tabRect(current);
+    QVERIFY(rect.right() > 0);
+    QVERIFY(rect.left() < tabs->width());
 }
 
 QTEST_MAIN(TestConsoleView)

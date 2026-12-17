@@ -46,6 +46,7 @@ public:
     void setTerminalPermissions(const QString& paneId, bool canWriteGeneral, Done done) override;
     bool supportsAgentManager() const override;
     void setTerminalManager(const QString& paneId, bool manager, Done done) override;
+    void forgetAgentCommand(const QString& paneId, Done done) override;
     bool supportsSpaceClose() const override;
     void closeSpace(const QString& workspaceId, Done done) override;
     void shutdownServer(Done done) override;
@@ -99,6 +100,8 @@ private:
     void handleEvent(const QString& name, const QJsonObject& data);
     void applySnapshot(const QJsonObject& state);
     void rebuildSnapshot();
+    bool updateTerminalOnly(const protocol::Terminal& terminal);
+    bool patchAgent(const protocol::Terminal& terminal);
     void request(const QString& method, const QJsonObject& params, Reply reply);
     void failPending();
 

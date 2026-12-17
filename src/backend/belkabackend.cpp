@@ -175,6 +175,29 @@ QString outdatedDetailText()
                           "os terminais abertos serão encerrados.");
 }
 
+herdr::Agent toHerdrAgent(const protocol::Terminal& terminal)
+{
+    herdr::Agent agent;
+    agent.paneId = terminal.id;
+    agent.workspaceId = terminal.spaceId;
+    agent.agent = terminal.agent;
+    agent.title = terminal.name;
+    agent.cwd = terminal.foregroundCwd.isEmpty() ? terminal.cwd : terminal.foregroundCwd;
+    agent.status = herdr::agentStatusFromString(protocol::statusToString(terminal.status));
+    agent.alive = terminal.alive;
+    agent.agentSession = terminal.agentSession;
+    agent.mcpConnected = terminal.mcpConnected;
+    agent.canWriteGeneral = terminal.canWriteGeneral;
+    agent.manager = terminal.manager;
+    agent.agentCommand = terminal.agentCommand;
+    return agent;
+}
+
+bool sameLayout(const protocol::Terminal& a, const protocol::Terminal& b)
+{
+    return a.spaceId == b.spaceId && a.name == b.name && a.order == b.order;
+}
+
 herdr::Snapshot toHerdr(const protocol::Snapshot& state)
 {
     herdr::Snapshot snapshot;
@@ -187,21 +210,8 @@ herdr::Snapshot toHerdr(const protocol::Snapshot& state)
         workspace.worktreePatterns = space.worktreePatterns;
         snapshot.workspaces.append(workspace);
     }
-    for (const protocol::Terminal& terminal : state.terminals) {
-        herdr::Agent agent;
-        agent.paneId = terminal.id;
-        agent.workspaceId = terminal.spaceId;
-        agent.agent = terminal.agent;
-        agent.title = terminal.name;
-        agent.cwd = terminal.foregroundCwd.isEmpty() ? terminal.cwd : terminal.foregroundCwd;
-        agent.status = herdr::agentStatusFromString(protocol::statusToString(terminal.status));
-        agent.alive = terminal.alive;
-        agent.agentSession = terminal.agentSession;
-        agent.mcpConnected = terminal.mcpConnected;
-        agent.canWriteGeneral = terminal.canWriteGeneral;
-        agent.manager = terminal.manager;
-        snapshot.agents.append(agent);
-    }
+    for (const protocol::Terminal& terminal : state.terminals)
+        snapshot.agents.append(toHerdrAgent(terminal));
     return snapshot;
 }
 
@@ -390,6 +400,22 @@ void BelkaBackend::setTerminalPermissions(const QString& paneId, bool canWriteGe
 bool BelkaBackend::supportsAgentManager() const
 {
     return true;
+}
+
+void BelkaBackend::forgetAgentCommand(const QString& paneId, Done done)
+{
+    request(QStringLiteral("agent.forgetCommand"), {{QStringLiteral("terminalId"), paneId}},
+            [this, done, paneId](const QJsonObject& response) {
+                finish(response, done, paneId);
+                if (response.contains(QStringLiteral("error"))) {
+                    return;
+                }
+                if (const auto terminal = protocol::terminalFromJson(response.value(QStringLiteral("result")).toObject())) {
+                    upsert(m_state.terminals, *terminal);
+                    rebuildSnapshot();
+                    emit snapshotChanged();
+                }
+            });
 }
 
 void BelkaBackend::setTerminalManager(const QString& paneId, bool manager, Done done)
@@ -770,9 +796,19 @@ void BelkaBackend::handleEvent(const QString& name, const QJsonObject& data)
         const QString spaceId = data.value(QStringLiteral("spaceId")).toString();
         removeById(m_state.spaces, spaceId);
         m_state.terminals.removeIf([&spaceId](const protocol::Terminal& terminal) { return terminal.spaceId == spaceId; });
-    } else if (name == QLatin1String("terminal.created") || name == QLatin1String("terminal.updated")) {
+    } else if (name == QLatin1String("terminal.created")) {
         const auto terminal = protocol::terminalFromJson(data);
         if (!terminal) {
+            return;
+        }
+        upsert(m_state.terminals, *terminal);
+    } else if (name == QLatin1String("terminal.updated")) {
+        const auto terminal = protocol::terminalFromJson(data);
+        if (!terminal) {
+            return;
+        }
+        if (updateTerminalOnly(*terminal)) {
+            emit terminalChanged(terminal->id);
             return;
         }
         upsert(m_state.terminals, *terminal);
@@ -788,7 +824,11 @@ void BelkaBackend::handleEvent(const QString& name, const QJsonObject& data)
             terminal.status = protocol::statusFromString(status);
             terminal.agent = data.value(QStringLiteral("agent")).toString();
             emit agentStatusChanged(terminalId, herdr::agentStatusFromString(status));
-            break;
+            if (!patchAgent(terminal)) {
+                break;
+            }
+            emit terminalChanged(terminalId);
+            return;
         }
     } else if (name == QLatin1String("note.created") || name == QLatin1String("note.updated")) {
         if (const auto note = protocol::noteFromJson(data)) {
@@ -833,6 +873,32 @@ void BelkaBackend::applySnapshot(const QJsonObject& state)
 void BelkaBackend::rebuildSnapshot()
 {
     m_snapshot = toHerdr(m_state);
+}
+
+bool BelkaBackend::updateTerminalOnly(const protocol::Terminal& terminal)
+{
+    for (protocol::Terminal& current : m_state.terminals) {
+        if (current.id != terminal.id) {
+            continue;
+        }
+        if (!sameLayout(current, terminal) || !patchAgent(terminal)) {
+            return false;
+        }
+        current = terminal;
+        return true;
+    }
+    return false;
+}
+
+bool BelkaBackend::patchAgent(const protocol::Terminal& terminal)
+{
+    for (herdr::Agent& agent : m_snapshot.agents) {
+        if (agent.paneId == terminal.id) {
+            agent = toHerdrAgent(terminal);
+            return true;
+        }
+    }
+    return false;
 }
 
 void BelkaBackend::request(const QString& method, const QJsonObject& params, Reply reply)

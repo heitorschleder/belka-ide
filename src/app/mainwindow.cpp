@@ -41,6 +41,7 @@
 #include <QEvent>
 #include <QFileInfo>
 #include <QMenu>
+#include "app/menustyle.h"
 #include <QSet>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -53,6 +54,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace belka::app {
 
@@ -62,6 +64,7 @@ constexpr int kScanIntervalMs = 15000;
 constexpr int kBackgroundScanMs = 60000;
 constexpr int kStatusMessageMs = 8000;
 constexpr int kBulletSize = 10;
+constexpr int kTerminalBatchMs = 50;
 
 QString hex(const QColor& color)
 {
@@ -277,6 +280,11 @@ void MainWindow::connectBackend()
             askRestartServer(this, belka);
     });
     connect(m_backend, &backend::AgentBackend::snapshotChanged, this, &MainWindow::onSnapshotChanged);
+    m_terminalTimer = new QTimer(this);
+    m_terminalTimer->setSingleShot(true);
+    m_terminalTimer->setInterval(kTerminalBatchMs);
+    connect(m_terminalTimer, &QTimer::timeout, this, &MainWindow::flushTerminalChanges);
+    connect(m_backend, &backend::AgentBackend::terminalChanged, this, &MainWindow::queueTerminalChange);
     connect(m_backend, &backend::AgentBackend::agentStatusChanged, this,
             [this](const QString& paneId, herdr::AgentStatus status) {
                 m_console->setAgentStatus(paneId, status);
@@ -413,6 +421,24 @@ void MainWindow::onSnapshotChanged()
         m_console->selectAgent(m_pendingAgentPane);
         m_pendingAgentPane.clear();
     }
+}
+
+void MainWindow::queueTerminalChange(const QString& terminalId)
+{
+    m_pendingTerminals.insert(terminalId);
+    if (!m_terminalTimer->isActive())
+        m_terminalTimer->start();
+}
+
+void MainWindow::flushTerminalChanges()
+{
+    const QSet<QString> panes = std::exchange(m_pendingTerminals, {});
+    const herdr::Snapshot& snapshot = m_backend->snapshot();
+    m_console->setAgentsChanged(snapshot, panes);
+    m_board->setAgentsChanged(snapshot, panes);
+    m_activity->setAgentsChanged(snapshot, panes);
+    updateTopBar();
+    updateSpaceControls();
 }
 
 void MainWindow::syncAgentWorktrees()
@@ -723,11 +749,7 @@ void MainWindow::showCounterMenu(herdr::AgentStatus status)
     });
 
     QMenu menu(this);
-    menu.setStyleSheet(QStringLiteral(
-        "QMenu { background: #2B2D30; color: #DFE1E5; border: 1px solid #43454A; padding: 4px; }"
-        "QMenu::item { padding: 4px 16px 4px 8px; border-radius: 4px; }"
-        "QMenu::item:selected { background: #2A4371; }"
-        "QMenu::item:disabled { color: #7F8691; background: transparent; }"));
+    applyMenuStyle(&menu);
     if (entries.isEmpty()) {
         menu.addAction(QStringLiteral("Nenhum agente"))->setEnabled(false);
     }
@@ -950,6 +972,7 @@ void MainWindow::changeEvent(QEvent* event)
 void MainWindow::showSpaceMenu(const QPoint& globalPos)
 {
     QMenu menu(this);
+    applyMenuStyle(&menu);
     const QString current = m_console->currentWorkspaceId();
     for (const herdr::Workspace& workspace : m_backend->snapshot().workspaces) {
         QAction* action = menu.addAction(workspace.label);
@@ -968,6 +991,10 @@ void MainWindow::showSpaceMenu(const QPoint& globalPos)
 
 void MainWindow::sendMcpPrompt(const QString& paneId)
 {
+    if (mcp::installNeeded()) {
+        showStatus(QStringLiteral("Instale a Belka com o install.sh para ligar o MCP"), kStatusMessageMs);
+        return;
+    }
     const herdr::Agent* agent = m_backend->snapshot().findAgent(paneId);
     const QString prompt = mcp::agentSetupPromptText(mcp::launcher(), agent ? agent->agent : QString());
     m_backend->prompt(paneId, prompt, [this](bool ok, const QString&, const QString& error) {

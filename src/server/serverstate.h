@@ -6,15 +6,21 @@
 #include <QByteArray>
 #include <QHash>
 #include <QJsonObject>
+#include <QList>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
 
 #include <memory>
 #include <optional>
+#include <optional>
 #include <utility>
+
+class QTimer;
 
 namespace belka::server {
 
@@ -88,7 +94,9 @@ public:
     Result<protocol::Note> undoNote(const QString& undoToken);
     Result<protocol::Terminal> setTerminalPermissions(const QString& terminalId, bool canWriteGeneral);
     Result<protocol::Terminal> setTerminalManager(const QString& terminalId, bool manager);
-    Result<protocol::Terminal> startAgent(const QString& terminalId);
+    Result<protocol::Terminal> startAgent(const QString& terminalId,
+                                          const std::optional<QStringList>& agentCommand = std::nullopt);
+    Result<protocol::Terminal> forgetAgentCommand(const QString& terminalId);
     Result<Empty> stopAgent(const QString& terminalId);
     Result<Empty> clearAgent(const QString& terminalId);
     QString noteBoard(const QString& noteId) const;
@@ -139,6 +147,8 @@ private:
         QStringList command;
         TerminalSession* session = nullptr;
         QByteArray token;
+        QList<QByteArray> queuedPrompts;
+        bool submitPending = false;
     };
 
     struct PendingUndo {
@@ -151,6 +161,14 @@ private:
         QDeadlineTimer deadline;
     };
 
+    struct MetaThrottle {
+        QElapsedTimer sinceEmit;
+        QTimer* trailing = nullptr;
+        bool emitted = false;
+        QString title;
+        QString cwd;
+    };
+
     bool boardExists(const QString& boardId) const;
     Result<Empty> typeIntoIdleAgent(const QString& terminalId, const QString& text);
     Result<QList<protocol::Note>> commitQueue(const QList<protocol::Note>& before, const QList<protocol::Note>& after,
@@ -161,11 +179,16 @@ private:
     TerminalSession* launch(const protocol::Terminal& terminal, const QStringList& command, const QByteArray& token);
     void retire(TerminalSession* session);
     bool persist(const Entry& entry);
+    bool useAgentCommand(Entry& entry, const QStringList& command);
     void onStatusChanged(const QString& terminalId, TerminalSession* session, const QString& agent,
                          protocol::Status status);
     void onTitleChanged(const QString& terminalId, TerminalSession* session, const QString& title);
     void onForegroundCwdChanged(const QString& terminalId, TerminalSession* session, const QString& cwd);
     void onExited(const QString& terminalId, TerminalSession* session, int exitCode);
+    void publishMeta(const QString& terminalId);
+    void writePrompt(const QString& terminalId, const QByteArray& text);
+    bool promptSessionIsCurrent(const QString& terminalId, const QPointer<TerminalSession>& session);
+    void emitMeta(const QString& terminalId);
     void log(const QString& message) const;
 
     QString m_dataDir;
@@ -175,6 +198,7 @@ private:
     QHash<QString, Entry> m_terminals;
     QHash<QString, PendingUndo> m_undos;
     QHash<QString, PendingActivityUndo> m_activityUndos;
+    QHash<QString, MetaThrottle> m_metaThrottle;
     int m_undoWindowMs = 10000;
     bool m_ready = false;
     QString m_error;
