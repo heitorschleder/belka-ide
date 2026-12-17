@@ -1249,7 +1249,7 @@ struct ConsoleView::Private {
         const QPointer<ConsoleView> owner(q);
         agentBackend->setTerminalManager(pane, manager, [owner](bool ok, const QString&, const QString& error) {
             if (!ok && owner)
-                QMessageBox::warning(owner, QStringLiteral("Manager do space"), error);
+                showNotice(owner, QStringLiteral("Manager do space"), error, DialogTone::Warning);
         });
     }
 
