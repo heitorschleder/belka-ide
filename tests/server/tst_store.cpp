@@ -20,6 +20,8 @@ private slots:
     void keepsNotesAndWriteGeneralPermissionAcrossReopen();
     void keepsActivitiesAcrossReopen();
     void migratesVersionOneNotesToQueuePositionZero();
+    void migratesNotesWithoutDoneAtAsActive();
+    void keepsDoneNotesAcrossReopen();
 };
 
 void TstStore::savesAndLoadsSpacesAndTerminals()
@@ -225,6 +227,70 @@ void TstStore::migratesVersionOneNotesToQueuePositionZero()
     QVERIFY(note.has_value());
     QCOMPARE(note->title, QStringLiteral("antigo"));
     QCOMPARE(note->queuePosition, 0);
+}
+
+void TstStore::migratesNotesWithoutDoneAtAsActive()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString connection = QStringLiteral("schema-v3-without-done-at");
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        db.setDatabaseName(dir.path() + QStringLiteral("/belka.db"));
+        QVERIFY(db.open());
+        QSqlQuery query(db);
+        QVERIFY(query.exec(QStringLiteral("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")));
+        QVERIFY(query.exec(QStringLiteral("INSERT INTO meta (key, value) VALUES ('schema_version', '3')")));
+        QVERIFY(query.exec(QStringLiteral("CREATE TABLE notes (id TEXT PRIMARY KEY, board_id TEXT NOT NULL, "
+                                          "title TEXT NOT NULL, body TEXT NOT NULL, color TEXT NOT NULL, "
+                                          "tags_json TEXT NOT NULL, author TEXT NOT NULL, assignee TEXT NOT NULL, "
+                                          "links_json TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, "
+                                          "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+                                          "queue_position INTEGER NOT NULL DEFAULT 0)")));
+        QVERIFY(query.exec(QStringLiteral("INSERT INTO notes VALUES ('n1', 's1', 'continua', '', 'yellow', '[]', 'user', "
+                                          "'', '[]', 10, 20, '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z', 0)")));
+    }
+    QSqlDatabase::removeDatabase(connection);
+
+    Store store(dir.path());
+    QVERIFY(store.isOpen());
+    const std::optional<belka::protocol::Note> note = store.loadNote(QStringLiteral("n1"));
+    QVERIFY(note.has_value());
+    QCOMPARE(note->title, QStringLiteral("continua"));
+    QVERIFY(note->doneAt.isEmpty());
+    QCOMPARE(store.loadNotes(QStringLiteral("s1")).size(), 1);
+    QCOMPARE(store.loadDoneNotes(QStringLiteral("s1")).size(), 0);
+}
+
+void TstStore::keepsDoneNotesAcrossReopen()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    {
+        Store store(dir.path());
+        QVERIFY(store.isOpen());
+        belka::protocol::Note note;
+        note.id = QStringLiteral("n1");
+        note.boardId = QStringLiteral("s1");
+        note.title = QStringLiteral("concluído");
+        note.createdAt = QStringLiteral("2026-12-16T10:00:00.000Z");
+        note.updatedAt = note.createdAt;
+        QVERIFY(store.saveNote(note));
+        QVERIFY(store.markNoteDone(QStringLiteral("n1"), QStringLiteral("2026-12-16T11:00:00.000Z"), QStringLiteral("t3")));
+        QCOMPARE(store.loadNotes(QStringLiteral("s1")).size(), 0);
+    }
+    Store store(dir.path());
+    QCOMPARE(store.loadNotes(QStringLiteral("s1")).size(), 0);
+    const QList<belka::protocol::Note> done = store.loadDoneNotes(QStringLiteral("s1"));
+    QCOMPARE(done.size(), 1);
+    QCOMPARE(done.first().doneAt, QStringLiteral("2026-12-16T11:00:00.000Z"));
+    QCOMPARE(done.first().doneBy, QStringLiteral("t3"));
+
+    belka::protocol::Note reopened = done.first();
+    reopened.doneAt.clear();
+    QVERIFY(store.saveNote(reopened));
+    QCOMPARE(store.loadNotes(QStringLiteral("s1")).size(), 1);
+    QCOMPARE(store.loadDoneNotes(QStringLiteral("s1")).size(), 0);
 }
 
 #include "tst_store.moc"

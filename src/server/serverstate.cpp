@@ -705,7 +705,7 @@ Result<QList<protocol::Note>> ServerState::dequeueNote(const QString& noteId, in
 
 Result<QList<protocol::Note>> ServerState::commitQueue(const QList<protocol::Note>& before,
                                                        const QList<protocol::Note>& after,
-                                                       const QString& removedNoteId)
+                                                       const QString& doneNoteId, const QString& doneBy)
 {
     using R = Result<QList<protocol::Note>>;
     const QString now = nowIso();
@@ -713,7 +713,7 @@ Result<QList<protocol::Note>> ServerState::commitQueue(const QList<protocol::Not
     for (qsizetype i = 0; i < after.size(); ++i) {
         const protocol::Note& note = after.at(i);
         const protocol::Note& previous = before.at(i);
-        if (note.id == removedNoteId) {
+        if (note.id == doneNoteId) {
             continue;
         }
         if (note.queuePosition != previous.queuePosition || note.x != previous.x || note.y != previous.y) {
@@ -722,13 +722,13 @@ Result<QList<protocol::Note>> ServerState::commitQueue(const QList<protocol::Not
             changed.append(copy);
         }
     }
-    if (changed.isEmpty() && removedNoteId.isEmpty()) {
+    if (changed.isEmpty() && doneNoteId.isEmpty()) {
         return R::success({});
     }
     if (!m_store->beginTransaction()) {
         return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
     }
-    bool saved = removedNoteId.isEmpty() || m_store->deleteNote(removedNoteId);
+    bool saved = doneNoteId.isEmpty() || m_store->markNoteDone(doneNoteId, now, doneBy);
     for (qsizetype i = 0; saved && i < changed.size(); ++i) {
         saved = m_store->saveNote(changed.at(i));
     }
@@ -746,7 +746,7 @@ Result<QString> ServerState::doneNote(const QString& noteId, const QString& acto
 {
     using R = Result<QString>;
     std::optional<protocol::Note> current = m_store->loadNote(noteId);
-    if (!current) {
+    if (!current || !current->doneAt.isEmpty()) {
         return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it não encontrado"));
     }
     const QList<protocol::Note> before = m_store->loadNotes(current->boardId);
@@ -754,7 +754,8 @@ Result<QString> ServerState::doneNote(const QString& noteId, const QString& acto
     order.removeAll(noteId);
     QList<protocol::Note> after = before;
     setQueueOrder(after, order);
-    const Result<QList<protocol::Note>> compacted = commitQueue(before, after, noteId);
+    const QString doneBy = actorTerminalId.isEmpty() ? QStringLiteral("user") : actorTerminalId;
+    const Result<QList<protocol::Note>> compacted = commitQueue(before, after, noteId, doneBy);
     if (!compacted.ok()) {
         return R::failure(compacted.code, compacted.message);
     }
@@ -766,6 +767,33 @@ Result<QString> ServerState::doneNote(const QString& noteId, const QString& acto
                                {QStringLiteral("title"), current->title},
                                {QStringLiteral("byTerminalId"), actorTerminalId}});
     return R::success(token);
+}
+
+Result<QList<protocol::Note>> ServerState::listDoneNotes(const QString& boardId) const
+{
+    using R = Result<QList<protocol::Note>>;
+    if (!boardExists(boardId)) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("quadro não encontrado"));
+    }
+    return R::success(m_store->loadDoneNotes(boardId));
+}
+
+Result<protocol::Note> ServerState::reopenNote(const QString& noteId)
+{
+    using R = Result<protocol::Note>;
+    std::optional<protocol::Note> current = m_store->loadNote(noteId);
+    if (!current || current->doneAt.isEmpty()) {
+        return R::failure(QStringLiteral("not_found"), QStringLiteral("post-it concluído não encontrado"));
+    }
+    protocol::Note note = *current;
+    note.doneAt.clear();
+    note.queuePosition = 0;
+    note.updatedAt = nowIso();
+    if (!m_store->saveNote(note)) {
+        return R::failure(QStringLiteral("internal"), QStringLiteral("falha ao gravar no banco"));
+    }
+    emit noteCreated(protocol::toJson(note));
+    return R::success(note);
 }
 
 Result<protocol::Note> ServerState::undoNote(const QString& undoToken)
