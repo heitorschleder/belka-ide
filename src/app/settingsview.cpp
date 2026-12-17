@@ -638,6 +638,7 @@ QWidget* SettingsView::buildServerPage()
     if (auto* belka = qobject_cast<backend::BelkaBackend*>(m_backend)) {
         connect(belka, &backend::BelkaBackend::serverStateChanged, this, [this] { refreshServerInfo(); });
         connect(belka, &backend::AgentBackend::snapshotChanged, this, [this] { refreshServerInfo(); });
+        connect(belka, &backend::AgentBackend::connectedChanged, this, [this](bool) { refreshServerInfo(); });
     }
     refreshServerInfo();
 
