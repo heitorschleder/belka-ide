@@ -32,7 +32,6 @@
 #include <QCursor>
 #include <QDialog>
 #include <QDir>
-#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QLineEdit>
@@ -256,7 +255,8 @@ void MainWindow::connectBackend()
         m_outdatedAsked = true;
         ConfirmRequest request;
         request.title = QStringLiteral("Servidor desatualizado");
-        request.text = detail;
+        request.text = QStringLiteral("O belka-server em execução é de uma versão anterior. Reinicie o servidor para usar as novidades.");
+        request.informative = QStringLiteral("Reiniciar encerra os terminais abertos; os agentes podem ser retomados depois.");
         request.confirmText = QStringLiteral("Reiniciar servidor");
         request.cancelText = QStringLiteral("Agora não");
         request.tone = DialogTone::Warning;
@@ -603,13 +603,7 @@ void MainWindow::addWorktree()
     folderRow->addWidget(browse);
     form->addRow(QStringLiteral("Agente"), agents);
     form->addRow(QStringLiteral("Pasta"), folderRow);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Adicionar"));
-    buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("primary"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form->addRow(buttons);
+    form->addRow(dialogFooter(&dialog, QStringLiteral("Adicionar")));
     applyDialogFrame(&dialog, DialogSizing::Content);
     if (dialog.exec() != QDialog::Accepted || folder->text().trimmed().isEmpty())
         return;

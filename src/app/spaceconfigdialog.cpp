@@ -3,7 +3,6 @@
 #include "app/dialogframe.h"
 #include "git/worktreediscovery.h"
 
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -69,13 +68,7 @@ SpaceConfigDialog::SpaceConfigDialog(const QString& spaceCwd, const QStringList&
     d->preview = new QListWidget(this);
     layout->addWidget(d->preview, 1);
 
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Salvar"));
-    buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("primary"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Cancelar"));
-    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    layout->addWidget(buttons);
+    layout->addWidget(dialogFooter(this, QStringLiteral("Salvar")));
 
     d->previewTimer.setSingleShot(true);
     d->previewTimer.setInterval(kPreviewDelayMs);

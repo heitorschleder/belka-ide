@@ -5,7 +5,9 @@
 #include <QAbstractButton>
 #include <QDialog>
 #include <QIcon>
+#include <QHBoxLayout>
 #include <QLayout>
+#include <QPushButton>
 #include <QPoint>
 #include <QRect>
 #include <QSettings>
@@ -94,6 +96,24 @@ void applyDialogFrame(QDialog* dialog, DialogSizing sizing, const QString& setti
             storeSize(settingsKey, dialog->size());
         });
     }
+}
+
+QWidget* dialogFooter(QDialog* dialog, const QString& confirmText)
+{
+    auto* footer = new QWidget(dialog);
+    auto* row = new QHBoxLayout(footer);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    row->addStretch(1);
+    auto* cancel = new QPushButton(QStringLiteral("Cancelar"), footer);
+    auto* confirm = new QPushButton(confirmText, footer);
+    confirm->setObjectName(QStringLiteral("primary"));
+    confirm->setDefault(true);
+    QObject::connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
+    QObject::connect(confirm, &QPushButton::clicked, dialog, &QDialog::accept);
+    row->addWidget(cancel);
+    row->addWidget(confirm);
+    return footer;
 }
 
 }
