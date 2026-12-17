@@ -1796,15 +1796,13 @@ QJsonObject terminalInSnapshot(TestClient& client, const QString& terminalId)
     return {};
 }
 
-QString writeFakeClaude(const Harness& harness)
+QStringList fakeClaudeCommand(const Harness& harness)
 {
     const QString fakeAgent = harness.workDir + QStringLiteral("/claude");
-    QFile script(fakeAgent);
-    script.open(QIODevice::WriteOnly);
-    script.write("#!/bin/sh\nsleep 30\n");
-    script.close();
+    QFile::remove(fakeAgent);
+    QFile::copy(QStringLiteral("/bin/sleep"), fakeAgent);
     QFile::setPermissions(fakeAgent, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-    return fakeAgent;
+    return {fakeAgent, QStringLiteral("30")};
 }
 
 bool isManagerInSnapshot(TestClient& client, const QString& terminalId)
@@ -1918,7 +1916,7 @@ void TstServer::agentStopAndClearRespectWorkingAndBlocked()
     const QString spaceId = createSpace(control, harness);
     const Spawned manager = spawnAgentTerminal(control, harness, spaceId, QStringLiteral("stp"));
     const QString plainId = createTerminal(control, spaceId, {});
-    const QString workerId = createTerminal(control, spaceId, {writeFakeClaude(harness)});
+    const QString workerId = createTerminal(control, spaceId, fakeClaudeCommand(harness));
     QVERIFY(waitUntil([&] { return terminalInSnapshot(control, workerId).value(QStringLiteral("agent")).toString() == QStringLiteral("claude"); }));
     QVERIFY(control.request(QStringLiteral("terminal.setManager"),
                             {{QStringLiteral("terminalId"), manager.terminalId},
