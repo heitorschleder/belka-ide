@@ -362,10 +362,10 @@ private slots:
         const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
         QVERIFY(!result.value(QStringLiteral("isError")).toBool());
         QCOMPARE(resultText(result).split(QLatin1Char('\n')), (QStringList {
-            QStringLiteral("agent-belka-worker1 (você) · ocioso · claude · vivo"),
-            QStringLiteral("agent-belka-worker2 · trabalhando · — · vivo"),
-            QStringLiteral("agent-belka-bloqueado · bloqueado · claude · parado"),
-            QStringLiteral("agent-belka-manager (manager) · ocioso · claude · vivo"),
+            QStringLiteral("[t3] agent-belka-worker1 (você) · ocioso · claude · vivo"),
+            QStringLiteral("[t7] agent-belka-worker2 · trabalhando · — · vivo"),
+            QStringLiteral("[t12] agent-belka-bloqueado · bloqueado · claude · parado"),
+            QStringLiteral("[t30] agent-belka-manager (manager) · ocioso · claude · vivo"),
         }));
     }
 
@@ -420,6 +420,26 @@ private slots:
         const QJsonObject result = run.replyFor(1).value(QStringLiteral("result")).toObject();
         QVERIFY(!result.value(QStringLiteral("isError")).toBool());
         QCOMPARE(resultText(result), QStringLiteral("Agente aberto: agent-belka-worker3."));
+    }
+
+    void openAgentResolvesRelativeCwdAgainstAgentFolder()
+    {
+        const QString folder = QDir(m_dir.path()).canonicalPath();
+        const Run run = runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("open_agent"), {{QStringLiteral("name"), QStringLiteral("agent-belka-worker3")},
+                                                       {QStringLiteral("cwd"), QStringLiteral("wt/relativa")}}),
+        }, kToken, m_dir.path());
+        const QJsonObject params = findRequest(QStringLiteral("terminal.create")).value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("cwd")).toString(), folder + QStringLiteral("/wt/relativa"));
+    }
+
+    void agentToolsAcceptTerminalId()
+    {
+        runMcp(BELKA_MCP_PATH, {}, {
+            toolCall(1, QStringLiteral("read_agent"), {{QStringLiteral("name"), QStringLiteral("t7")}}),
+        }, kToken);
+        const QJsonObject params = findRequest(QStringLiteral("terminal.read")).value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("terminalId")).toString(), QStringLiteral("t7"));
     }
 
     void openAgentRefusesDuplicateNameWithoutCreating()

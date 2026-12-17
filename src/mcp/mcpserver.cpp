@@ -300,10 +300,10 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
     QJsonObject worktreeSetProps {{QStringLiteral("path"), stringProp(QStringLiteral("Pasta da worktree. Caminho relativo é resolvido pela pasta atual do seu terminal."))},
                                   {QStringLiteral("base"), stringProp(QStringLiteral("Branch base da revisão, como main. Vazio: a Belka descobre a base sozinha."))}};
     QJsonObject worktreePathProps {{QStringLiteral("path"), stringProp(QStringLiteral("Pasta da worktree a tirar da revisão."))}};
-    QJsonObject agentNameProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do terminal, como agent-belka-worker1."))}};
-    QJsonObject readAgentProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do terminal, como agent-belka-worker1."))},
+    QJsonObject agentNameProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do terminal, como agent-belka-worker1, ou o id que list_agents mostra."))}};
+    QJsonObject readAgentProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do terminal, como agent-belka-worker1, ou o id que list_agents mostra."))},
                                 {QStringLiteral("lines"), intProp(QStringLiteral("Quantas linhas da tela, de 1 a 200. Padrão: 30."))}};
-    QJsonObject promptAgentProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do terminal, como agent-belka-worker1."))},
+    QJsonObject promptAgentProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do terminal, como agent-belka-worker1, ou o id que list_agents mostra."))},
                                   {QStringLiteral("text"), stringProp(QStringLiteral("Texto a digitar; a Belka dá Enter."))}};
     QJsonObject openAgentProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do novo terminal, como agent-belka-worker2."))},
                                 {QStringLiteral("cwd"), stringProp(QStringLiteral("Pasta de trabalho. Vazio: a pasta do space."))},
@@ -347,7 +347,7 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
         QStringLiteral("Lista as worktrees informadas pelo seu terminal, uma por linha: caminho · base: <base ou automática>."),
         {}, {}));
     tools.append(tool(QStringLiteral("list_agents"),
-        QStringLiteral("Lista os terminais do seu space, um por linha: nome · estado · agente · vivo ou parado. Marca \"(você)\" no seu."),
+        QStringLiteral("Lista os terminais do seu space, um por linha: [id] nome · estado · agente · vivo ou parado. Marca \"(você)\" no seu."),
         {}, {}));
     tools.append(tool(QStringLiteral("read_agent"),
         QStringLiteral("Mostra as últimas linhas da tela de um terminal do seu space, sem cor."),
@@ -751,7 +751,7 @@ void McpServer::openAgent(const QJsonObject& args, QString* text, bool* isError)
     QJsonObject params {{QStringLiteral("spaceId"), m_board->spaceId()}, {QStringLiteral("name"), name}};
     const QString cwd = args.value(QStringLiteral("cwd")).toString().trimmed();
     if (!cwd.isEmpty()) {
-        params.insert(QStringLiteral("cwd"), cwd);
+        params.insert(QStringLiteral("cwd"), absoluteWorktreePath(cwd));
     }
     if (args.contains(QStringLiteral("command"))) {
         params.insert(QStringLiteral("command"), args.value(QStringLiteral("command")).toArray());
@@ -802,8 +802,8 @@ QString McpServer::agentLine(const protocol::Terminal& terminal) const
     if (terminal.manager) {
         name += QStringLiteral(" (manager)");
     }
-    return QStringLiteral("%1 · %2 · %3 · %4")
-        .arg(name, statusLabel(terminal.status), terminal.agent.isEmpty() ? QStringLiteral("—") : terminal.agent,
+    return QStringLiteral("[%1] %2 · %3 · %4 · %5")
+        .arg(terminal.id, name, statusLabel(terminal.status), terminal.agent.isEmpty() ? QStringLiteral("—") : terminal.agent,
              terminal.alive ? QStringLiteral("vivo") : QStringLiteral("parado"));
 }
 
@@ -831,10 +831,25 @@ std::optional<protocol::Terminal> McpServer::findAgent(const QString& name, QStr
         *error = QStringLiteral("name é obrigatório");
         return std::nullopt;
     }
-    for (const protocol::Terminal& terminal : spaceTerminals(error)) {
-        if (terminal.name == name || terminal.id == name) {
+    const QList<protocol::Terminal> terminals = spaceTerminals(error);
+    for (const protocol::Terminal& terminal : terminals) {
+        if (terminal.id == name) {
             return terminal;
         }
+    }
+    std::optional<protocol::Terminal> found;
+    for (const protocol::Terminal& terminal : terminals) {
+        if (terminal.name != name) {
+            continue;
+        }
+        if (found) {
+            *error = QStringLiteral("Há mais de um terminal com o nome %1 neste space; use o id que list_agents mostra.").arg(name);
+            return std::nullopt;
+        }
+        found = terminal;
+    }
+    if (found) {
+        return found;
     }
     if (error->isEmpty()) {
         *error = QStringLiteral("Agente não encontrado neste space: %1").arg(name);
