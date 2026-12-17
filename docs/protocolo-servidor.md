@@ -126,6 +126,15 @@ Decidido em 16/12/2026: um agente só fala com agentes do próprio space. É uma
 - Exceção futura, se precisar: opção por space "pode falar com: X", desligada por padrão.
 - O MCP da V3 segue a mesma regra.
 
+## Agentes do space (MCP)
+
+Decidido em 17/12/2026 (brief 177): o `belka-mcp` ensina a coordenação. As instructions do `initialize` trazem as regras (post-its, atividades, worktrees, reporte entre sessões, limites e workers sem memória), e a pessoa não precisa de nada no CLAUDE.md. O BELKA.md do autor deixa de ser necessário.
+
+- `list_agents`: `state.snapshot`, filtrado pelo space da conexão. Uma linha por terminal: `nome · estado · agente · vivo ou parado`, com `(você)` no próprio. Sem a tela.
+- `read_agent {name, lines?: 30}`: `terminal.read` com `lines` limitado a 200. O nome é resolvido só entre os terminais do próprio space.
+- `prompt_agent {name, text}`: `agent.prompt`. `agent_blocked` vira a frase "o agente está num diálogo de permissão: quem responde é a pessoa".
+- Nome inexistente ou de outro space: "Agente não encontrado neste space: <nome>", sem revelar outros spaces e sem chamar o servidor para ler ou digitar.
+
 ## Post-its
 
 Decidido em 16/12/2026 (ver `plano-v3.md`). Um quadro por space, mais o quadro `general` (id fixo `"general"`).
