@@ -1,5 +1,7 @@
 #include "backend/belkabackend.h"
 
+#include "backend/installedtools.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
@@ -25,7 +27,7 @@ constexpr int kRestartRows = 40;
 
 QString serverExecutable()
 {
-    return QCoreApplication::applicationDirPath() + QStringLiteral("/belka-server");
+    return installed::serverExecutable(QCoreApplication::applicationDirPath());
 }
 
 QJsonObject failure(const QString& code, const QString& message)
@@ -608,7 +610,7 @@ void BelkaBackend::checkServerInfo(const QJsonObject& response)
     const QJsonObject info = response.contains(QStringLiteral("error"))
                                  ? QJsonObject()
                                  : response.value(QStringLiteral("result")).toObject();
-    if (!isServerOutdated(info, serverExecutable())) {
+    if (!isServerOutdated(info, installed::serverBinary(QCoreApplication::applicationDirPath()))) {
         return;
     }
     m_outdatedDetail = outdatedDetailText();
@@ -640,6 +642,11 @@ void BelkaBackend::handleConnectFailed()
         m_lastLaunch.start();
         if (!QProcess::startDetached(serverExecutable(), {})) {
             emit errorOccurred(QStringLiteral("não foi possível iniciar o belka-server"));
+        }
+        if (installed::serverOutsideInstall() && !m_installWarned) {
+            m_installWarned = true;
+            emit errorOccurred(QStringLiteral("belka-server roda de dentro do AppImage: ao fechar a janela ele para. "
+                                              "Rode o install.sh para resolver."));
         }
     }
     const bool inWindow = m_lastLaunch.elapsed() < kStartupWindowMs;

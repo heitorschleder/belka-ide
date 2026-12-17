@@ -20,7 +20,7 @@ Uma IDE leve em Qt 6 e C++, sem Electron. Os terminais dos agentes vivem num ser
 
 ## Plataformas
 
-- **Linux:** AppImage (`Belka_IDE-x86_64.AppImage`).
+- **Linux:** AppImage (`Belka_IDE-x86_64.AppImage`) e o instalador `install.sh`, que o instala em `~/.local` (ver `docs/instalacao.md`).
 - **macOS:** `.dmg` para Apple Silicon (`Belka_IDE-macos-arm64.dmg`), sem assinatura. O macOS pode bloquear a primeira abertura; é preciso permitir o app nas configurações de segurança.
 - **Windows:** ainda não. Não há pacote nem testes.
 
@@ -36,9 +36,8 @@ Uma IDE leve em Qt 6 e C++, sem Electron. Os terminais dos agentes vivem num ser
 
 **Linux**
 
-1. Baixe `Belka_IDE-x86_64.AppImage` da página da release.
-2. Torne o arquivo executável (`chmod +x Belka_IDE-x86_64.AppImage`) e execute-o.
-3. Para ligar os agentes ao quadro e às atividades, abra Configurações → Agentes e MCP e copie o comando mostrado para o agente (por exemplo, `claude mcp add --scope user belka -- <caminho>/belka-mcp`).
+1. Instale com `curl -fsSL https://github.com/thiemmerich/belka-ide/releases/latest/download/install.sh | bash`. O script copia o AppImage para `~/.local/opt/belka-ide` e cria `belka-ide`, `belka-server` e `belka-mcp` em `~/.local/bin`. Detalhes em `docs/instalacao.md`.
+2. Para ligar os agentes ao quadro e às atividades, abra Configurações → Agentes e MCP e copie o comando mostrado para o agente (por exemplo, `claude mcp add --scope user belka -- <caminho>/belka-mcp`).
 
 **macOS**
 
