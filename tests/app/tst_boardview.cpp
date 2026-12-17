@@ -8,6 +8,7 @@
 #include <QDialog>
 #include <QFrame>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QHash>
 #include <QImage>
 #include <QLabel>
@@ -408,6 +409,10 @@ void freshNoteHasNoDoneButtonUntilPanelReopens();
 void editedTextIsSavedAfterPause();
 void failedSaveShowsErrorAndKeepsText();
 void doneListShowsDoneNotesAndReopens();
+void failedSaveRetriesOnNextCommit();
+void undoRefreshesDoneCount();
+void switchingBoardSavesPendingEdit();
+void longDoneListStaysScrollable();
 void saveBrief167Shots();
     void panelConcluirButtonConcludesSelectedNote();
     void cardCheckboxHitAreaConcludesNote();
@@ -590,6 +595,105 @@ void tst_BoardView::doneListShowsDoneNotesAndReopens()
     QCOMPARE(listButton->text(), QStringLiteral("Concluídos (0)"));
     QVERIFY(view.findChild<NoteItem*>(QStringLiteral("note-g1")));
     QVERIFY(view.findChild<NoteItem*>(QStringLiteral("note-g1"))->isVisibleTo(&view));
+}
+
+void tst_BoardView::failedSaveRetriesOnNextCommit()
+{
+    FakeNotesBackend backend;
+    backend.failUpdate = true;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("antigo"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
+    auto* title = view.findChild<QLineEdit*>(QStringLiteral("noteTitle"));
+    auto* status = view.findChild<QLabel*>(QStringLiteral("saveStatus"));
+
+    title->setText(QStringLiteral("texto novo"));
+    QTest::qWait(1700);
+    QVERIFY(status->property("error").toBool());
+
+    emit title->editingFinished();
+    QVERIFY(status->property("error").toBool());
+    QCOMPARE(backend.updatedIds.size(), 0);
+
+    backend.failUpdate = false;
+    emit title->editingFinished();
+    QCOMPARE(backend.updatedIds, QStringList {QStringLiteral("g1")});
+    QCOMPARE(backend.notes.first().title, QStringLiteral("texto novo"));
+    QVERIFY(status->text().startsWith(QStringLiteral("Alterações salvas às ")));
+    QVERIFY(!status->property("error").toBool());
+}
+
+void tst_BoardView::undoRefreshesDoneCount()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Desfazer"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    auto* listButton = view.findChild<QPushButton*>(QStringLiteral("doneListButton"));
+
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->doneRequested(QStringLiteral("g1"));
+    QCOMPARE(listButton->text(), QStringLiteral("Concluídos (1)"));
+
+    view.findChild<QPushButton*>(QStringLiteral("undoButton"))->click();
+    QCOMPARE(backend.undoneIds, QStringList {QStringLiteral("g1")});
+    QCOMPARE(listButton->text(), QStringLiteral("Concluídos (0)"));
+}
+
+void tst_BoardView::switchingBoardSavesPendingEdit()
+{
+    FakeNotesBackend backend;
+    backend.setSnapshot(makeSnapshot());
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("antigo"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    view.setSnapshot(backend.snapshot());
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
+
+    view.findChild<QLineEdit*>(QStringLiteral("noteTitle"))->setText(QStringLiteral("digitado antes de trocar"));
+    view.selectSpace(QStringLiteral("w1"));
+
+    QCOMPARE(backend.updatedIds, QStringList {QStringLiteral("g1")});
+    QCOMPARE(backend.notes.first().title, QStringLiteral("digitado antes de trocar"));
+    QVERIFY(backend.listed.contains(QStringLiteral("w1")));
+}
+
+void tst_BoardView::longDoneListStaysScrollable()
+{
+    FakeNotesBackend backend;
+    for (int i = 1; i <= 40; ++i)
+        backend.notes.append(makeNote(QStringLiteral("g%1").arg(i), QStringLiteral("general"), QStringLiteral("Concluído %1").arg(i)));
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    for (int i = 1; i <= 40; ++i)
+        emit view.findChild<NoteItem*>(QStringLiteral("note-g%1").arg(i))->doneRequested(QStringLiteral("g%1").arg(i));
+    auto* listButton = view.findChild<QPushButton*>(QStringLiteral("doneListButton"));
+    QCOMPARE(listButton->text(), QStringLiteral("Concluídos (40)"));
+
+    int dialogHeight = -1;
+    bool scrollable = false;
+    QTimer::singleShot(200, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        dialogHeight = dialog->height();
+        auto* scroll = dialog->findChild<QScrollArea*>(QStringLiteral("doneScroll"));
+        scrollable = scroll && scroll->verticalScrollBar()->maximum() > 0;
+        dialog->accept();
+    });
+    listButton->click();
+
+    QVERIFY(dialogHeight > 0);
+    QVERIFY(dialogHeight < 700);
+    QVERIFY(scrollable);
 }
 
 void tst_BoardView::draggedNoteCallsMoveNote()

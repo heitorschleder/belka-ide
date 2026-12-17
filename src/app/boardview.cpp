@@ -46,6 +46,7 @@ constexpr int kStepY = protocol::kNoteHeight + protocol::kNoteGap;
 constexpr int kDefaultPanelWidth = 340;
 constexpr int kMinPanelWidth = 300;
 constexpr int kMaxPanelPercent = 60;
+constexpr int kDoneListMaxHeight = 420;
 constexpr int kPanelHandleWidth = 6;
 constexpr const char* kPanelWidthKey = "board/panelWidth";
 constexpr int kUndoMs = 10000;
@@ -315,6 +316,7 @@ struct BoardView::Private {
     QTimer* saveTimer = nullptr;
     QString lastSaved;
     int savesInFlight = 0;
+    QSet<QString> unsavedIds;
     QString freshNoteId;
     bool closeWatched = false;
     QPushButton* doneListButton = nullptr;
@@ -380,9 +382,8 @@ void BoardView::buildUi()
         const QString id = d->boardBox->currentData().toString();
         if (id.isEmpty() || id == d->boardId)
             return;
-        d->boardId = id;
-        d->selectedId.clear();
         closePanel();
+        d->boardId = id;
         loadBoard();
     });
 
@@ -778,9 +779,8 @@ void BoardView::rebuildBoardBox()
     d->boardBox->setCurrentIndex(index < 0 ? 0 : index);
     const QString current = d->boardBox->currentData().toString();
     if (current != previous) {
-        d->boardId = current;
-        d->selectedId.clear();
         closePanel();
+        d->boardId = current;
         blocker.unblock();
         loadBoard();
     }
@@ -1302,7 +1302,7 @@ void BoardView::saveNote(protocol::Note edited)
     const protocol::Note* current = findNote(edited.id);
     if (!current || !d->backend)
         return;
-    if (sameContent(*current, edited)) {
+    if (sameContent(*current, edited) && !d->unsavedIds.contains(edited.id)) {
         if (d->savesInFlight == 0 && edited.id == d->selectedId)
             setSaveStatus(d->lastSaved);
         return;
@@ -1320,11 +1320,13 @@ void BoardView::saveNote(protocol::Note edited)
         --self->d->savesInFlight;
         const bool shown = self->d->selectedId == noteId;
         if (!ok) {
+            self->d->unsavedIds.insert(noteId);
             emit self->statusMessage(error);
             if (shown)
                 self->setSaveStatus(QStringLiteral("Não salvo: %1").arg(error), true);
             return;
         }
+        self->d->unsavedIds.remove(noteId);
         self->upsertNote(saved);
         if (!shown || self->d->savesInFlight > 0 || self->d->saveTimer->isActive())
             return;
@@ -1464,6 +1466,10 @@ void BoardView::showDoneList()
     if (d->doneNotes.isEmpty())
         layout->addWidget(new QLabel(QStringLiteral("Nenhum post-it concluído.")));
 
+    auto* rows = new QWidget;
+    auto* rowsLayout = new QVBoxLayout(rows);
+    rowsLayout->setContentsMargins(0, 0, 0, 0);
+
     QPointer<BoardView> self(this);
     for (const protocol::Note& note : std::as_const(d->doneNotes)) {
         auto* row = new QFrame;
@@ -1482,7 +1488,7 @@ void BoardView::showDoneList()
         auto* reopen = new QPushButton(QStringLiteral("Reabrir"));
         reopen->setObjectName(QStringLiteral("primary"));
         rowLayout->addWidget(reopen);
-        layout->addWidget(row);
+        rowsLayout->addWidget(row);
 
         const QString noteId = note.id;
         QPointer<QFrame> rowPointer(row);
@@ -1504,7 +1510,16 @@ void BoardView::showDoneList()
         });
     }
 
-    layout->addStretch(1);
+    rowsLayout->addStretch(1);
+    auto* scroll = new QScrollArea;
+    scroll->setObjectName(QStringLiteral("doneScroll"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(rows);
+    scroll->setFixedHeight(std::min(rows->sizeHint().height(), kDoneListMaxHeight));
+    layout->addWidget(scroll, 1);
+
     auto* close = new QPushButton(QStringLiteral("Fechar"));
     layout->addWidget(close, 0, Qt::AlignRight);
     connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
@@ -1553,6 +1568,7 @@ void BoardView::undoDone()
             return;
         }
         self->upsertNote(restored);
+        self->refreshDone();
     });
 }
 
@@ -1855,6 +1871,10 @@ void BoardView::onNoteChanged(const protocol::Note& note)
     if (!note.author.isEmpty() && note.author != QLatin1String(kUserAuthor))
         markAttention();
     upsertNote(note);
+    const bool wasDone = std::any_of(d->doneNotes.cbegin(), d->doneNotes.cend(),
+                                     [&note](const protocol::Note& done) { return done.id == note.id; });
+    if (wasDone && note.doneAt.isEmpty())
+        refreshDone();
 }
 
 void BoardView::onNoteDone(const QString& noteId, const QString& boardId, const QString& title,
