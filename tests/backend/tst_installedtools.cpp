@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDevice>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -20,6 +21,9 @@ private slots:
     void insideAppImageUsesInstalledServer();
     void nonExecutableInstallIsIgnored();
     void serverOutsideInstallOnlyInsideAppImage();
+    void runningFromInstallUsesInstalledServer();
+    void serverBinaryResolvesInstalledWrapper();
+    void serverBinaryKeepsBundledPath();
 
 private:
     void installExecutable(const QString& name);
@@ -110,6 +114,41 @@ void TstInstalledTools::serverOutsideInstallOnlyInsideAppImage()
     QVERIFY(!installed::serverOutsideInstall());
     qputenv("APPIMAGE", "/tmp/.mount_x/Belka_IDE.AppImage");
     QVERIFY(installed::serverOutsideInstall());
+}
+
+void TstInstalledTools::runningFromInstallUsesInstalledServer()
+{
+    const QString versionBin = m_home + QStringLiteral("/.local/opt/belka-ide/v1/usr/bin");
+    QVERIFY(QDir().mkpath(versionBin));
+    installExecutable(QStringLiteral("belka-server"));
+    QVERIFY(installed::runsFromInstall(versionBin));
+    QVERIFY(!installed::runsFromInstall(m_home + QStringLiteral("/.local/opt")));
+    QVERIFY(!installed::runsFromInstall(QStringLiteral("/opt/belka")));
+    QCOMPARE(installed::serverExecutable(versionBin), m_home + QStringLiteral("/.local/bin/belka-server"));
+    QVERIFY(!installed::serverOutsideInstall());
+}
+
+void TstInstalledTools::serverBinaryResolvesInstalledWrapper()
+{
+    const QString root = m_home + QStringLiteral("/.local/opt/belka-ide");
+    const QString versionBin = root + QStringLiteral("/v1/usr/bin");
+    QVERIFY(QDir().mkpath(versionBin));
+    QFile binary(versionBin + QStringLiteral("/belka-server"));
+    QVERIFY(binary.open(QIODevice::WriteOnly));
+    binary.close();
+    QVERIFY(QFile::link(root + QStringLiteral("/v1"), root + QStringLiteral("/current")));
+    installExecutable(QStringLiteral("belka-server"));
+    qputenv("APPIMAGE", "/tmp/.mount_x/Belka_IDE.AppImage");
+    QCOMPARE(installed::serverBinary(QStringLiteral("/tmp/.mount_x/usr/bin")),
+             QFileInfo(versionBin + QStringLiteral("/belka-server")).canonicalFilePath());
+}
+
+void TstInstalledTools::serverBinaryKeepsBundledPath()
+{
+    QCOMPARE(installed::serverBinary(QStringLiteral("/opt/belka")), QStringLiteral("/opt/belka/belka-server"));
+    qputenv("APPIMAGE", "/tmp/.mount_x/Belka_IDE.AppImage");
+    QCOMPARE(installed::serverBinary(QStringLiteral("/tmp/.mount_x/usr/bin")),
+             QStringLiteral("/tmp/.mount_x/usr/bin/belka-server"));
 }
 
 QTEST_GUILESS_MAIN(TstInstalledTools)

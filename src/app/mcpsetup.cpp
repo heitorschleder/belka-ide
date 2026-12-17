@@ -48,13 +48,15 @@ QString tomlArgs(const Launcher& launcher)
 Launcher launcher()
 {
     const QString appImage = qEnvironmentVariable("APPIMAGE");
-    if (!appImage.isEmpty()) {
+    const QString appDir = QCoreApplication::applicationDirPath();
+    if (!appImage.isEmpty() || backend::installed::runsFromInstall(appDir)) {
         const QString fixed = backend::installed::executable(QStringLiteral("belka-mcp"));
         if (!fixed.isEmpty())
             return {fixed, {}};
-        return {appImage, {QStringLiteral("mcp")}};
     }
-    return {QCoreApplication::applicationDirPath() + QStringLiteral("/belka-mcp"), {}};
+    if (!appImage.isEmpty())
+        return {appImage, {QStringLiteral("mcp")}};
+    return {appDir + QStringLiteral("/belka-mcp"), {}};
 }
 
 bool isInstalled(const Launcher& launcher)

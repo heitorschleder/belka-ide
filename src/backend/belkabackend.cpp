@@ -610,7 +610,7 @@ void BelkaBackend::checkServerInfo(const QJsonObject& response)
     const QJsonObject info = response.contains(QStringLiteral("error"))
                                  ? QJsonObject()
                                  : response.value(QStringLiteral("result")).toObject();
-    if (!isServerOutdated(info, serverExecutable())) {
+    if (!isServerOutdated(info, installed::serverBinary(QCoreApplication::applicationDirPath()))) {
         return;
     }
     m_outdatedDetail = outdatedDetailText();
