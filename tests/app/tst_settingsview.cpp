@@ -4,7 +4,10 @@
 #include "app/mcpsetup.h"
 #include "app/settingsview.h"
 #include "backend/agentbackend.h"
+#include "theme/theme.h"
+#include "../app/comboprobe.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -25,6 +28,7 @@
 
 namespace app = belka::app;
 namespace backend = belka::backend;
+namespace theme = belka::theme;
 
 namespace {
 
@@ -113,6 +117,7 @@ private slots:
     void instructionsOutdatedBlockIsReplaced();
     void instructionsSpaceTargetFollowsSpaceFolder();
     void instructionsSpaceTargetIsStoredByKind();
+    void instructionsTargetComboIsDark();
     void usesTwoIslands();
     void rightTitleFollowsSection();
     void narrowWindowUsesOneColumn();
@@ -442,6 +447,29 @@ void TstSettingsView::instructionsSpaceTargetFollowsSpaceFolder()
     view.findChild<QPushButton*>(QStringLiteral("instructionsInstall"))->click();
     QVERIFY(QFile::exists(dir.filePath(QStringLiteral("AGENTS.md"))));
     QCOMPARE(state->text(), QStringLiteral("installed"));
+}
+
+void TstSettingsView::instructionsTargetComboIsDark()
+{
+    theme::setAccent(theme::Accent::Yellow);
+    app::SettingsView view(nullptr);
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto* target = view.findChild<QComboBox*>(QStringLiteral("instructionsTarget"));
+    QVERIFY(target);
+    target->setCurrentIndex(0);
+
+    const QImage field = target->grab().toImage();
+    QVERIFY(QColor(field.pixel(3, field.height() / 2)).red() < 0x40);
+
+    QVERIFY(nearColor(comboFieldColor(target), QColor(0x1E, 0x1F, 0x22)));
+    QVERIFY(nearColor(comboPopupColor(target, target->count() - 1), QColor(0x1E, 0x1F, 0x22)));
+    QVERIFY(nearColor(comboPopupColor(target, 0), theme::accent()));
+
+    theme::setAccent(theme::Accent::Blue);
+    QVERIFY(nearColor(comboPopupColor(target, 0), QColor(0x35, 0x74, 0xF0)));
+    theme::setAccent(theme::Accent::Yellow);
 }
 
 void TstSettingsView::instructionsSpaceTargetIsStoredByKind()
