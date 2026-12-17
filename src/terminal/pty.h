@@ -31,6 +31,8 @@ signals:
     void finished(int exitCode);
 
 private:
+    void flushPendingWrite();
+
     struct Private;
     std::unique_ptr<Private> d;
 };

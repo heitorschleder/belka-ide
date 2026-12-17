@@ -12,7 +12,6 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <poll.h>
 #include <pthread.h>
 #ifdef __APPLE__
 #include <util.h>
@@ -33,8 +32,6 @@ namespace belka::terminal {
 namespace {
 
 constexpr std::size_t kReadChunk = 65536;
-constexpr int kWriteRetryMs = 100;
-constexpr int kWriteMaxRetries = 20;
 constexpr int kReapPollMs = 50;
 constexpr int kReapMaxPolls = 100;
 constexpr int kDestroyWaitMs = 200;
@@ -137,6 +134,8 @@ struct Pty::Private {
     int masterFd = -1;
     pid_t pid = -1;
     QSocketNotifier* notifier = nullptr;
+    QSocketNotifier* writer = nullptr;
+    QByteArray pendingWrite;
     QTimer* reaper = nullptr;
     int reapPolls = 0;
     bool running = false;
@@ -149,6 +148,8 @@ Pty::~Pty()
 {
     delete d->notifier;
     d->notifier = nullptr;
+    delete d->writer;
+    d->writer = nullptr;
     if (d->running) {
         ::kill(-d->pid, SIGKILL);
         ::kill(d->pid, SIGKILL);
@@ -232,6 +233,12 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
         d->notifier->setEnabled(false);
         d->notifier->deleteLater();
         d->notifier = nullptr;
+        if (d->writer) {
+            d->writer->setEnabled(false);
+            d->writer->deleteLater();
+            d->writer = nullptr;
+        }
+        d->pendingWrite.clear();
 
         d->reaper = new QTimer(this);
         d->reaper->setInterval(kReapPollMs);
@@ -260,25 +267,40 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
 
 void Pty::write(const QByteArray& data)
 {
-    if (!d->running) {
+    if (!d->running || d->masterFd < 0 || data.isEmpty()) {
         return;
     }
+    const bool idle = d->pendingWrite.isEmpty();
+    d->pendingWrite.append(data);
+    if (idle) {
+        flushPendingWrite();
+    }
+}
+
+void Pty::flushPendingWrite()
+{
     qsizetype offset = 0;
-    int stalls = 0;
-    while (offset < data.size()) {
-        const ssize_t n = ::write(d->masterFd, data.constData() + offset, static_cast<std::size_t>(data.size() - offset));
+    while (offset < d->pendingWrite.size()) {
+        const ssize_t n = ::write(d->masterFd, d->pendingWrite.constData() + offset,
+                                  static_cast<std::size_t>(d->pendingWrite.size() - offset));
         if (n > 0) {
             offset += n;
-            stalls = 0;
-        } else if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
-            if (++stalls > kWriteMaxRetries) {
-                return;
-            }
-            pollfd pfd {d->masterFd, POLLOUT, 0};
-            ::poll(&pfd, 1, kWriteRetryMs);
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else if (n < 0 && errno == EAGAIN) {
+            break;
         } else {
-            return;
+            offset = d->pendingWrite.size();
         }
+    }
+    d->pendingWrite.remove(0, offset);
+    const bool waiting = !d->pendingWrite.isEmpty();
+    if (waiting && !d->writer) {
+        d->writer = new QSocketNotifier(d->masterFd, QSocketNotifier::Write, this);
+        connect(d->writer, &QSocketNotifier::activated, this, [this] { flushPendingWrite(); });
+    }
+    if (d->writer) {
+        d->writer->setEnabled(waiting);
     }
 }
 

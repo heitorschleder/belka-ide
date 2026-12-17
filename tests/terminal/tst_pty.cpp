@@ -17,6 +17,7 @@ private slots:
     void exitCodeIsForwarded();
     void windowSizeReachesChild();
     void catEchoesWriteAndTerminates();
+    void largeWriteToBusyChildIsDeliveredWithoutBlocking();
     void bulkOutputIsDrainedBeforeFinished();
     void destroyDoesNotWaitForChildIgnoringSigterm();
     void destroyAfterExitDoesNotBlock();
@@ -73,6 +74,26 @@ void TstPty::catEchoesWriteAndTerminates()
     pty.terminate();
     QTRY_COMPARE(finished.count(), 1);
     QVERIFY(!pty.isRunning());
+}
+
+void TstPty::largeWriteToBusyChildIsDeliveredWithoutBlocking()
+{
+    Pty pty;
+    QByteArray output;
+    QObject::connect(&pty, &Pty::dataReceived, [&output](const QByteArray& chunk) { output += chunk; });
+    QSignalSpy finished(&pty, &Pty::finished);
+
+    const QString script = QStringLiteral("stty raw -echo; echo READY; sleep 3; head -c 200000 | wc -c");
+    QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), script}, QString(), QSize(80, 24)));
+    QTRY_VERIFY(output.contains("READY"));
+
+    QElapsedTimer clock;
+    clock.start();
+    pty.write(QByteArray(200000, 'x'));
+    QVERIFY(clock.elapsed() < 1000);
+
+    QTRY_VERIFY_WITH_TIMEOUT(output.contains("200000"), 30000);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
 }
 
 void TstPty::bulkOutputIsDrainedBeforeFinished()
