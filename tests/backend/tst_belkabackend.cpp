@@ -86,6 +86,10 @@ private:
             const QJsonObject request = QJsonDocument::fromJson(buffer.left(newline)).object();
             buffer.remove(0, newline + 1);
             const QString method = request.value(QStringLiteral("method")).toString();
+            if (method == QLatin1String("server.shutdown")) {
+                socket->disconnectFromServer();
+                return;
+            }
             QJsonObject reply {{QStringLiteral("id"), request.value(QStringLiteral("id"))}};
             if (method == QLatin1String("server.info")) {
                 reply.insert(QStringLiteral("result"), m_info);
@@ -143,6 +147,7 @@ private slots:
     void outdatedRuleFollowsBinaryAndStart();
     void outdatedServerIsReportedOnceAndHintsUnknownMethods();
     void restartServerReconnectsAfterShutdown();
+    void restartSurvivesShutdownWithoutReply();
 };
 
 void TstBelkaBackend::connectsWithEmptySnapshot()
@@ -506,6 +511,8 @@ void TstBelkaBackend::outdatedServerIsReportedOnceAndHintsUnknownMethods()
     QTRY_VERIFY(agentBackend.isConnected());
     QTRY_COMPARE(outdated.count(), 1);
     QVERIFY(outdated.first().first().toString().contains(QStringLiteral("versão anterior")));
+    QCOMPARE(agentBackend.serverVersion(), QStringLiteral("0.1.0"));
+    QVERIFY(agentBackend.outdated());
 
     QString listError;
     bool listed = false;
@@ -528,6 +535,7 @@ void TstBelkaBackend::restartServerReconnectsAfterShutdown()
     QSignalSpy shutdown(fixture.server.get(), &server::ControlServer::shutdownRequested);
 
     fixture.agentBackend->restartServer();
+    QVERIFY(fixture.agentBackend->isRestarting());
     QTRY_COMPARE(shutdown.count(), 1);
     fixture.server.reset();
     fixture.state.reset();
@@ -540,7 +548,37 @@ void TstBelkaBackend::restartServerReconnectsAfterShutdown()
     QVERIFY(fixture.server->start(fixture.socketPath, &error));
 
     QTRY_VERIFY(fixture.agentBackend->isConnected());
+    QVERIFY(!fixture.agentBackend->isRestarting());
+    QVERIFY(!fixture.agentBackend->outdated());
     QCOMPARE(outdated.count(), 0);
+}
+
+void TstBelkaBackend::restartSurvivesShutdownWithoutReply()
+{
+    QTemporaryDir dir;
+    const QString socketPath = dir.path() + QStringLiteral("/fake.sock");
+    qputenv("BELKA_SOCKET_PATH", socketPath.toLocal8Bit());
+    FakeServer fake(socketPath, QJsonObject {{QStringLiteral("version"), QStringLiteral("0.1.0")}});
+
+    backend::BelkaBackend agentBackend;
+    agentBackend.start();
+    QTRY_VERIFY(agentBackend.isConnected());
+    QSignalSpy errors(&agentBackend, &backend::AgentBackend::errorOccurred);
+    bool restartingWhenDisconnected = false;
+    QObject::connect(&agentBackend, &backend::AgentBackend::connectedChanged, &agentBackend,
+                     [&](bool connected) {
+                         if (!connected)
+                             restartingWhenDisconnected = agentBackend.isRestarting();
+                     });
+
+    agentBackend.restartServer();
+    QTRY_VERIFY(!agentBackend.isConnected());
+    QVERIFY(restartingWhenDisconnected);
+    QVERIFY(agentBackend.isRestarting());
+    QCOMPARE(errors.count(), 0);
+
+    QTRY_VERIFY(agentBackend.isConnected());
+    QVERIFY(!agentBackend.isRestarting());
 }
 
 QTEST_MAIN(TstBelkaBackend)

@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Belka IDE: reiniciar o servidor</title>
+<style>
+  :root {
+    --accent: #F2C14E; --accent-hover: #F5CE6E; --accent-text: #1E1F22;
+    --bg: #1E1F22; --panel: #2B2D30; --bar: #26282C; --line: #393B40;
+    --text: #C8CCD4; --muted: #7F8691; --dim: #9DA0A8;
+    --working: #3574F0; --blocked: #E5A23B; --done: #73BD79; --idle: #8A919C; --danger: #E06C6C;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #141518; color: var(--text); font: 13px Inter, system-ui, sans-serif; }
+  header { padding: 18px 24px 6px; max-width: 980px; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 26px 24px 8px; }
+  p.lead, p.note { color: var(--muted); margin: 0 0 10px; max-width: 980px; line-height: 1.5; }
+  p.note { margin: 8px 24px 0; }
+  .states { display: flex; gap: 8px; padding: 6px 24px 0; flex-wrap: wrap; }
+  .states button { background: var(--panel); color: var(--text); border: 1px solid #3A3D42; border-radius: 6px;
+                   padding: 6px 12px; font: inherit; cursor: pointer; }
+  .states button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+  .window { margin: 0 24px; border: 1px solid #3A3D42; border-radius: 8px; overflow: hidden; background: var(--bg); max-width: 1100px; }
+  .topbar { height: 38px; background: var(--bar); display: flex; align-items: center; gap: 10px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+  .logo { width: 22px; height: 22px; border-radius: 50%; background: #23324A; border: 2px solid #E8EEF5; position: relative; }
+  .logo::after { content: ""; position: absolute; inset: 5px 4px 4px; background: #F4EDE1; border-radius: 50%; }
+  .sep { width: 1px; height: 18px; background: #3C3F45; }
+  .space { padding: 4px 8px; border-radius: 5px; }
+  .space:hover { background: #343B47; }
+  .branch { color: var(--dim); display: flex; align-items: center; gap: 5px; }
+  .branch svg { width: 13px; height: 13px; }
+  .stretch { flex: 1; }
+  .counter { display: flex; align-items: center; gap: 5px; color: var(--dim); padding: 3px 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .winbtn { width: 26px; text-align: center; color: var(--muted); }
+
+  .chip { display: none; align-items: center; gap: 7px; padding: 3px 10px 3px 8px; border-radius: 11px; cursor: pointer;
+          border: 1px solid rgba(229, 162, 59, .55); background: rgba(229, 162, 59, .12); color: #F0C27A; font-size: 12px; }
+  .chip:hover { background: rgba(229, 162, 59, .22); }
+  .chip svg { width: 13px; height: 13px; }
+  .chip.busy { border-color: #3A3D42; background: #2E3036; color: var(--dim); cursor: default; }
+  .spin { width: 11px; height: 11px; border: 2px solid #555; border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+
+  .body { display: grid; grid-template-columns: 40px 230px 1fr; height: 300px; }
+  .rail { background: var(--bar); border-right: 1px solid var(--line); }
+  .side { background: #21252B; border-right: 1px solid var(--line); padding: 10px; }
+  .side .t { color: var(--muted); font-size: 11px; text-transform: uppercase; margin: 4px 0 8px; }
+  .agent { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 5px; }
+  .agent small { display: block; color: var(--muted); }
+  .term { background: #1E2127; font: 12px "JetBrains Mono", monospace; padding: 12px; color: #BCBEC4; }
+  .statusbar { height: 26px; background: var(--bar); border-top: 1px solid var(--line); display: flex; align-items: center;
+               gap: 16px; padding: 0 10px; color: var(--muted); font-size: 12px; }
+  .statusbar .warn { color: #F0C27A; }
+
+  .overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.55); align-items: center; justify-content: center; }
+  .overlay.on { display: flex; }
+  .dialog { width: 480px; background: var(--panel); border: 1px solid #45484F; border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+  .dialog .hd { display: flex; gap: 10px; align-items: center; padding: 16px 18px 6px; font-weight: 600; font-size: 14px; }
+  .dialog .hd i { width: 4px; height: 18px; border-radius: 2px; background: var(--blocked); }
+  .dialog .bd { padding: 4px 18px 12px; line-height: 1.5; }
+  .dialog .bd .ver { color: var(--dim); margin: 4px 0 12px; }
+  .dialog .list { background: #232528; border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; margin: 8px 0; }
+  .dialog .row { display: flex; align-items: center; gap: 8px; padding: 5px 10px; }
+  .dialog .row .st { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .dialog .row.hot .st { color: #8FB2F7; }
+  .dialog .info { color: var(--muted); font-size: 12px; }
+  .dialog .ft { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--line); }
+  .btn { padding: 6px 14px; border-radius: 5px; border: 1px solid #4A4D55; background: #34363B; color: var(--text); font: inherit; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+  .btn.primary:hover { background: var(--accent-hover); }
+
+  .settings { margin: 0 24px; max-width: 1100px; background: var(--bg); border: 1px solid #3A3D42; border-radius: 8px; padding: 18px 22px; }
+  .settings h3 { margin: 0 0 12px; font-size: 14px; }
+  .settings .grid { display: grid; grid-template-columns: 160px 1fr; gap: 8px 14px; align-items: center; }
+  .settings .k { color: var(--muted); }
+  .settings .pill { display: inline-flex; align-items: center; gap: 6px; }
+  .settings .actions { margin-top: 14px; display: flex; gap: 8px; align-items: center; }
+  .settings .actions span { color: var(--muted); font-size: 12px; }
+  ol.flow { margin: 6px 24px 0 44px; color: var(--muted); line-height: 1.7; max-width: 980px; padding: 0; }
+  ol.flow b { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Reiniciar o servidor pela janela</h1>
+  <p class="lead">Hoje o aviso de servidor desatualizado aparece uma vez, num diálogo na abertura, e depois só no rodapé. Quem escolhe "Agora não" fica sem caminho para reiniciar, a não ser fechando a janela. A proposta tem três peças: um aviso no topo, ao lado da branch, que só aparece quando há o que fazer; um diálogo que mostra o que vai ser encerrado; e um botão fixo em Configurações, para reiniciar a qualquer momento.</p>
+</header>
+
+<div class="states">
+  <button data-s="ok">Servidor em dia</button>
+  <button data-s="old" class="on">Servidor desatualizado</button>
+  <button data-s="busy">Reiniciando</button>
+</div>
+
+<h2>1. Barra do topo</h2>
+<div class="window">
+  <div class="topbar">
+    <div class="brand"><span class="logo"></span>Belka IDE</div>
+    <div class="sep"></div>
+    <div class="space">Belka IDE ▾</div>
+    <div class="branch"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"/><circle cx="4" cy="12.5" r="1.8"/><circle cx="12" cy="5" r="1.8"/><path d="M4 5.3v5.4M12 6.8c0 3-8 2-8 4"/></svg>dev</div>
+    <div class="chip" id="chip"></div>
+    <div class="stretch"></div>
+    <div class="counter"><span class="dot" style="background:var(--working)"></span>2</div>
+    <div class="counter"><span class="dot" style="background:var(--blocked)"></span>0</div>
+    <div class="counter"><span class="dot" style="background:var(--done)"></span>3</div>
+    <div class="winbtn">–</div><div class="winbtn">□</div><div class="winbtn">×</div>
+  </div>
+  <div class="body">
+    <div class="rail"></div>
+    <div class="side">
+      <div class="t">Agents</div>
+      <div class="agent"><span class="dot" style="background:var(--working)"></span><div>manager<small>claude · trabalhando</small></div></div>
+      <div class="agent"><span class="dot" style="background:var(--working)"></span><div>worker1<small>claude · trabalhando</small></div></div>
+      <div class="agent"><span class="dot" style="background:var(--idle)"></span><div>worker2<small>claude · ocioso</small></div></div>
+      <div class="agent"><span class="dot" style="background:var(--done)"></span><div>worker3<small>claude · concluído</small></div></div>
+    </div>
+    <div class="term">❯ </div>
+  </div>
+  <div class="statusbar" id="status"></div>
+</div>
+<p class="note">O aviso fica entre a branch e o espaço livre, em âmbar (a cor de "bloqueado", que já significa "precisa de você"), e não usa a cor de destaque. Some quando o servidor está em dia. Clicar abre o diálogo abaixo. Durante o reinício vira um indicador sem clique. O rodapé passa a dizer a versão dos dois lados.</p>
+
+<h2>2. Diálogo de confirmação</h2>
+<p class="note">Clique no aviso do topo (estado "Servidor desatualizado") para abrir. O diálogo lista os terminais que vão ser encerrados e destaca quem está trabalhando, para a pessoa decidir com a informação na frente. O botão principal muda de texto quando há agente trabalhando.</p>
+
+<h2>3. Configurações → Servidor</h2>
+<div class="settings">
+  <h3>Servidor</h3>
+  <div class="grid">
+    <div class="k">Versão em execução</div><div class="pill" id="setVer"></div>
+    <div class="k">Versão desta janela</div><div>0.2.0</div>
+    <div class="k">Terminais vivos</div><div>4 (2 trabalhando)</div>
+    <div class="k">Socket</div><div style="color:var(--dim)">$XDG_RUNTIME_DIR/belka/belka.sock</div>
+  </div>
+  <div class="actions"><button class="btn" id="setBtn">Reiniciar servidor…</button><span>Encerra os terminais abertos; os agentes podem ser retomados depois.</span></div>
+</div>
+<p class="note">Sempre disponível, mesmo com o servidor em dia (para destravar um servidor com problema). Abre o mesmo diálogo.</p>
+
+<h2>Fluxo</h2>
+<ol class="flow">
+  <li>A janela conecta e vê que o servidor é mais antigo: mostra o <b>aviso no topo</b> (não abre mais diálogo sozinha na abertura).</li>
+  <li>A pessoa clica quando puder: o <b>diálogo</b> lista os terminais e quem está trabalhando.</li>
+  <li>Confirmando, o topo mostra <b>Reiniciando servidor…</b>; a janela reconecta, o aviso some e o rodapé mostra a versão nova.</li>
+  <li>Depois do reinício, os terminais de agente aparecem como encerrados e podem ser religados (pelo menu do agente ou pelo manager com <code>start_agent</code>).</li>
+</ol>
+<p class="note" style="margin-bottom:30px">Fora do escopo: reiniciar sem derrubar os terminais (exigiria o servidor passar os ptys para o processo novo).</p>
+
+<div class="overlay" id="overlay">
+  <div class="dialog">
+    <div class="hd"><i></i>Reiniciar o servidor</div>
+    <div class="bd">
+      <div>O servidor em execução é de uma versão anterior. Reinicie para usar as novidades.</div>
+      <div class="ver">Em execução: 0.1.1 · Esta janela: 0.2.0</div>
+      <div>Estes terminais vão ser encerrados:</div>
+      <div class="list">
+        <div class="row hot"><span class="dot" style="background:var(--working)"></span>manager<span class="st">trabalhando</span></div>
+        <div class="row hot"><span class="dot" style="background:var(--working)"></span>worker1<span class="st">trabalhando</span></div>
+        <div class="row"><span class="dot" style="background:var(--idle)"></span>worker2<span class="st">ocioso</span></div>
+        <div class="row"><span class="dot" style="background:var(--done)"></span>worker3<span class="st">concluído</span></div>
+      </div>
+      <div class="info">Arquivos, worktrees, quadro e atividades ficam. A conversa dos agentes pode ser retomada (no Claude Code, <code>claude --resume</code>).</div>
+    </div>
+    <div class="ft"><button class="btn" id="cancel">Agora não</button><button class="btn primary" id="confirm">Reiniciar mesmo assim (2 trabalhando)</button></div>
+  </div>
+</div>
+
+<script>
+  const chip = document.getElementById('chip'), status = document.getElementById('status'),
+        setVer = document.getElementById('setVer'), overlay = document.getElementById('overlay');
+  const icon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.8 2.5v3.2h-3.2"/></svg>';
+  function show(s) {
+    document.querySelectorAll('.states button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+    chip.className = 'chip';
+    chip.style.display = s === 'ok' ? 'none' : 'inline-flex';
+    if (s === 'old') chip.innerHTML = icon + 'Servidor 0.1.1 · reiniciar para 0.2.0';
+    if (s === 'busy') { chip.classList.add('busy'); chip.innerHTML = '<span class="spin"></span>Reiniciando servidor…'; }
+    status.innerHTML = s === 'old'
+      ? '<span>belka-server conectado</span><span class="warn">servidor 0.1.1 · janela 0.2.0</span><span>4 agentes · 2 trabalhando</span>'
+      : s === 'busy' ? '<span>reconectando ao belka-server…</span>'
+      : '<span>belka-server 0.2.0 conectado</span><span>4 agentes · 2 trabalhando</span>';
+    setVer.innerHTML = s === 'ok' ? '0.2.0' : '<span class="dot" style="background:var(--blocked)"></span>0.1.1 (anterior a esta janela)';
+  }
+  document.querySelectorAll('.states button').forEach(b => b.onclick = () => show(b.dataset.s));
+  chip.onclick = () => { if (!chip.classList.contains('busy')) overlay.classList.add('on'); };
+  document.getElementById('setBtn').onclick = () => overlay.classList.add('on');
+  document.getElementById('cancel').onclick = () => overlay.classList.remove('on');
+  document.getElementById('confirm').onclick = () => { overlay.classList.remove('on'); show('busy'); setTimeout(() => show('ok'), 2500); };
+  overlay.onclick = e => { if (e.target === overlay) overlay.classList.remove('on'); };
+  show('old');
+</script>
+</body>
+</html>

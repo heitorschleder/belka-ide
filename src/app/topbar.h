@@ -17,11 +17,13 @@ public:
     void setBranch(const QString& branch);
     void setCounts(int working, int blocked, int done);
     void setMaximized(bool maximized);
+    void setServerNotice(const QString& text, bool busy = false);
 
 signals:
     void aboutRequested();
     void spaceMenuRequested(const QPoint& globalPos);
     void counterClicked(int status);
+    void serverNoticeClicked();
     void minimizeRequested();
     void maximizeToggled();
     void closeRequested();

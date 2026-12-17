@@ -50,6 +50,9 @@ public:
     void closeSpace(const QString& workspaceId, Done done) override;
     void shutdownServer(Done done) override;
     void restartServer();
+    QString serverVersion() const;
+    bool outdated() const;
+    bool isRestarting() const;
 
     bool supportsNotes() const override;
     void listNotes(const QString& boardId, NotesDone done) override;
@@ -77,6 +80,9 @@ public:
     void setAgentWorktree(const QString& terminalId, const QString& path, const QString& base, WorktreesDone done) override;
     void clearAgentWorktree(const QString& terminalId, const QString& path, WorktreesDone done) override;
 
+signals:
+    void serverStateChanged();
+
 private:
     using Reply = std::function<void(const QJsonObject& response)>;
 
@@ -86,6 +92,8 @@ private:
     void handleDisconnected();
     void handleSocketError();
     void handleConnectFailed();
+    void handleRestartTimeout();
+    void cancelRestart(const QString& message);
     void handleReadyRead();
     void handleLine(const QByteArray& line);
     void handleEvent(const QString& name, const QJsonObject& data);
@@ -99,6 +107,10 @@ private:
     QElapsedTimer m_lastLaunch;
     QByteArray m_pending;
     QString m_outdatedDetail;
+    QString m_serverVersion;
+    QTimer m_restartTimer;
+    bool m_outdated = false;
+    bool m_restarting = false;
     protocol::Snapshot m_state;
     herdr::Snapshot m_snapshot;
     QHash<int, Reply> m_replies;

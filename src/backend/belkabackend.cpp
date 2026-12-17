@@ -18,6 +18,7 @@ namespace {
 
 constexpr int kFastRetryMs = 100;
 constexpr int kReconnectMs = 2000;
+constexpr int kRestartTimeoutMs = 15000;
 constexpr qint64 kStartupWindowMs = 3000;
 constexpr qint64 kLaunchGapMs = 5000;
 constexpr int kColumns = 80;
@@ -235,6 +236,8 @@ BelkaBackend::BelkaBackend(QObject* parent) : AgentBackend(parent), m_socket(new
 {
     m_retryTimer.setSingleShot(true);
     connect(&m_retryTimer, &QTimer::timeout, this, &BelkaBackend::connectSocket);
+    m_restartTimer.setSingleShot(true);
+    connect(&m_restartTimer, &QTimer::timeout, this, &BelkaBackend::handleRestartTimeout);
     connect(m_socket, &QLocalSocket::connected, this, &BelkaBackend::handleConnected);
     connect(m_socket, &QLocalSocket::disconnected, this, &BelkaBackend::handleDisconnected);
     connect(m_socket, &QLocalSocket::readyRead, this, &BelkaBackend::handleReadyRead);
@@ -434,10 +437,51 @@ void BelkaBackend::shutdownServer(Done done)
 
 void BelkaBackend::restartServer()
 {
-    if (!m_connected) {
+    if (!m_connected || m_restarting) {
         return;
     }
-    request(QStringLiteral("server.shutdown"), {}, [](const QJsonObject&) {});
+    m_restarting = true;
+    m_restartTimer.start(kRestartTimeoutMs);
+    emit serverStateChanged();
+    request(QStringLiteral("server.shutdown"), {}, [this](const QJsonObject& response) {
+        const QJsonObject error = response.value(QStringLiteral("error")).toObject();
+        if (!error.isEmpty() && error.value(QStringLiteral("code")).toString() != QLatin1String("disconnected")) {
+            cancelRestart(describe(error));
+        }
+    });
+}
+
+QString BelkaBackend::serverVersion() const
+{
+    return m_serverVersion;
+}
+
+bool BelkaBackend::outdated() const
+{
+    return m_outdated;
+}
+
+bool BelkaBackend::isRestarting() const
+{
+    return m_restarting;
+}
+
+void BelkaBackend::handleRestartTimeout()
+{
+    cancelRestart(QStringLiteral("belka-server não voltou depois do reinício; tentando de novo"));
+}
+
+void BelkaBackend::cancelRestart(const QString& message)
+{
+    if (!m_restarting) {
+        return;
+    }
+    m_restarting = false;
+    m_restartTimer.stop();
+    emit serverStateChanged();
+    if (!message.isEmpty()) {
+        emit errorOccurred(message);
+    }
 }
 
 bool BelkaBackend::supportsNotes() const
@@ -617,6 +661,10 @@ void BelkaBackend::handleConnected()
     m_connected = true;
     m_warned = false;
     m_outdatedDetail.clear();
+    m_outdated = false;
+    m_serverVersion.clear();
+    m_restarting = false;
+    m_restartTimer.stop();
     emit connectedChanged(true);
     request(QStringLiteral("events.subscribe"), {}, [](const QJsonObject&) {});
     request(QStringLiteral("state.snapshot"), {}, [this](const QJsonObject& response) {
@@ -634,11 +682,13 @@ void BelkaBackend::checkServerInfo(const QJsonObject& response)
     const QJsonObject info = response.contains(QStringLiteral("error"))
                                  ? QJsonObject()
                                  : response.value(QStringLiteral("result")).toObject();
-    if (!isServerOutdated(info, installed::serverBinary(QCoreApplication::applicationDirPath()))) {
-        return;
+    m_serverVersion = info.value(QStringLiteral("version")).toString();
+    m_outdated = isServerOutdated(info, installed::serverBinary(QCoreApplication::applicationDirPath()));
+    if (m_outdated) {
+        m_outdatedDetail = outdatedDetailText();
+        emit serverOutdated(m_outdatedDetail);
     }
-    m_outdatedDetail = outdatedDetailText();
-    emit serverOutdated(m_outdatedDetail);
+    emit serverStateChanged();
 }
 
 void BelkaBackend::handleDisconnected()

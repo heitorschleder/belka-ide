@@ -47,6 +47,19 @@ QIcon themedIcon(icons::Icon which, const char* color, int size)
     return icons::icon(which, QColor(color), size);
 }
 
+QString serverNoticeStyle(bool busy)
+{
+    if (busy) {
+        return QStringLiteral(
+            "QToolButton#ServerNotice { color: #9DA0A8; background: #2E3036; border: 1px solid #3A3D42;"
+            " border-radius: 11px; padding: 3px 10px 3px 8px; }");
+    }
+    return QStringLiteral(
+        "QToolButton#ServerNotice { color: #F0C27A; background: rgba(229, 162, 59, 0.12);"
+        " border: 1px solid rgba(229, 162, 59, 0.55); border-radius: 11px; padding: 3px 10px 3px 8px; }"
+        "QToolButton#ServerNotice:hover { background: rgba(229, 162, 59, 0.22); }");
+}
+
 QIcon dotIcon(const QColor& color)
 {
     QPixmap pixmap(10, 10);
@@ -109,6 +122,8 @@ struct TopBar::Private {
     QLabel* branchText = nullptr;
     std::array<QToolButton*, 3> counters{};
     QToolButton* maximizeButton = nullptr;
+    QToolButton* serverNotice = nullptr;
+    bool serverNoticeBusy = false;
 };
 
 TopBar::TopBar(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
@@ -185,6 +200,17 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>()
     d->branchText->setStyleSheet(QStringLiteral("color: #9DA0A8;"));
     layout->addWidget(d->branchText, 0, Qt::AlignVCenter);
 
+    d->serverNotice = makeButton(this);
+    d->serverNotice->setObjectName(QStringLiteral("ServerNotice"));
+    d->serverNotice->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    d->serverNotice->setIconSize(QSize(13, 13));
+    d->serverNotice->setVisible(false);
+    connect(d->serverNotice, &QToolButton::clicked, this, [this] {
+        if (!d->serverNoticeBusy)
+            emit serverNoticeClicked();
+    });
+    layout->addWidget(d->serverNotice, 0, Qt::AlignVCenter);
+
     layout->addStretch(1);
 
     for (int status = 0; status < 3; ++status) {
@@ -240,6 +266,18 @@ void TopBar::setBranch(const QString& branch)
     d->branchIcon->setVisible(shown);
     d->branchText->setVisible(shown);
     d->branchText->setText(branch);
+}
+
+void TopBar::setServerNotice(const QString& text, bool busy)
+{
+    d->serverNoticeBusy = busy;
+    QToolButton* notice = d->serverNotice;
+    notice->setText(text);
+    notice->setIcon(themedIcon(icons::Icon::Restart, busy ? kTextDim : "#F0C27A", 13));
+    notice->setStyleSheet(serverNoticeStyle(busy));
+    notice->setCursor(busy ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    notice->setToolTip(busy ? QString() : QStringLiteral("Reiniciar o servidor"));
+    notice->setVisible(!text.isEmpty());
 }
 
 void TopBar::setCounts(int working, int blocked, int done)

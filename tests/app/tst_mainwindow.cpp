@@ -1,12 +1,16 @@
 #include "app/mainwindow.h"
+#include "backend/belkabackend.h"
 
+#include <QApplication>
 #include <QLabel>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 namespace app = belka::app;
+namespace backend = belka::backend;
 
 class TstMainWindow : public QObject {
     Q_OBJECT
@@ -17,6 +21,7 @@ private slots:
     void statusMessageIsClearedAfterTimeout();
     void statusMessageWithoutTimeoutStays();
     void screenshotStatusMessageWhenRequested();
+    void outdatedServerDoesNotOpenDialogOnItsOwn();
 
 private:
     QTemporaryDir m_dir;
@@ -27,6 +32,7 @@ void TstMainWindow::initTestCase()
     QVERIFY(m_dir.isValid());
     qputenv("XDG_RUNTIME_DIR", m_dir.path().toUtf8());
     qputenv("BELKA_DATA_DIR", m_dir.path().toUtf8());
+    qputenv("BELKA_SOCKET_PATH", m_dir.filePath(QStringLiteral("belka.sock")).toUtf8());
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
 }
@@ -61,6 +67,23 @@ void TstMainWindow::statusMessageWithoutTimeoutStays()
     window.showStatus(QStringLiteral("sem prazo"));
     QTest::qWait(60);
     QCOMPARE(message->text(), QStringLiteral("sem prazo"));
+}
+
+void TstMainWindow::outdatedServerDoesNotOpenDialogOnItsOwn()
+{
+    auto* serverBackend = new backend::BelkaBackend;
+    app::MainWindow window(serverBackend, nullptr);
+
+    bool dialogOpened = false;
+    QTimer::singleShot(100, [&dialogOpened] {
+        if (QWidget* modal = QApplication::activeModalWidget()) {
+            dialogOpened = true;
+            modal->close();
+        }
+    });
+    emit serverBackend->serverOutdated(QStringLiteral("servidor antigo"));
+    QTest::qWait(300);
+    QVERIFY(!dialogOpened);
 }
 
 void TstMainWindow::screenshotStatusMessageWhenRequested()
