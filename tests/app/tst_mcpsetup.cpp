@@ -76,6 +76,7 @@ private slots:
     void cleanup();
     void launcherUsesBelkaMcpNextToExecutable();
     void launcherUsesAppImageWhenSet();
+    void launcherUsesInstalledMcpInsideAppImage();
     void claudeAddArgumentsAreExact();
     void shellQuotingProtectsSpaces();
     void snippetsCarryTheCommand();
@@ -89,6 +90,8 @@ private:
     QString makeFakeClaude(const QString& dir);
     QString m_originalPath;
     QString m_originalAppImage;
+    QString m_originalHome;
+    QString m_fakeHome;
     QTemporaryDir m_dir;
 };
 
@@ -99,12 +102,17 @@ void TstMcpSetup::initTestCase()
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
     m_originalPath = qEnvironmentVariable("PATH");
     m_originalAppImage = qEnvironmentVariable("APPIMAGE");
+    m_originalHome = qEnvironmentVariable("HOME");
 }
 
 void TstMcpSetup::init()
 {
     qunsetenv("APPIMAGE");
     qputenv("PATH", m_originalPath.toUtf8());
+    m_fakeHome = m_dir.path() + QStringLiteral("/home");
+    QDir(m_fakeHome + QStringLiteral("/.local")).removeRecursively();
+    QDir().mkpath(m_fakeHome);
+    qputenv("HOME", m_fakeHome.toUtf8());
     QSettings settings(QStringLiteral("belka"), QStringLiteral("belka-ide"));
     settings.clear();
 }
@@ -112,6 +120,7 @@ void TstMcpSetup::init()
 void TstMcpSetup::cleanup()
 {
     qputenv("PATH", m_originalPath.toUtf8());
+    qputenv("HOME", m_originalHome.toUtf8());
     if (m_originalAppImage.isEmpty())
         qunsetenv("APPIMAGE");
     else
@@ -131,6 +140,17 @@ void TstMcpSetup::launcherUsesAppImageWhenSet()
     const mcp::Launcher launcher = mcp::launcher();
     QCOMPARE(launcher.program, QStringLiteral("/opt/Belka/Belka.AppImage"));
     QCOMPARE(launcher.args, QStringList{QStringLiteral("mcp")});
+}
+
+void TstMcpSetup::launcherUsesInstalledMcpInsideAppImage()
+{
+    const QString bin = m_fakeHome + QStringLiteral("/.local/bin");
+    QDir().mkpath(bin);
+    QVERIFY(writeScript(bin + QStringLiteral("/belka-mcp"), QStringLiteral("#!/bin/sh\n")));
+    qputenv("APPIMAGE", "/tmp/.mount_x/Belka_IDE.AppImage");
+    const mcp::Launcher launcher = mcp::launcher();
+    QCOMPARE(launcher.program, bin + QStringLiteral("/belka-mcp"));
+    QVERIFY(launcher.args.isEmpty());
 }
 
 void TstMcpSetup::claudeAddArgumentsAreExact()
