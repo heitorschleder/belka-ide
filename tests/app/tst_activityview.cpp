@@ -1,11 +1,14 @@
 #include "app/activityview.h"
+#include "app/agentinstructions.h"
 #include "app/toolrail.h"
 #include "backend/agentbackend.h"
 #include "herdr/herdrtypes.h"
 #include "theme/theme.h"
 
 #include <QCoreApplication>
+#include <QClipboard>
 #include <QDir>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QDateTime>
 #include <QFrame>
@@ -176,6 +179,12 @@ private slots:
     void unsupportedShowsMessage();
     void agentCountsFollowActivities();
     void focusAgentScrollsAndHighlights();
+    void emptyAgentOffersPrompt();
+    void blockedAgentKeepsPromptDisabled();
+    void sendPromptEmitsPane();
+    void copyPutsPromptOnClipboard();
+    void promptHidesAfterFirstActivity();
+    void promptNamesNoAgentTool();
     void screenshotWhenRequested();
 
 private:
@@ -478,6 +487,113 @@ void TstActivityView::focusAgentScrollsAndHighlights()
 
     QTest::qWait(1700);
     QVERIFY(!card->property("highlighted").toBool());
+}
+
+void TstActivityView::emptyAgentOffersPrompt()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    QFrame* empty = cardFor(view, QStringLiteral("worker2"));
+    QFrame* busy = cardFor(view, QStringLiteral("worker1"));
+    QVERIFY(empty);
+    QVERIFY(busy);
+    QVERIFY(empty->findChild<QLabel*>(QStringLiteral("activityPromptText"))->isVisibleTo(empty));
+    QVERIFY(empty->findChild<QPushButton*>(QStringLiteral("activityPromptSend"))->isVisibleTo(empty));
+    QVERIFY(empty->findChild<QPushButton*>(QStringLiteral("activityPromptCopy"))->isVisibleTo(empty));
+    QVERIFY(!busy->findChild<QPushButton*>(QStringLiteral("activityPromptSend"))->isVisibleTo(busy));
+    QVERIFY(!busy->findChild<QPushButton*>(QStringLiteral("activityPromptCopy"))->isVisibleTo(busy));
+}
+
+void TstActivityView::blockedAgentKeepsPromptDisabled()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    QFrame* card = cardFor(view, QStringLiteral("worker2"));
+    QVERIFY(card);
+    auto* send = card->findChild<QPushButton*>(QStringLiteral("activityPromptSend"));
+    auto* hint = card->findChild<QLabel*>(QStringLiteral("activityPromptHint"));
+    QVERIFY(!send->isEnabled());
+    QVERIFY(hint->isVisibleTo(card));
+    QVERIFY(hint->text().contains(QStringLiteral("responda no terminal dele")));
+
+    QSignalSpy spy(&view, &ActivityView::activityPromptRequested);
+    send->click();
+    QCOMPARE(spy.count(), 0);
+}
+
+void TstActivityView::sendPromptEmitsPane()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    backend.m_snapshot.agents.append(makeAgent(QStringLiteral("p4"), QStringLiteral("worker4"), herdr::AgentStatus::Idle));
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    QFrame* card = cardFor(view, QStringLiteral("worker4"));
+    QVERIFY(card);
+    auto* send = card->findChild<QPushButton*>(QStringLiteral("activityPromptSend"));
+    QVERIFY(send->isEnabled());
+    QVERIFY(!card->findChild<QLabel*>(QStringLiteral("activityPromptHint"))->isVisibleTo(card));
+
+    QSignalSpy spy(&view, &ActivityView::activityPromptRequested);
+    send->click();
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("p4"));
+}
+
+void TstActivityView::copyPutsPromptOnClipboard()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    backend.m_snapshot.agents.append(makeAgent(QStringLiteral("p4"), QStringLiteral("worker4"), herdr::AgentStatus::Idle));
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    QFrame* card = cardFor(view, QStringLiteral("worker4"));
+    QVERIFY(card);
+    QGuiApplication::clipboard()->clear();
+    card->findChild<QPushButton*>(QStringLiteral("activityPromptCopy"))->click();
+    QCOMPARE(QGuiApplication::clipboard()->text(), belka::app::agentinstructions::activityPromptText());
+}
+
+void TstActivityView::promptHidesAfterFirstActivity()
+{
+    FakeActivityBackend backend;
+    seed(backend);
+    backend.m_snapshot.agents.append(makeAgent(QStringLiteral("p4"), QStringLiteral("worker4"), herdr::AgentStatus::Idle));
+    ActivityView view;
+    setUpSpace(backend, view);
+
+    QFrame* card = cardFor(view, QStringLiteral("worker4"));
+    QVERIFY(card);
+    auto* prompt = card->findChild<QPushButton*>(QStringLiteral("activityPromptSend"));
+    QVERIFY(prompt->isVisibleTo(card));
+
+    auto* field = card->findChild<QLineEdit*>(QStringLiteral("activityAdd"));
+    QVERIFY(field);
+    QTest::keyClicks(field, QStringLiteral("Planejar a tela"));
+    QTest::keyClick(field, Qt::Key_Return);
+    flush();
+
+    QCOMPARE(itemTexts(cardFor(view, QStringLiteral("worker4"))), QStringList{QStringLiteral("Planejar a tela")});
+    QVERIFY(!prompt->isVisibleTo(card));
+}
+
+void TstActivityView::promptNamesNoAgentTool()
+{
+    const QString text = belka::app::agentinstructions::activityPromptText();
+    QVERIFY(!text.contains(QStringLiteral("Claude"), Qt::CaseInsensitive));
+    QVERIFY(!text.contains(QStringLiteral("Codex"), Qt::CaseInsensitive));
+    QVERIFY(!text.contains(QStringLiteral("Gemini"), Qt::CaseInsensitive));
+    QVERIFY(text.contains(QStringLiteral("add_activity")));
+    QVERIFY(text.contains(QStringLiteral("start_activity")));
+    QVERIFY(text.contains(QStringLiteral("done_activity")));
 }
 
 void TstActivityView::screenshotWhenRequested()
