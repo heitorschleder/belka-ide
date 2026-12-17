@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="14 13.25 100 100" role="img" aria-label="Belka IDE">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="12 11 104 104" role="img" aria-label="Belka IDE">
+<g fill="#15171A" stroke="#15171A" stroke-width="3.6" stroke-linejoin="round"><circle cx="64" cy="60" r="44.5"/><path d="M32 92 Q64 110 96 92 L96 102 Q64 120 32 102 Z"/></g>
 <circle cx="64" cy="60" r="42" fill="#23324A"/>
 <path d="M43 52 C36 40 39 28 48 32 C53 36 53 46 51 54 Z" fill="#C98A55"/>
 <path d="M85 52 C92 40 89 28 80 32 C75 36 75 46 77 54 Z" fill="#C98A55"/>
