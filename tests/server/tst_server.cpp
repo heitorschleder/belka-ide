@@ -314,6 +314,8 @@ private slots:
     void noteRejectsBadInput();
     void noteDoneThenUndoRestoresSameId();
     void noteUndoExpires();
+    void noteDoneKeepsRowForListDoneAndReopen();
+    void doneNoteRejectsEditsAndStaleUndo();
     void notesSurviveRestart();
     void closeSpaceDeletesItsNotes();
     void identifiedAgentWritesOnlyItsBoardAndGeneralWhenAllowed();
@@ -867,6 +869,72 @@ void TstServer::noteUndoExpires()
     QTest::qWait(400);
     QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.undo"), {{QStringLiteral("undoToken"), token}})),
              QStringLiteral("not_found"));
+}
+
+void TstServer::noteDoneKeepsRowForListDoneAndReopen()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    createNoteOn(client, space, QStringLiteral("concluir"));
+    createNoteOn(client, space, QStringLiteral("fica"));
+    const QJsonObject boardParams {{QStringLiteral("boardId"), space}};
+    const QJsonObject donePart {{QStringLiteral("noteId"), QStringLiteral("n1")}};
+    resultOf(client.request(QStringLiteral("note.done"), donePart));
+
+    const QJsonArray active = resultOf(client.request(QStringLiteral("note.list"), boardParams)).value(QStringLiteral("notes")).toArray();
+    QCOMPARE(active.size(), 1);
+    QCOMPARE(active.first().toObject().value(QStringLiteral("id")).toString(), QStringLiteral("n2"));
+
+    const QJsonArray done = resultOf(client.request(QStringLiteral("note.listDone"), boardParams)).value(QStringLiteral("notes")).toArray();
+    QCOMPARE(done.size(), 1);
+    QCOMPARE(done.first().toObject().value(QStringLiteral("id")).toString(), QStringLiteral("n1"));
+    QVERIFY(!done.first().toObject().value(QStringLiteral("doneAt")).isNull());
+    QCOMPARE(done.first().toObject().value(QStringLiteral("doneBy")).toString(), QStringLiteral("user"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.done"), donePart)), QStringLiteral("not_found"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.reopen"), {{QStringLiteral("noteId"), QStringLiteral("n2")}})),
+             QStringLiteral("not_found"));
+
+    const QJsonObject reopened = resultOf(client.request(QStringLiteral("note.reopen"), donePart));
+    QCOMPARE(reopened.value(QStringLiteral("id")).toString(), QStringLiteral("n1"));
+    QVERIFY(reopened.value(QStringLiteral("doneAt")).isNull());
+    QCOMPARE(reopened.value(QStringLiteral("queuePosition")).toInt(), 0);
+    QCOMPARE(resultOf(client.request(QStringLiteral("note.list"), boardParams)).value(QStringLiteral("notes")).toArray().size(), 2);
+    QCOMPARE(resultOf(client.request(QStringLiteral("note.listDone"), boardParams)).value(QStringLiteral("notes")).toArray().size(), 0);
+}
+
+void TstServer::doneNoteRejectsEditsAndStaleUndo()
+{
+    Harness harness;
+    TestClient client(harness.socketPath);
+    const QString space = createSpace(client, harness);
+    createNoteOn(client, space, QStringLiteral("concluir"));
+    const QJsonObject notePart {{QStringLiteral("noteId"), QStringLiteral("n1")}};
+    const QString token = resultOf(client.request(QStringLiteral("note.done"), notePart))
+                              .value(QStringLiteral("undoToken"))
+                              .toString();
+
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.update"),
+                                        {{QStringLiteral("noteId"), QStringLiteral("n1")},
+                                         {QStringLiteral("title"), QStringLiteral("editado")}})),
+             QStringLiteral("not_found"));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.move"),
+                                        {{QStringLiteral("noteId"), QStringLiteral("n1")},
+                                         {QStringLiteral("x"), 40},
+                                         {QStringLiteral("y"), 12}})),
+             QStringLiteral("not_found"));
+
+    resultOf(client.request(QStringLiteral("note.reopen"), notePart));
+    resultOf(client.request(QStringLiteral("note.update"),
+                            {{QStringLiteral("noteId"), QStringLiteral("n1")},
+                             {QStringLiteral("title"), QStringLiteral("renomeado")}}));
+    QCOMPARE(errorCodeOf(client.request(QStringLiteral("note.undo"), {{QStringLiteral("undoToken"), token}})),
+             QStringLiteral("not_found"));
+    const QJsonArray active = resultOf(client.request(QStringLiteral("note.list"), {{QStringLiteral("boardId"), space}}))
+                                  .value(QStringLiteral("notes"))
+                                  .toArray();
+    QCOMPARE(active.size(), 1);
+    QCOMPARE(active.first().toObject().value(QStringLiteral("title")).toString(), QStringLiteral("renomeado"));
 }
 
 void TstServer::notesSurviveRestart()

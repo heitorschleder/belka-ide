@@ -45,6 +45,7 @@ signals:
     void agentActivityDone(const QString& message);
     void terminalRequested(const QString& paneId);
     void reviewRequested(const QString& paneId);
+    void activityPromptRequested(const QString& paneId);
 
 private:
     struct Private;

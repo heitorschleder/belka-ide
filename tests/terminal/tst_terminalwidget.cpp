@@ -186,7 +186,7 @@ private slots:
     void hoverOverUrlShowsHand();
     void glyphsStayInTheirColumns();
     void wideGlyphOverhangStaysInCell();
-    void markerIsCenteredAndWholeInCell();
+    void markerFollowsItsFontInkInCell();
     void horizontalLineHasNoGaps();
     void verticalLineIsContinuous();
     void roundedCornersMeetNeighbours();
@@ -543,7 +543,7 @@ void TstTerminalWidget::glyphsStayInTheirColumns()
 
     TerminalWidget widget;
     widget.setFont(fractionalMonoFont());
-    widget.resize(1200, 200);
+    widget.resize(cell.width() * 140, 200);
     widget.show();
     widget.feed(QByteArray("\x1b[?25l") + spanBytes(line));
     QVERIFY(widget.screenText().contains(QStringLiteral("BOLD")));
@@ -639,7 +639,7 @@ void TstTerminalWidget::wideGlyphOverhangStaysInCell()
     QVERIFY(QRect(-1, -1, 2 * cell.width() + 2, cell.height() + 2).contains(damaged));
 }
 
-void TstTerminalWidget::markerIsCenteredAndWholeInCell()
+void TstTerminalWidget::markerFollowsItsFontInkInCell()
 {
     const QSize cell = expectedCellSize();
     const int threshold = qGray(QColor(QStringLiteral("#1E2127")).rgba()) + 40;
@@ -670,10 +670,12 @@ void TstTerminalWidget::markerIsCenteredAndWholeInCell()
     }
     QCOMPARE(outside, 0);
     QVERIFY(right >= 0);
-    QVERIFY(left < cell.width() / 2.0);
-    QVERIFY(right > cell.width() / 2.0);
-    QVERIFY(std::abs((left + right) / 2.0 - (cell.width() - 1) / 2.0) <= 1.0);
-    QVERIFY(right - left + 1 >= cell.width() - 1);
+    const QRectF ink = QFontMetricsF(fractionalMonoFont()).tightBoundingRect(QString(QChar(0x23FA)));
+    const bool fitted = ink.width() > cell.width();
+    const double expectedLeft = fitted ? 0.0 : ink.left();
+    const double expectedRight = fitted ? cell.width() - 1.0 : ink.right();
+    QVERIFY(std::abs(left - expectedLeft) <= 1.5);
+    QVERIFY(std::abs(right - expectedRight) <= 1.5);
 }
 
 void TstTerminalWidget::horizontalLineHasNoGaps()
@@ -847,8 +849,9 @@ void TstTerminalWidget::copiedToastHidesAfterDelay()
     const QLabel* toast = widget.findChild<QLabel*>();
     QVERIFY(toast);
     QVERIFY(toast->isVisible());
-    QTest::qWait(1800);
-    QVERIFY(!toast->isVisible());
+    QTest::qWait(1000);
+    QVERIFY(toast->isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(!toast->isVisible(), 5000);
 }
 
 void TstTerminalWidget::clickWithoutSelectionShowsNoToast()

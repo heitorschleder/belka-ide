@@ -72,12 +72,18 @@ private:
     void closePanel();
     void refreshPanel();
     void commitPanel();
+    void flushEdits();
+    void onPanelEdited();
+    void setSaveStatus(const QString& text, bool error = false);
     void saveNote(protocol::Note edited);
     void setTags(const QStringList& tags);
     void setLinks(const QStringList& links);
     void openLink(const QString& link);
     void addNote();
     void doneNote(const QString& noteId);
+    void refreshDone();
+    void showDoneList();
+    QString doneByText(const protocol::Note& note) const;
     void undoDone();
     void moveNote(const QString& noteId, const QPoint& position);
     void onNoteChanged(const protocol::Note& note);

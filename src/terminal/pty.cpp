@@ -2,12 +2,16 @@
 
 #include <QSocketNotifier>
 
+#include <QTimer>
+
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <fcntl.h>
 #include <functional>
-#include <poll.h>
+#include <map>
+#include <optional>
 #include <pthread.h>
 #ifdef __APPLE__
 #include <util.h>
@@ -16,14 +20,23 @@
 #endif
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
+
+extern char** environ;
 
 namespace belka::terminal {
 
 namespace {
 
 constexpr std::size_t kReadChunk = 65536;
+constexpr int kReapPollMs = 50;
+constexpr int kReapMaxPolls = 100;
+constexpr int kDestroyWaitMs = 200;
+constexpr int kDestroyPollMs = 10;
+constexpr int kUnknownExit = -1;
 
 bool drainMaster(int fd, const std::function<void(const QByteArray&)>& onChunk)
 {
@@ -44,6 +57,29 @@ bool drainMaster(int fd, const std::function<void(const QByteArray&)>& onChunk)
     }
 }
 
+std::vector<QByteArray> childEnvironment(const std::vector<std::pair<QByteArray, QByteArray>>& extra)
+{
+    std::map<QByteArray, QByteArray> values;
+    for (char** entry = environ; entry && *entry; ++entry) {
+        const QByteArray keyValue(*entry);
+        const qsizetype separator = keyValue.indexOf('=');
+        if (separator > 0) {
+            values[keyValue.left(separator)] = keyValue.mid(separator + 1);
+        }
+    }
+    values["TERM"] = "xterm-256color";
+    values["COLORTERM"] = "truecolor";
+    for (const auto& [key, value] : extra) {
+        values[key] = value;
+    }
+    std::vector<QByteArray> result;
+    result.reserve(values.size());
+    for (const auto& [key, value] : values) {
+        result.push_back(key + '=' + value);
+    }
+    return result;
+}
+
 void resetSignalsForChild(const sigset_t& mask)
 {
     struct sigaction defaultAction {};
@@ -56,12 +92,52 @@ void resetSignalsForChild(const sigset_t& mask)
     ::sigprocmask(SIG_SETMASK, &mask, nullptr);
 }
 
+std::optional<int> reapNow(pid_t pid)
+{
+    int status = 0;
+    pid_t reaped = 0;
+    do {
+        reaped = ::waitpid(pid, &status, WNOHANG);
+    } while (reaped == -1 && errno == EINTR);
+    if (reaped == 0) {
+        return std::nullopt;
+    }
+    if (reaped == -1) {
+        return kUnknownExit;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+bool waitBriefly(pid_t pid)
+{
+    for (int waited = 0; waited < kDestroyWaitMs; waited += kDestroyPollMs) {
+        if (reapNow(pid)) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kDestroyPollMs));
+    }
+    return reapNow(pid).has_value();
+}
+
+void reapInBackground(pid_t pid)
+{
+    std::thread([pid] {
+        int status = 0;
+        while (::waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+        }
+    }).detach();
+}
+
 }
 
 struct Pty::Private {
     int masterFd = -1;
     pid_t pid = -1;
     QSocketNotifier* notifier = nullptr;
+    QSocketNotifier* writer = nullptr;
+    QByteArray pendingWrite;
+    QTimer* reaper = nullptr;
+    int reapPolls = 0;
     bool running = false;
     std::vector<std::pair<QByteArray, QByteArray>> extraEnvironment;
 };
@@ -72,12 +148,18 @@ Pty::~Pty()
 {
     delete d->notifier;
     d->notifier = nullptr;
+    delete d->writer;
+    d->writer = nullptr;
     if (d->running) {
+        ::kill(-d->pid, SIGKILL);
         ::kill(d->pid, SIGKILL);
-        ::waitpid(d->pid, nullptr, 0);
     }
     if (d->masterFd >= 0) {
         ::close(d->masterFd);
+        d->masterFd = -1;
+    }
+    if (d->running && !waitBriefly(d->pid)) {
+        reapInBackground(d->pid);
     }
 }
 
@@ -111,6 +193,13 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
     }
     argv.push_back(nullptr);
     const QByteArray cwd = workingDirectory.toLocal8Bit();
+    std::vector<QByteArray> envStore = childEnvironment(d->extraEnvironment);
+    std::vector<char*> envp;
+    envp.reserve(envStore.size() + 1);
+    for (QByteArray& entry : envStore) {
+        envp.push_back(entry.data());
+    }
+    envp.push_back(nullptr);
 
     sigset_t all {};
     sigset_t previous {};
@@ -120,13 +209,9 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
     if (child == 0) {
         resetSignalsForChild(previous);
         if (!cwd.isEmpty()) {
-            ::chdir(cwd.constData());
+            [[maybe_unused]] const int changed = ::chdir(cwd.constData());
         }
-        ::setenv("TERM", "xterm-256color", 1);
-        ::setenv("COLORTERM", "truecolor", 1);
-        for (const auto& [key, value] : d->extraEnvironment) {
-            ::setenv(key.constData(), value.constData(), 1);
-        }
+        environ = envp.data();
         ::execvp(argv[0], argv.data());
         ::_exit(127);
     }
@@ -148,13 +233,33 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
         d->notifier->setEnabled(false);
         d->notifier->deleteLater();
         d->notifier = nullptr;
+        if (d->writer) {
+            d->writer->setEnabled(false);
+            d->writer->deleteLater();
+            d->writer = nullptr;
+        }
+        d->pendingWrite.clear();
 
-        int status = 0;
-        ::waitpid(d->pid, &status, 0);
-        d->running = false;
-        ::close(d->masterFd);
-        d->masterFd = -1;
-        emit finished(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+        d->reaper = new QTimer(this);
+        d->reaper->setInterval(kReapPollMs);
+        connect(d->reaper, &QTimer::timeout, this, [this] {
+            std::optional<int> code = reapNow(d->pid);
+            if (!code && ++d->reapPolls < kReapMaxPolls) {
+                return;
+            }
+            d->reaper->stop();
+            d->reaper->deleteLater();
+            d->reaper = nullptr;
+            if (!code) {
+                reapInBackground(d->pid);
+                code = kUnknownExit;
+            }
+            d->running = false;
+            ::close(d->masterFd);
+            d->masterFd = -1;
+            emit finished(*code);
+        });
+        d->reaper->start();
     });
 
     return true;
@@ -162,20 +267,40 @@ bool Pty::start(const QString& program, const QStringList& arguments, const QStr
 
 void Pty::write(const QByteArray& data)
 {
-    if (!d->running) {
+    if (!d->running || d->masterFd < 0 || data.isEmpty()) {
         return;
     }
+    const bool idle = d->pendingWrite.isEmpty();
+    d->pendingWrite.append(data);
+    if (idle) {
+        flushPendingWrite();
+    }
+}
+
+void Pty::flushPendingWrite()
+{
     qsizetype offset = 0;
-    while (offset < data.size()) {
-        const ssize_t n = ::write(d->masterFd, data.constData() + offset, static_cast<std::size_t>(data.size() - offset));
+    while (offset < d->pendingWrite.size()) {
+        const ssize_t n = ::write(d->masterFd, d->pendingWrite.constData() + offset,
+                                  static_cast<std::size_t>(d->pendingWrite.size() - offset));
         if (n > 0) {
             offset += n;
-        } else if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
-            pollfd pfd {d->masterFd, POLLOUT, 0};
-            ::poll(&pfd, 1, 100);
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else if (n < 0 && errno == EAGAIN) {
+            break;
         } else {
-            return;
+            offset = d->pendingWrite.size();
         }
+    }
+    d->pendingWrite.remove(0, offset);
+    const bool waiting = !d->pendingWrite.isEmpty();
+    if (waiting && !d->writer) {
+        d->writer = new QSocketNotifier(d->masterFd, QSocketNotifier::Write, this);
+        connect(d->writer, &QSocketNotifier::activated, this, [this] { flushPendingWrite(); });
+    }
+    if (d->writer) {
+        d->writer->setEnabled(waiting);
     }
 }
 

@@ -66,6 +66,8 @@ struct Note {
     int queuePosition = 0;
     QString createdAt;
     QString updatedAt;
+    QString doneAt;
+    QString doneBy;
 };
 
 struct AgentWorktree {

@@ -1,0 +1,68 @@
+name: macos-diagnose
+
+on:
+  push:
+    branches: ['diag/macos']
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: scripts/install-deps.sh --yes
+      - name: Build (debug)
+        run: scripts/build.sh --debug
+      - name: Run the hanging tests and sample stacks
+        run: |
+          set -u
+          mkdir -p diag
+          targets=(
+            "tst_belkabackend promptIsRefusedWhenAgentBlocked"
+            "tst_herdrimport importsIntoBelkaServer"
+            "tst_server terminalRunsCommandAndReadsOutput"
+          )
+          for target in "${targets[@]}"; do
+            read -r binary function <<< "$target"
+            bin="$(find build -type f -name "$binary" -perm -u+x | head -n 1)"
+            if [[ -z "$bin" ]]; then
+              echo "::error::binary $binary not found"
+              continue
+            fi
+            export XDG_CONFIG_HOME="$(mktemp -d)"
+            log="diag/$function.log"
+            echo "=== $binary $function ==="
+            QTEST_FUNCTION_TIMEOUT=60000 "$bin" "$function" > "$log" 2>&1 &
+            pid=$!
+            start=$(date +%s)
+            sampled=0
+            while kill -0 "$pid" 2>/dev/null; do
+              sleep 2
+              elapsed=$(( $(date +%s) - start ))
+              if [[ $sampled -eq 0 && $elapsed -ge 45 ]]; then
+                echo "--- $function ainda rodando após ${elapsed}s: sample $pid 5"
+                sample "$pid" 5 -file "diag/$function.sample.txt" || true
+                sampled=1
+              fi
+            done
+            status=0
+            wait "$pid" || status=$?
+            echo "exit=$status after $(( $(date +%s) - start ))s"
+            tail -n 40 "$log"
+            if [[ -f "diag/$function.sample.txt" ]]; then
+              echo "--- stack ($function)"
+              cat "diag/$function.sample.txt"
+            fi
+          done
+          exit 0
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-diagnose
+          path: diag/
+          if-no-files-found: ignore

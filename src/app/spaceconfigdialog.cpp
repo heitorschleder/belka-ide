@@ -23,7 +23,8 @@ constexpr int kPreviewDelayMs = 400;
 
 QString worktreeLabel(const QString& spaceCwd, const git::DiscoveredWorktree& worktree)
 {
-    QString label = QDir(spaceCwd).relativeFilePath(worktree.path);
+    const QString root = QFileInfo(spaceCwd).canonicalFilePath();
+    QString label = QDir(root.isEmpty() ? spaceCwd : root).relativeFilePath(worktree.path);
     if (!worktree.branch.isEmpty())
         label += QStringLiteral("  ·  ") + worktree.branch;
     if (worktree.changedFiles > 0)

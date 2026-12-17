@@ -1,7 +1,11 @@
 #include "terminal/pty.h"
 
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTest>
+
+#include <csignal>
+#include <sys/types.h>
 
 using belka::terminal::Pty;
 
@@ -13,7 +17,11 @@ private slots:
     void exitCodeIsForwarded();
     void windowSizeReachesChild();
     void catEchoesWriteAndTerminates();
+    void largeWriteToBusyChildIsDeliveredWithoutBlocking();
     void bulkOutputIsDrainedBeforeFinished();
+    void destroyDoesNotWaitForChildIgnoringSigterm();
+    void destroyAfterExitDoesNotBlock();
+    void finishedWithChildStillAliveReportsUnknownExit();
 };
 
 void TstPty::echoPrintsOutputAndExitsZero()
@@ -68,6 +76,26 @@ void TstPty::catEchoesWriteAndTerminates()
     QVERIFY(!pty.isRunning());
 }
 
+void TstPty::largeWriteToBusyChildIsDeliveredWithoutBlocking()
+{
+    Pty pty;
+    QByteArray output;
+    QObject::connect(&pty, &Pty::dataReceived, [&output](const QByteArray& chunk) { output += chunk; });
+    QSignalSpy finished(&pty, &Pty::finished);
+
+    const QString script = QStringLiteral("stty raw -echo; echo READY; sleep 3; head -c 200000 | wc -c");
+    QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), script}, QString(), QSize(80, 24)));
+    QTRY_VERIFY(output.contains("READY"));
+
+    QElapsedTimer clock;
+    clock.start();
+    pty.write(QByteArray(200000, 'x'));
+    QVERIFY(clock.elapsed() < 1000);
+
+    QTRY_VERIFY_WITH_TIMEOUT(output.contains("200000"), 30000);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
+}
+
 void TstPty::bulkOutputIsDrainedBeforeFinished()
 {
     Pty pty;
@@ -80,6 +108,45 @@ void TstPty::bulkOutputIsDrainedBeforeFinished()
     QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("seq 1 20000")}, QString(), QSize(80, 24)));
     QTRY_COMPARE(finished.count(), 1);
     QVERIFY(outputAtFinish.trimmed().endsWith("20000"));
+}
+
+void TstPty::destroyDoesNotWaitForChildIgnoringSigterm()
+{
+    QElapsedTimer timer;
+    {
+        Pty pty;
+        QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("trap \"\" TERM; sleep 30")}, QString(), QSize(80, 24)));
+        QVERIFY(pty.isRunning());
+        timer.start();
+    }
+    QVERIFY(timer.elapsed() < 1000);
+}
+
+void TstPty::destroyAfterExitDoesNotBlock()
+{
+    QElapsedTimer timer;
+    {
+        Pty pty;
+        QSignalSpy finished(&pty, &Pty::finished);
+        QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("exit 0")}, QString(), QSize(80, 24)));
+        QTRY_COMPARE(finished.count(), 1);
+        timer.start();
+    }
+    QVERIFY(timer.elapsed() < 1000);
+}
+
+void TstPty::finishedWithChildStillAliveReportsUnknownExit()
+{
+#ifdef __APPLE__
+    QSKIP("macOS keeps the pty open while the session leader lives, so there is no EOF with the child alive");
+#endif
+    Pty pty;
+    QSignalSpy finished(&pty, &Pty::finished);
+    QVERIFY(pty.start(QStringLiteral("/bin/sh"), QStringList {QStringLiteral("-c"), QStringLiteral("exec 0<&- 1>&- 2>&-; exec sleep 30")}, QString(), QSize(80, 24)));
+
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(finished.at(0).at(0).toInt(), -1);
+    ::kill(static_cast<pid_t>(pty.pid()), SIGKILL);
 }
 
 QTEST_GUILESS_MAIN(TstPty)

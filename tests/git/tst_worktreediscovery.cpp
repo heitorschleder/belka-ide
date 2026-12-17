@@ -1,5 +1,6 @@
 #include "git/worktreediscovery.h"
 
+#include <QDate>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -7,6 +8,8 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <sys/time.h>
 
 using belka::git::DiscoveredWorktree;
 using belka::git::discoverWorktrees;
@@ -62,9 +65,12 @@ void setOldGitTimes(const QString& worktree, const QString& date)
     QVERIFY(git.waitForFinished());
     const QStringList files = QString::fromUtf8(git.readAllStandardOutput()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     QCOMPARE(files.size(), 2);
-    for (const QString& file : files)
-        runCommand(QStringLiteral("touch"), worktree,
-                   {QStringLiteral("-d"), date, QDir(worktree).absoluteFilePath(file)});
+    const auto seconds = static_cast<time_t>(QDate::fromString(date, Qt::ISODate).startOfDay().toSecsSinceEpoch());
+    const timeval times[2] {{seconds, 0}, {seconds, 0}};
+    for (const QString& file : files) {
+        const QByteArray path = QDir(worktree).absoluteFilePath(file).toLocal8Bit();
+        QVERIFY2(::utimes(path.constData(), times) == 0, path.constData());
+    }
 }
 
 QStringList names(const QList<DiscoveredWorktree>& worktrees)
