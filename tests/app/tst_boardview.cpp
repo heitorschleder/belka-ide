@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
@@ -371,6 +372,7 @@ private slots:
     void saveScreenshotsWhenRequested();
     void wrapsLongTitleAndBodyOnTheCard();
     void panelWidthIsClampedAndRemembered();
+    void panelBodyGrowsWithWindow();
     void authorLineShowsRealAuthor();
     void organizeLaysOutOverlappedNotesByCreation();
     void queueStripListsPriorizadosInOrder();
@@ -915,6 +917,38 @@ void tst_BoardView::panelWidthIsClampedAndRemembered()
     reopened.setBackend(&backend);
     emit reopened.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
     QVERIFY(qAbs(reopened.findChild<QFrame*>(QStringLiteral("notePanel"))->width() - maxWidth) <= 2);
+}
+
+void tst_BoardView::panelBodyGrowsWithWindow()
+{
+    FakeNotesBackend backend;
+    Note note = makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Texto longo"));
+    note.body = QStringLiteral("linha de texto longo\n").repeated(80);
+    backend.notes = {note};
+
+    BoardView view;
+    view.resize(1000, 1000);
+    view.show();
+    view.setBackend(&backend);
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
+
+    auto* body = view.findChild<QPlainTextEdit*>(QStringLiteral("noteBody"));
+    auto* done = view.findChild<QPushButton*>(QStringLiteral("noteDoneButton"));
+    auto* author = view.findChild<QLabel*>(QStringLiteral("noteAuthor"));
+    QVERIFY(body && done && author);
+    QTRY_VERIFY(body->height() > 110);
+    const int smallHeight = body->height();
+
+    view.resize(1000, 1400);
+    QTRY_VERIFY(body->height() > smallHeight + 300);
+    QVERIFY(done->isVisibleTo(&view));
+    QVERIFY(done->mapTo(&view, QPoint(0, 0)).y() + done->height() <= view.height());
+    QVERIFY(done->geometry().top() > author->geometry().bottom());
+    QVERIFY(author->mapTo(&view, QPoint(0, 0)).y() > body->mapTo(&view, QPoint(0, 0)).y());
+
+    const QString dir = qEnvironmentVariable("BELKA_BOARD_SHOTS");
+    if (!dir.isEmpty())
+        QVERIFY(view.grab().save(dir + QStringLiteral("/161-note-body-panel.png")));
 }
 
 void tst_BoardView::authorLineShowsRealAuthor()
