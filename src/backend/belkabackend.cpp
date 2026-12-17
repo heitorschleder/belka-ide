@@ -425,6 +425,18 @@ void BelkaBackend::listNotes(const QString& boardId, NotesDone done)
             [done](const QJsonObject& response) { finishNotes(response, done); });
 }
 
+void BelkaBackend::listDoneNotes(const QString& boardId, NotesDone done)
+{
+    request(QStringLiteral("note.listDone"), {{QStringLiteral("boardId"), boardId}},
+            [done](const QJsonObject& response) { finishNotes(response, done); });
+}
+
+void BelkaBackend::reopenNote(const QString& noteId, NoteDone done)
+{
+    request(QStringLiteral("note.reopen"), {{QStringLiteral("noteId"), noteId}},
+            [done](const QJsonObject& response) { finishNote(response, done); });
+}
+
 void BelkaBackend::createNote(const protocol::Note& note, NoteDone done)
 {
     QJsonObject params = noteFields(note);

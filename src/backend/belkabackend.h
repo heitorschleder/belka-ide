@@ -51,6 +51,8 @@ public:
 
     bool supportsNotes() const override;
     void listNotes(const QString& boardId, NotesDone done) override;
+    void listDoneNotes(const QString& boardId, NotesDone done) override;
+    void reopenNote(const QString& noteId, NoteDone done) override;
     void createNote(const protocol::Note& note, NoteDone done) override;
     void updateNote(const protocol::Note& note, NoteDone done) override;
     void moveNote(const QString& noteId, int x, int y, NoteDone done) override;

@@ -3,7 +3,9 @@
 #include "backend/agentbackend.h"
 #include "herdr/herdrtypes.h"
 
+#include <QApplication>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QFrame>
 #include <QScrollArea>
 #include <QHash>
@@ -17,6 +19,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QToolButton>
 
 #include <algorithm>
@@ -88,9 +91,39 @@ public:
 
     void updateNote(const Note& note, belka::backend::NoteDone done) override
     {
+        if (failUpdate) {
+            done(false, {}, QStringLiteral("servidor recusou"));
+            return;
+        }
         replace(note);
         updatedIds.append(note.id);
         done(true, note, {});
+    }
+
+    void listDoneNotes(const QString& boardId, belka::backend::NotesDone done) override
+    {
+        QList<Note> result;
+        for (const Note& note : doneList) {
+            if (note.boardId == boardId)
+                result.append(note);
+        }
+        done(true, result, {});
+    }
+
+    void reopenNote(const QString& noteId, belka::backend::NoteDone done) override
+    {
+        for (int i = 0; i < doneList.size(); ++i) {
+            if (doneList.at(i).id == noteId) {
+                Note restored = doneList.takeAt(i);
+                restored.doneAt.clear();
+                restored.doneBy.clear();
+                notes.append(restored);
+                reopenedIds.append(noteId);
+                done(true, restored, {});
+                return;
+            }
+        }
+        done(false, {}, QStringLiteral("nota inexistente"));
     }
 
     void moveNote(const QString& noteId, int x, int y, belka::backend::NoteDone done) override
@@ -111,7 +144,11 @@ public:
     {
         for (int i = 0; i < notes.size(); ++i) {
             if (notes.at(i).id == noteId) {
-                removed.insert(noteId, notes.takeAt(i));
+                Note finished = notes.takeAt(i);
+                removed.insert(noteId, finished);
+                finished.doneAt = QStringLiteral("2026-12-16T12:00:00.000Z");
+                finished.doneBy = QStringLiteral("user");
+                doneList.append(finished);
                 doneIds.append(noteId);
                 done(true, noteId, {});
                 return;
@@ -129,6 +166,12 @@ public:
         }
         const Note restored = found.value();
         removed.erase(found);
+        for (int i = 0; i < doneList.size(); ++i) {
+            if (doneList.at(i).id == restored.id) {
+                doneList.removeAt(i);
+                break;
+            }
+        }
         notes.append(restored);
         undoneIds.append(undoToken);
         done(true, restored, {});
@@ -238,6 +281,8 @@ public:
     QStringList createdIds;
     QStringList updatedIds;
     QStringList doneIds;
+    QStringList reopenedIds;
+    bool failUpdate = false;
     QStringList undoneIds;
     QList<QPair<QString, QPoint>> moves;
     QStringList enqueued;
@@ -269,6 +314,7 @@ private:
 
     belka::herdr::Snapshot m_snapshot;
     QHash<QString, Note> removed;
+    QList<Note> doneList;
     bool m_supportsNotes = true;
     int m_sequence = 0;
 };
@@ -358,6 +404,11 @@ private slots:
     void firstDragKeepsCardUnderMouse();
     void dragLeavesNoVacancyBehind();
     void doneRemovesNoteAndUndoRestoresIt();
+void freshNoteHasNoDoneButtonUntilPanelReopens();
+void editedTextIsSavedAfterPause();
+void failedSaveShowsErrorAndKeepsText();
+void doneListShowsDoneNotesAndReopens();
+void saveBrief167Shots();
     void panelConcluirButtonConcludesSelectedNote();
     void cardCheckboxHitAreaConcludesNote();
     void cardClickOutsideCheckboxOpensPanel();
@@ -434,6 +485,105 @@ void tst_BoardView::addNoteCreatesAndOpensPanel()
     QCOMPARE(title->text(), QStringLiteral("Novo post-it"));
     QVERIFY(title->isVisibleTo(&view));
     QVERIFY(view.findChild<NoteItem*>(QStringLiteral("note-n1")));
+}
+
+void tst_BoardView::freshNoteHasNoDoneButtonUntilPanelReopens()
+{
+    FakeNotesBackend backend;
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    auto* done = view.findChild<QPushButton*>(QStringLiteral("noteDoneButton"));
+    QVERIFY(done);
+
+    view.findChild<QPushButton*>(QStringLiteral("addNote"))->click();
+    QVERIFY(done->isHidden());
+
+    view.setFocus();
+    QTest::keyClick(&view, Qt::Key_Escape);
+    QVERIFY(view.findChild<QFrame*>(QStringLiteral("notePanel"))->isHidden());
+    emit view.findChild<NoteItem*>(QStringLiteral("note-n1"))->selected(QStringLiteral("n1"));
+    QVERIFY(!done->isHidden());
+}
+
+void tst_BoardView::editedTextIsSavedAfterPause()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("antigo"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
+    auto* title = view.findChild<QLineEdit*>(QStringLiteral("noteTitle"));
+    auto* status = view.findChild<QLabel*>(QStringLiteral("saveStatus"));
+    QVERIFY(status);
+
+    title->setText(QStringLiteral("novo texto"));
+    QVERIFY(status->isVisibleTo(&view));
+    QCOMPARE(status->text(), QStringLiteral("salvando\u2026"));
+    QTest::qWait(1000);
+    QCOMPARE(backend.updatedIds.size(), 0);
+    QTest::qWait(900);
+    QCOMPARE(backend.updatedIds.size(), 1);
+    QCOMPARE(backend.notes.first().title, QStringLiteral("novo texto"));
+    QVERIFY(status->text().startsWith(QStringLiteral("Alterações salvas às ")));
+    QVERIFY(!status->property("error").toBool());
+}
+
+void tst_BoardView::failedSaveShowsErrorAndKeepsText()
+{
+    FakeNotesBackend backend;
+    backend.failUpdate = true;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("antigo"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
+    auto* title = view.findChild<QLineEdit*>(QStringLiteral("noteTitle"));
+    auto* status = view.findChild<QLabel*>(QStringLiteral("saveStatus"));
+
+    title->setText(QStringLiteral("texto que falhou"));
+    QTest::qWait(1700);
+    QVERIFY(status->isVisibleTo(&view));
+    QVERIFY(status->text().contains(QStringLiteral("servidor recusou")));
+    QVERIFY(status->property("error").toBool());
+    QCOMPARE(title->text(), QStringLiteral("texto que falhou"));
+}
+
+void tst_BoardView::doneListShowsDoneNotesAndReopens()
+{
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Concluir e reabrir"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    auto* listButton = view.findChild<QPushButton*>(QStringLiteral("doneListButton"));
+    QVERIFY(listButton);
+    QCOMPARE(listButton->text(), QStringLiteral("Concluídos (0)"));
+
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->doneRequested(QStringLiteral("g1"));
+    QCOMPARE(listButton->text(), QStringLiteral("Concluídos (1)"));
+
+    int rowsBefore = -1;
+    QTimer::singleShot(200, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        rowsBefore = dialog->findChildren<QPushButton*>(QStringLiteral("reopenNote")).size();
+        dialog->findChild<QPushButton*>(QStringLiteral("reopenNote"))->click();
+        dialog->accept();
+    });
+    listButton->click();
+
+    QCOMPARE(rowsBefore, 1);
+    QCOMPARE(backend.reopenedIds, QStringList {QStringLiteral("g1")});
+    QCOMPARE(listButton->text(), QStringLiteral("Concluídos (0)"));
+    QVERIFY(view.findChild<NoteItem*>(QStringLiteral("note-g1")));
+    QVERIFY(view.findChild<NoteItem*>(QStringLiteral("note-g1"))->isVisibleTo(&view));
 }
 
 void tst_BoardView::draggedNoteCallsMoveNote()
@@ -892,7 +1042,7 @@ void tst_BoardView::panelWidthIsClampedAndRemembered()
     int maxWidth = 0;
     {
         BoardView view;
-        view.resize(1000, 700);
+        view.resize(1400, 700);
         view.show();
         view.setBackend(&backend);
         emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
@@ -912,7 +1062,7 @@ void tst_BoardView::panelWidthIsClampedAndRemembered()
     QCOMPARE(QSettings(QStringLiteral("belka"), QStringLiteral("belka-ide")).value(QStringLiteral("board/panelWidth")).toInt(), maxWidth);
 
     BoardView reopened;
-    reopened.resize(1000, 700);
+    reopened.resize(1400, 700);
     reopened.show();
     reopened.setBackend(&backend);
     emit reopened.findChild<NoteItem*>(QStringLiteral("note-g1"))->selected(QStringLiteral("g1"));
@@ -1361,6 +1511,37 @@ void tst_BoardView::draggedCardIsNotMovedByBoardReload()
 
     sendMouse(idea, QEvent::MouseButtonRelease, idea->mapFromGlobal(target), target, Qt::LeftButton, Qt::NoButton);
     QCOMPARE(backend.enqueued, QStringList{QStringLiteral("i1")});
+}
+
+void tst_BoardView::saveBrief167Shots()
+{
+    const QString dir = qEnvironmentVariable("BELKA_BOARD_SHOTS");
+    if (dir.isEmpty())
+        QSKIP("BELKA_BOARD_SHOTS nao definido");
+
+    FakeNotesBackend backend;
+    backend.notes = {makeNote(QStringLiteral("g1"), QStringLiteral("general"), QStringLiteral("Post-it de exemplo")),
+                     makeNote(QStringLiteral("g2"), QStringLiteral("general"), QStringLiteral("Outro post-it"))};
+    BoardView view;
+    view.resize(1000, 700);
+    view.show();
+    view.setBackend(&backend);
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g1"))->opened(QStringLiteral("g1"));
+    view.findChild<QLineEdit*>(QStringLiteral("noteTitle"))->setText(QStringLiteral("Post-it de exemplo, revisado"));
+    QTest::qWait(1700);
+    QCoreApplication::processEvents();
+    QVERIFY(view.grab().save(dir + QStringLiteral("/167-painel-alteracoes-salvas.png")));
+
+    emit view.findChild<NoteItem*>(QStringLiteral("note-g2"))->doneRequested(QStringLiteral("g2"));
+    QTimer::singleShot(300, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        QCoreApplication::processEvents();
+        dialog->grab().save(dir + QStringLiteral("/167-concluidos.png"));
+        dialog->accept();
+    });
+    view.findChild<QPushButton*>(QStringLiteral("doneListButton"))->click();
 }
 
 void tst_BoardView::saveBrief145Shot()
