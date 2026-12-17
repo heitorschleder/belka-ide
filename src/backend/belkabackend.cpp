@@ -444,8 +444,9 @@ void BelkaBackend::restartServer()
     m_restartTimer.start(kRestartTimeoutMs);
     emit serverStateChanged();
     request(QStringLiteral("server.shutdown"), {}, [this](const QJsonObject& response) {
-        if (response.contains(QStringLiteral("error"))) {
-            cancelRestart(describe(response.value(QStringLiteral("error")).toObject()));
+        const QJsonObject error = response.value(QStringLiteral("error")).toObject();
+        if (!error.isEmpty() && error.value(QStringLiteral("code")).toString() != QLatin1String("disconnected")) {
+            cancelRestart(describe(error));
         }
     });
 }
