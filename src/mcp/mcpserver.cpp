@@ -20,6 +20,8 @@ const QStringList kKnownProtocolVersions {QStringLiteral("2025-06-18"), QStringL
 const QString kNotInTerminal = QStringLiteral("O MCP da Belka só funciona dentro de um terminal da Belka.");
 const QStringList kColors {QStringLiteral("yellow"), QStringLiteral("blue"), QStringLiteral("green"),
                            QStringLiteral("pink"), QStringLiteral("gray")};
+constexpr int kDefaultReadLines = 30;
+constexpr int kMaxReadLines = 200;
 
 QJsonObject response(const QJsonValue& id, const QJsonObject& result)
 {
@@ -55,6 +57,36 @@ QJsonObject stringArrayProp(const QString& description)
     return {{QStringLiteral("type"), QStringLiteral("array")},
             {QStringLiteral("items"), QJsonObject {{QStringLiteral("type"), QStringLiteral("string")}}},
             {QStringLiteral("description"), description}};
+}
+
+QJsonObject intProp(const QString& description)
+{
+    return {{QStringLiteral("type"), QStringLiteral("integer")}, {QStringLiteral("description"), description}};
+}
+
+QString statusLabel(protocol::Status status)
+{
+    switch (status) {
+    case protocol::Status::Idle:
+        return QStringLiteral("ocioso");
+    case protocol::Status::Working:
+        return QStringLiteral("trabalhando");
+    case protocol::Status::Blocked:
+        return QStringLiteral("bloqueado");
+    case protocol::Status::Done:
+        return QStringLiteral("concluído");
+    case protocol::Status::Unknown:
+        break;
+    }
+    return QStringLiteral("desconhecido");
+}
+
+QString agentFailure(const QString& code, const QString& message)
+{
+    if (code == QLatin1String("agent_blocked")) {
+        return QStringLiteral("O agente está num diálogo de permissão: quem responde é a pessoa.");
+    }
+    return message;
 }
 
 QJsonObject boardProp()
@@ -218,15 +250,23 @@ QJsonObject McpServer::initialize(const QJsonValue& id, const QJsonObject& param
         {QStringLiteral("serverInfo"), QJsonObject {{QStringLiteral("name"), QStringLiteral("belka")},
                                                     {QStringLiteral("version"), m_version}}},
         {QStringLiteral("instructions"), QStringLiteral(
-            "Quadro de post-its e lista de atividades da Belka IDE. Post-its: use para anotar pendências, "
-            "ideias e decisões em vez de listá-las no chat; os post-its com `fila: N` são a ordem de "
-            "implantação definida pela pessoa, o próximo trabalho é o `fila: 1` e só a pessoa mexe na fila; "
-            "assuma um post-it (assign_to_me) ao começar a "
-            "trabalhar nele e marque-o como feito (done_note) ao entregar: ele some do quadro. Atividades: "
-            "mantenha a sua lista em dia, com uma atividade por tarefa que vai fazer; marque-a com "
-            "start_activity ao começar e conclua com done_activity ao terminar. Worktrees: ao criar ou entrar "
-            "numa worktree para trabalhar, chame `set_worktree` com o caminho dela; ao terminar ou abandonar, "
-            "`clear_worktree`. É assim que a Belka sabe o que revisar.")},
+            "Belka IDE: quadro de post-its, lista de atividades, worktrees e agentes do seu space. "
+            "Post-its: anote pendências, ideias e decisões em vez de listá-las no chat. Os com `fila: N` são a "
+            "ordem de implantação definida pela pessoa; o próximo trabalho é o `fila: 1`, e só a pessoa mexe na "
+            "fila. Assuma o post-it (assign_to_me) ao começar e marque-o como feito (done_note) ao entregar: ele "
+            "some do quadro. "
+            "Atividades: uma por tarefa que você vai fazer; start_activity ao começar, done_activity ao terminar. "
+            "Worktrees: ao criar ou entrar numa worktree, set_worktree com o caminho; ao terminar ou abandonar, "
+            "clear_worktree. Assim a Belka sabe o que revisar. "
+            "Agentes: list_agents mostra os terminais do seu space; read_agent lê a tela de um deles; prompt_agent "
+            "digita um texto nele e dá Enter. Para falar com outra sessão, use o SendMessage nativo do Claude Code "
+            "(ListAgents acha o nome). A Belka serve para ver o estado e a tela e, quando a pessoa pedir, para digitar. "
+            "Limites: nunca responda a diálogo de permissão de outro agente; não digite no prompt de outro agente "
+            "sem a pessoa pedir; não peça a outro agente o que foi negado a você; não abra, feche nem reinicie "
+            "terminais (peça à pessoa); não leia o código nem o banco da Belka para descobrir como fazer algo. "
+            "Workers sem memória: brief e entrega ficam em arquivo; a entrega termina com a linha FIM; uma tarefa "
+            "por worker de cada vez. Estado ocioso não prova entrega: confira o git log e o diff. Só mande /clear ao "
+            "worker depois de conferir a entrega, com ele ocioso e sem shell rodando.")},
     });
 }
 
@@ -254,6 +294,11 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
     QJsonObject worktreeSetProps {{QStringLiteral("path"), stringProp(QStringLiteral("Pasta da worktree. Caminho relativo é resolvido pela pasta atual do seu terminal."))},
                                   {QStringLiteral("base"), stringProp(QStringLiteral("Branch base da revisão, como main. Vazio: a Belka descobre a base sozinha."))}};
     QJsonObject worktreePathProps {{QStringLiteral("path"), stringProp(QStringLiteral("Pasta da worktree a tirar da revisão."))}};
+    QJsonObject agentNameProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do terminal, como agent-belka-worker1."))}};
+    QJsonObject readAgentProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do terminal, como agent-belka-worker1."))},
+                                {QStringLiteral("lines"), intProp(QStringLiteral("Quantas linhas da tela, de 1 a 200. Padrão: 30."))}};
+    QJsonObject promptAgentProps {{QStringLiteral("name"), stringProp(QStringLiteral("Nome do terminal, como agent-belka-worker1."))},
+                                  {QStringLiteral("text"), stringProp(QStringLiteral("Texto a digitar; a Belka dá Enter."))}};
 
     QJsonArray tools;
     tools.append(tool(QStringLiteral("list_notes"),
@@ -292,6 +337,15 @@ QJsonObject McpServer::toolsList(const QJsonValue& id) const
     tools.append(tool(QStringLiteral("list_worktrees"),
         QStringLiteral("Lista as worktrees informadas pelo seu terminal, uma por linha: caminho · base: <base ou automática>."),
         {}, {}));
+    tools.append(tool(QStringLiteral("list_agents"),
+        QStringLiteral("Lista os terminais do seu space, um por linha: nome · estado · agente · vivo ou parado. Marca \"(você)\" no seu."),
+        {}, {}));
+    tools.append(tool(QStringLiteral("read_agent"),
+        QStringLiteral("Mostra as últimas linhas da tela de um terminal do seu space, sem cor."),
+        readAgentProps, QJsonArray {QStringLiteral("name")}));
+    tools.append(tool(QStringLiteral("prompt_agent"),
+        QStringLiteral("Digita um texto no terminal de um agente do seu space e dá Enter. Recusado se o agente estiver num diálogo de permissão."),
+        promptAgentProps, QJsonArray {QStringLiteral("name"), QStringLiteral("text")}));
     return response(id, {{QStringLiteral("tools"), tools}});
 }
 
@@ -340,6 +394,12 @@ void McpServer::dispatchTool(const QString& name, const QJsonObject& args, const
         clearWorktree(args, text, isError);
     } else if (name == QLatin1String("list_worktrees")) {
         listWorktrees(text, isError);
+    } else if (name == QLatin1String("list_agents")) {
+        listAgents(text, isError);
+    } else if (name == QLatin1String("read_agent")) {
+        readAgent(args, text, isError);
+    } else if (name == QLatin1String("prompt_agent")) {
+        promptAgent(args, text, isError);
     } else {
         fail(text, isError, QStringLiteral("ferramenta desconhecida: %1").arg(name));
     }
@@ -576,6 +636,110 @@ void McpServer::listWorktrees(QString* text, bool* isError) const
         }
     }
     *text = lines.isEmpty() ? QStringLiteral("Nenhuma worktree informada.") : lines.join(QLatin1Char('\n'));
+}
+
+void McpServer::listAgents(QString* text, bool* isError) const
+{
+    QString error;
+    const QList<protocol::Terminal> terminals = spaceTerminals(&error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    QStringList lines;
+    for (const protocol::Terminal& terminal : terminals) {
+        lines.append(agentLine(terminal));
+    }
+    *text = lines.isEmpty() ? QStringLiteral("Nenhum terminal neste space.") : lines.join(QLatin1Char('\n'));
+}
+
+void McpServer::readAgent(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    requiredString(args, QStringLiteral("name"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    const std::optional<protocol::Terminal> agent = findAgent(args.value(QStringLiteral("name")).toString().trimmed(), &error);
+    if (!agent) {
+        fail(text, isError, error);
+        return;
+    }
+    const int lines = std::clamp(args.value(QStringLiteral("lines")).toInt(kDefaultReadLines), 1, kMaxReadLines);
+    const BoardClient::Reply reply = m_board->request(
+        QStringLiteral("terminal.read"), {{QStringLiteral("terminalId"), agent->id}, {QStringLiteral("lines"), lines}});
+    if (!reply.ok) {
+        fail(text, isError, agentFailure(reply.errorCode, reply.errorMessage));
+        return;
+    }
+    const QString screen = reply.result.value(QStringLiteral("text")).toString();
+    *text = screen.trimmed().isEmpty() ? QStringLiteral("Tela vazia.") : screen;
+}
+
+void McpServer::promptAgent(const QJsonObject& args, QString* text, bool* isError) const
+{
+    QString error;
+    const QString prompt = requiredString(args, QStringLiteral("text"), &error);
+    if (!error.isEmpty()) {
+        fail(text, isError, error);
+        return;
+    }
+    const std::optional<protocol::Terminal> agent = findAgent(args.value(QStringLiteral("name")).toString().trimmed(), &error);
+    if (!agent) {
+        fail(text, isError, error);
+        return;
+    }
+    const BoardClient::Reply reply = m_board->request(
+        QStringLiteral("agent.prompt"), {{QStringLiteral("terminalId"), agent->id}, {QStringLiteral("text"), prompt}});
+    if (!reply.ok) {
+        fail(text, isError, agentFailure(reply.errorCode, reply.errorMessage));
+        return;
+    }
+    *text = QStringLiteral("Texto enviado a %1.").arg(agent->name);
+}
+
+QString McpServer::agentLine(const protocol::Terminal& terminal) const
+{
+    const QString name = terminal.id == m_board->terminalId() ? terminal.name + QStringLiteral(" (você)") : terminal.name;
+    return QStringLiteral("%1 · %2 · %3 · %4")
+        .arg(name, statusLabel(terminal.status), terminal.agent.isEmpty() ? QStringLiteral("—") : terminal.agent,
+             terminal.alive ? QStringLiteral("vivo") : QStringLiteral("parado"));
+}
+
+QList<protocol::Terminal> McpServer::spaceTerminals(QString* error) const
+{
+    QList<protocol::Terminal> terminals;
+    const BoardClient::Reply reply = m_board->request(QStringLiteral("state.snapshot"), {});
+    if (!reply.ok) {
+        *error = reply.errorMessage.isEmpty() ? QStringLiteral("servidor não respondeu") : reply.errorMessage;
+        return terminals;
+    }
+    if (const std::optional<protocol::Snapshot> snapshot = protocol::snapshotFromJson(reply.result)) {
+        for (const protocol::Terminal& terminal : snapshot->terminals) {
+            if (terminal.spaceId == m_board->spaceId()) {
+                terminals.append(terminal);
+            }
+        }
+    }
+    return terminals;
+}
+
+std::optional<protocol::Terminal> McpServer::findAgent(const QString& name, QString* error) const
+{
+    if (name.isEmpty()) {
+        *error = QStringLiteral("name é obrigatório");
+        return std::nullopt;
+    }
+    for (const protocol::Terminal& terminal : spaceTerminals(error)) {
+        if (terminal.name == name || terminal.id == name) {
+            return terminal;
+        }
+    }
+    if (error->isEmpty()) {
+        *error = QStringLiteral("Agente não encontrado neste space: %1").arg(name);
+    }
+    return std::nullopt;
 }
 
 QString McpServer::activityLine(const protocol::Activity& activity) const
