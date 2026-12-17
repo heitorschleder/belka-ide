@@ -4,11 +4,13 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QList>
 #include <QString>
 
 #include <optional>
 
 namespace belka::protocol {
+struct Terminal;
 struct Note;
 struct Activity;
 struct AgentWorktree;
@@ -46,9 +48,15 @@ private:
     void setWorktree(const QJsonObject& args, QString* text, bool* isError) const;
     void clearWorktree(const QJsonObject& args, QString* text, bool* isError) const;
     void listWorktrees(QString* text, bool* isError) const;
+    void listAgents(QString* text, bool* isError) const;
+    void readAgent(const QJsonObject& args, QString* text, bool* isError) const;
+    void promptAgent(const QJsonObject& args, QString* text, bool* isError) const;
     QString noteLine(const protocol::Note& note, const Actors& actors) const;
     QString activityLine(const protocol::Activity& activity) const;
     QString worktreeLine(const protocol::AgentWorktree& worktree) const;
+    QString agentLine(const protocol::Terminal& terminal) const;
+    QList<protocol::Terminal> spaceTerminals(QString* error) const;
+    std::optional<protocol::Terminal> findAgent(const QString& name, QString* error) const;
     static QString activityFailure(const QString& code, const QString& message);
     static QString worktreeFailure(const QString& code, const QString& message, const QString& path);
     Actors actors() const;
