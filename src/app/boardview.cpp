@@ -206,6 +206,7 @@ QString boardStyleSheet()
         #toastDot { background: #73BD79; border-radius: 4px; }
         #undoButton { color: %1; font-weight: bold; background: transparent; border: none; padding: 0 2px; }
         #notePanel { background: #2B2D30; border-left: 1px solid #393B40; }
+        #notePanelScroll, #notePanelScroll > QWidget, #notePanelContent { background: transparent; }
         QLabel#fieldLabel, QLabel#noteAuthor, QLabel#noteDates { color: #7F8691; font-size: 11.5px; }
         #noteTitle { font-weight: bold; font-size: 14px; }
         #noteDoneButton { background: #2E5B3A; color: #FFFFFF; border: none; border-radius: 4px; padding: 6px 14px;
@@ -544,7 +545,20 @@ void BoardView::buildPanel()
                         .value(QLatin1String(kPanelWidthKey), kDefaultPanelWidth).toInt();
     d->panel->setFixedWidth(d->panelWidth);
 
-    auto* layout = new QVBoxLayout(d->panel);
+    auto* panelLayout = new QVBoxLayout(d->panel);
+    panelLayout->setContentsMargins(0, 0, 0, 0);
+    auto* panelScroll = new QScrollArea;
+    panelScroll->setObjectName(QStringLiteral("notePanelScroll"));
+    panelScroll->setWidgetResizable(true);
+    panelScroll->setFrameShape(QFrame::NoFrame);
+    panelScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    panelLayout->addWidget(panelScroll);
+
+    auto* content = new QWidget;
+    content->setObjectName(QStringLiteral("notePanelContent"));
+    panelScroll->setWidget(content);
+
+    auto* layout = new QVBoxLayout(content);
     layout->setContentsMargins(16, 16, 16, 16);
     layout->setSpacing(8);
 
@@ -565,7 +579,7 @@ void BoardView::buildPanel()
     d->bodyEdit->setObjectName(QStringLiteral("noteBody"));
     d->bodyEdit->setMinimumHeight(110);
     d->bodyEdit->installEventFilter(this);
-    layout->addWidget(d->bodyEdit);
+    layout->addWidget(d->bodyEdit, 1);
 
     addLabel(QStringLiteral("Cor"));
     auto* colorRow = new QHBoxLayout;
@@ -667,7 +681,6 @@ void BoardView::buildPanel()
         setLinks(note->links + QStringList{text});
     });
 
-    layout->addStretch(1);
     d->authorLabel = new QLabel;
     d->authorLabel->setObjectName(QStringLiteral("noteAuthor"));
     layout->addWidget(d->authorLabel);
