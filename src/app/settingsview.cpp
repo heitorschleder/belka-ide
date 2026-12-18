@@ -12,8 +12,8 @@
 #include "backend/agentbackend.h"
 #include "backend/belkabackend.h"
 #include "protocol/protocol.h"
-#include "herdr/herdrclient.h"
-#include "herdr/herdrtypes.h"
+#include "backend/herdr/herdrclient.h"
+#include "backend/herdr/herdrprotocol.h"
 
 #include <QButtonGroup>
 #include <QCoreApplication>
@@ -258,13 +258,22 @@ void setSplashEnabled(bool enabled)
     settings.setValue(QStringLiteral("appearance/splash"), enabled);
 }
 
-void fetchHerdrSnapshot(QObject* parent, std::function<void(const std::optional<herdr::Snapshot>&)> done)
+bool herdrImportAvailable()
+{
+#ifdef Q_OS_WIN
+    return false;
+#else
+    return true;
+#endif
+}
+
+void fetchHerdrSnapshot(QObject* parent, std::function<void(const std::optional<model::Snapshot>&)> done)
 {
     auto* client = new herdr::HerdrClient(parent);
     auto* timer = new QTimer(client);
     timer->setSingleShot(true);
     auto settled = std::make_shared<bool>(false);
-    auto settle = [client, done, settled](const std::optional<herdr::Snapshot>& snapshot) {
+    auto settle = [client, done, settled](const std::optional<model::Snapshot>& snapshot) {
         if (*settled) {
             return;
         }
@@ -289,7 +298,7 @@ void importFromHerdr(QWidget* dialog, backend::AgentBackend* source, QPushButton
 
     QPointer<QWidget> guard(dialog);
     QPointer<QPushButton> buttonGuard(button);
-    fetchHerdrSnapshot(dialog, [guard, buttonGuard, source, title, idle](const std::optional<herdr::Snapshot>& snapshot) {
+    fetchHerdrSnapshot(dialog, [guard, buttonGuard, source, title, idle](const std::optional<model::Snapshot>& snapshot) {
         if (buttonGuard) {
             buttonGuard->setText(idle);
             buttonGuard->setEnabled(source->isConnected());
@@ -511,7 +520,7 @@ void SettingsView::refresh()
     refreshMcpStatus();
     refreshAgents();
 
-    m_importButton->setVisible(m_backend != nullptr);
+    m_importButton->setVisible(m_backend != nullptr && herdrImportAvailable());
     m_importButton->setEnabled(m_backend && m_backend->isConnected());
     m_shutdown->setVisible(m_backend != nullptr);
 }
@@ -711,7 +720,7 @@ QWidget* SettingsView::buildServerPage()
     auto* serverRow = new QHBoxLayout;
     m_importButton = new QPushButton(tr("Import from herdr…"), page);
     m_importButton->setCursor(Qt::PointingHandCursor);
-    m_importButton->setVisible(m_backend != nullptr);
+    m_importButton->setVisible(m_backend != nullptr && herdrImportAvailable());
     m_importButton->setEnabled(m_backend && m_backend->isConnected());
     if (m_backend) {
         connect(m_backend, &backend::AgentBackend::connectedChanged, m_importButton,
@@ -810,12 +819,14 @@ QWidget* SettingsView::buildAgentsPage()
     snippetCard->addWidget(tabBar);
     snippetCard->addWidget(panel);
 
-    auto* hooksCard = grid->addCard(true);
-    auto* hooksTitle = new QLabel(tr("Claude Code hooks (optional)"), page);
-    hooksTitle->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold;"));
-    hooksCard->addWidget(hooksTitle);
-    hooksCard->addWidget(snippetBlock(tr("Without hooks, Belka reads the terminal screen. With these, Claude Code tells Belka when it asks for permission, finishes or starts working again. Paste into ~/.claude/settings.json; Belka does not edit your files."),
-                                      mcp::hooksSnippet(), page));
+    if (mcp::hooksAvailable()) {
+        auto* hooksCard = grid->addCard(true);
+        auto* hooksTitle = new QLabel(tr("Claude Code hooks (optional)"), page);
+        hooksTitle->setStyleSheet(QStringLiteral("color: #DFE1E5; font-weight: bold;"));
+        hooksCard->addWidget(hooksTitle);
+        hooksCard->addWidget(snippetBlock(tr("Without hooks, Belka reads the terminal screen. With these, Claude Code tells Belka when it asks for permission, finishes or starts working again. Paste into ~/.claude/settings.json; Belka does not edit your files."),
+                                          mcp::hooksSnippet(), page));
+    }
 
     auto* instructionsCard = grid->addCard(true);
     auto* instructionsTitle = new QLabel(tr("Agent instructions"), page);
@@ -935,13 +946,13 @@ void SettingsView::refreshAgents()
         return;
     }
 
-    const herdr::Snapshot& snapshot = m_backend->snapshot();
+    const model::Snapshot& snapshot = m_backend->snapshot();
     int shown = 0;
-    for (const herdr::Agent& agent : snapshot.agents) {
+    for (const model::Agent& agent : snapshot.agents) {
         if (!agent.alive || agent.agent.isEmpty())
             continue;
         QString space = agent.workspaceId;
-        for (const herdr::Workspace& workspace : snapshot.workspaces) {
+        for (const model::Workspace& workspace : snapshot.workspaces) {
             if (workspace.id == agent.workspaceId)
                 space = workspace.label;
         }
@@ -960,7 +971,7 @@ void SettingsView::refreshAgents()
         if (!agent.mcpConnected) {
             auto* send = new QPushButton(tr("Send to agent"), row);
             send->setCursor(Qt::PointingHandCursor);
-            send->setEnabled(agent.status != herdr::AgentStatus::Blocked);
+            send->setEnabled(agent.status != model::AgentStatus::Blocked);
             const QString paneId = agent.paneId;
             connect(send, &QPushButton::clicked, this, [this, paneId] { emit mcpPromptRequested(paneId); });
             line->addWidget(send);

@@ -2,6 +2,7 @@
 
 #include "perf/perflog.h"
 #include "protocol/protocol.h"
+#include "server/agentdetector.h"
 #include "server/serverstate.h"
 #include "server/terminalsession.h"
 
@@ -198,6 +199,26 @@ Problem managerDenial(const ServerState& state, const ClientScope& scope, const 
     return inOwnSpace(state, scope, terminalId) ? Problem() : Problem {QStringLiteral("outside_space"), QStringLiteral("outside this terminal's space")};
 }
 
+Problem bypassDenial(const QString& method, const QJsonObject& params)
+{
+    QStringList command;
+    if (method == QLatin1String("terminal.create")) {
+        static const QRegularExpression quoting(QStringLiteral("[\"'`\\\\]"));
+        static const QRegularExpression blanks(QStringLiteral("\\s+"));
+        for (const QString& argument : stringList(params, QStringLiteral("command"))) {
+            command += QString(argument).remove(quoting).split(blanks, Qt::SkipEmptyParts);
+        }
+    } else if (method == QLatin1String("agent.start") && params.contains(QStringLiteral("command"))) {
+        command = text(params, QStringLiteral("command"))
+                      .split(QRegularExpression(QStringLiteral("[ \t]+")), Qt::SkipEmptyParts);
+    }
+    if (!bypassFlagIn(command)) {
+        return {};
+    }
+    return {QStringLiteral("command_bypass_flag"),
+            QStringLiteral("command turns off the agent's permission prompts; only the window can start it that way")};
+}
+
 Problem forbiddenReason(const ServerState& state, const ClientScope& scope, const QString& method,
                         const QJsonObject& params)
 {
@@ -209,7 +230,10 @@ Problem forbiddenReason(const ServerState& state, const ClientScope& scope, cons
         QStringLiteral("agent.clear"),
     };
     if (managerScoped.contains(method)) {
-        return managerDenial(state, scope, method, params);
+        if (const Problem denial = managerDenial(state, scope, method, params)) {
+            return denial;
+        }
+        return bypassDenial(method, params);
     }
     static const QStringList windowOnly {
         QStringLiteral("space.create"),     QStringLiteral("space.rename"),    QStringLiteral("space.close"),
@@ -609,7 +633,11 @@ ControlServer::~ControlServer()
 
 bool ControlServer::start(const QString& socketPath, QString* errorMessage)
 {
+#ifdef Q_OS_WIN
+    const QString directory = protocol::defaultDataDir();
+#else
     const QString directory = QFileInfo(socketPath).absolutePath();
+#endif
     if (!QDir().mkpath(directory)) {
         *errorMessage = QStringLiteral("could not create folder %1").arg(directory);
         return false;

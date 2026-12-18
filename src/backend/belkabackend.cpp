@@ -12,9 +12,42 @@
 
 #include <utility>
 
+#ifdef Q_OS_WIN
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace belka::backend {
 
 namespace {
+
+#ifdef Q_OS_WIN
+bool createDetached(const QString& executable, DWORD flags)
+{
+    std::wstring commandLine = L"\"" + executable.toStdWString() + L"\"";
+    STARTUPINFOW startup {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process {};
+    const BOOL created = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, FALSE, flags,
+                                        nullptr, nullptr, &startup, &process);
+    if (created) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+    return created;
+}
+
+bool startServerDetached(const QString& executable)
+{
+    const DWORD flags = DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB;
+    if (createDetached(executable, flags)) {
+        return true;
+    }
+    return GetLastError() == ERROR_ACCESS_DENIED
+           && createDetached(executable, DETACHED_PROCESS);
+}
+#endif
 
 constexpr int kFastRetryMs = 100;
 constexpr int kReconnectMs = 2000;
@@ -80,6 +113,8 @@ constexpr ErrorText kErrorTexts[] = {
     {"command_not_known_agent",
      QT_TRANSLATE_NOOP("BelkaErrors", "command must start with a known agent, such as claude or codex")},
     {"command_shell_characters", QT_TRANSLATE_NOOP("BelkaErrors", "command contains disallowed shell characters")},
+    {"command_bypass_flag",
+     QT_TRANSLATE_NOOP("BelkaErrors", "command turns off the agent's permission prompts; only the window can start it that way")},
     {"note_title_empty", QT_TRANSLATE_NOOP("BelkaErrors", "post-it title is empty")},
     {"note_color_unknown", QT_TRANSLATE_NOOP("BelkaErrors", "unknown post-it color: %1")},
     {"unknown_method", QT_TRANSLATE_NOOP("BelkaErrors", "unknown method: %1")},
@@ -265,15 +300,15 @@ QString outdatedDetailText()
                           "open terminals will be closed.");
 }
 
-herdr::Agent toHerdrAgent(const protocol::Terminal& terminal)
+model::Agent toModelAgent(const protocol::Terminal& terminal)
 {
-    herdr::Agent agent;
+    model::Agent agent;
     agent.paneId = terminal.id;
     agent.workspaceId = terminal.spaceId;
     agent.agent = terminal.agent;
     agent.title = terminal.name;
     agent.cwd = terminal.foregroundCwd.isEmpty() ? terminal.cwd : terminal.foregroundCwd;
-    agent.status = herdr::agentStatusFromString(protocol::statusToString(terminal.status));
+    agent.status = model::agentStatusFromString(protocol::statusToString(terminal.status));
     agent.alive = terminal.alive;
     agent.agentSession = terminal.agentSession;
     agent.mcpConnected = terminal.mcpConnected;
@@ -288,11 +323,11 @@ bool sameLayout(const protocol::Terminal& a, const protocol::Terminal& b)
     return a.spaceId == b.spaceId && a.name == b.name && a.order == b.order;
 }
 
-herdr::Snapshot toHerdr(const protocol::Snapshot& state)
+model::Snapshot toModelSnapshot(const protocol::Snapshot& state)
 {
-    herdr::Snapshot snapshot;
+    model::Snapshot snapshot;
     for (const protocol::Space& space : state.spaces) {
-        herdr::Workspace workspace;
+        model::Workspace workspace;
         workspace.id = space.id;
         workspace.label = space.name;
         workspace.number = space.order + 1;
@@ -301,7 +336,7 @@ herdr::Snapshot toHerdr(const protocol::Snapshot& state)
         snapshot.workspaces.append(workspace);
     }
     for (const protocol::Terminal& terminal : state.terminals)
-        snapshot.agents.append(toHerdrAgent(terminal));
+        snapshot.agents.append(toModelAgent(terminal));
     return snapshot;
 }
 
@@ -361,7 +396,7 @@ bool BelkaBackend::isConnected() const
     return m_connected;
 }
 
-const herdr::Snapshot& BelkaBackend::snapshot() const
+const model::Snapshot& BelkaBackend::snapshot() const
 {
     return m_snapshot;
 }
@@ -830,7 +865,12 @@ void BelkaBackend::handleConnectFailed()
 {
     if (!m_lastLaunch.isValid() || m_lastLaunch.elapsed() >= kLaunchGapMs) {
         m_lastLaunch.start();
-        if (!QProcess::startDetached(serverExecutable(), {})) {
+#ifdef Q_OS_WIN
+        const bool started = startServerDetached(serverExecutable());
+#else
+        const bool started = QProcess::startDetached(serverExecutable(), {});
+#endif
+        if (!started) {
             emit errorOccurred(QCoreApplication::translate("BelkaBackend", "could not start belka-server"));
         }
         if (installed::serverOutsideInstall() && !m_installWarned) {
@@ -913,7 +953,7 @@ void BelkaBackend::handleEvent(const QString& name, const QJsonObject& data)
             }
             terminal.status = protocol::statusFromString(status);
             terminal.agent = data.value(QStringLiteral("agent")).toString();
-            emit agentStatusChanged(terminalId, herdr::agentStatusFromString(status));
+            emit agentStatusChanged(terminalId, model::agentStatusFromString(status));
             if (!patchAgent(terminal)) {
                 break;
             }
@@ -962,7 +1002,7 @@ void BelkaBackend::applySnapshot(const QJsonObject& state)
 
 void BelkaBackend::rebuildSnapshot()
 {
-    m_snapshot = toHerdr(m_state);
+    m_snapshot = toModelSnapshot(m_state);
 }
 
 bool BelkaBackend::updateTerminalOnly(const protocol::Terminal& terminal)
@@ -982,9 +1022,9 @@ bool BelkaBackend::updateTerminalOnly(const protocol::Terminal& terminal)
 
 bool BelkaBackend::patchAgent(const protocol::Terminal& terminal)
 {
-    for (herdr::Agent& agent : m_snapshot.agents) {
+    for (model::Agent& agent : m_snapshot.agents) {
         if (agent.paneId == terminal.id) {
-            agent = toHerdrAgent(terminal);
+            agent = toModelAgent(terminal);
             return true;
         }
     }

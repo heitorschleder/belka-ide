@@ -20,6 +20,28 @@ QString writeScript(const QTemporaryDir& dir, const QString& name, const QString
     return path;
 }
 
+QString writeFakeGh(const QTemporaryDir& dir)
+{
+#ifdef Q_OS_WIN
+    const QString path = dir.filePath(QStringLiteral("gh-fake.cmd"));
+    QFile file(path);
+    file.open(QIODevice::WriteOnly | QIODevice::Text);
+    file.write("@echo off\r\n"
+               "if \"%1\"==\"repo\" echo owner/repo\r\n"
+               "if \"%1\"==\"pr\" echo abc123\r\n"
+               "exit /b 0\r\n");
+    file.close();
+    return path;
+#else
+    return writeScript(dir, QStringLiteral("gh-fake"),
+                       "case \"$1\" in\n"
+                       "  repo) echo owner/repo ;;\n"
+                       "  pr) echo abc123 ;;\n"
+                       "  api) exit 0 ;;\n"
+                       "esac");
+#endif
+}
+
 class StubBackend : public backend::AgentBackend {
 public:
     bool ok = true;
@@ -29,7 +51,7 @@ public:
     QString name() const override { return QStringLiteral("stub"); }
     void start() override {}
     bool isConnected() const override { return true; }
-    const herdr::Snapshot& snapshot() const override { return m_snapshot; }
+    const model::Snapshot& snapshot() const override { return m_snapshot; }
     QStringList attachCommand(const QString&) const override { return {}; }
     void createSpace(const QString&, const QString&, backend::Done) override {}
     void renameSpace(const QString&, const QString&, backend::Done) override {}
@@ -42,7 +64,7 @@ public:
     }
 
 private:
-    herdr::Snapshot m_snapshot;
+    model::Snapshot m_snapshot;
 };
 
 }
@@ -110,12 +132,7 @@ void TstReviewSender::sendToPullRequestPublishesEachComment()
     QVERIFY(dir.isValid());
 
     ReviewSender sender;
-    sender.setProgramOverride(writeScript(dir, QStringLiteral("gh-fake"),
-                                          "case \"$1\" in\n"
-                                          "  repo) echo owner/repo ;;\n"
-                                          "  pr) echo abc123 ;;\n"
-                                          "  api) exit 0 ;;\n"
-                                          "esac"));
+    sender.setProgramOverride(writeFakeGh(dir));
 
     const QList<PullRequestComment> comments{
         {QStringLiteral("src/a.cpp"), 1, QStringLiteral("RIGHT"), QStringLiteral("um")},

@@ -3,6 +3,7 @@
 #include "server/controlserver.h"
 #include "server/serverlog.h"
 #include "server/serverstate.h"
+#include "terminal/pty.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -137,14 +138,30 @@ int runServer(QCoreApplication& app)
 
 }
 
+namespace {
+
+// QLocale::system() ignores LANG on macOS.
+QLocale cliLocale()
+{
+    for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+        const QString value = qEnvironmentVariable(name).section(QLatin1Char('.'), 0, 0);
+        if (!value.isEmpty())
+            return value == QLatin1String("C") || value == QLatin1String("POSIX") ? QLocale::c() : QLocale(value);
+    }
+    return QLocale::system();
+}
+
+}
+
 int main(int argc, char* argv[])
 {
+    belka::terminal::clearInheritedCtrlCIgnore();
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("belka-server"));
     QCoreApplication::setApplicationVersion(QLatin1String(server::kServerVersion));
 
     auto* translator = new QTranslator(&app);
-    if (translator->load(QLocale::system(), QStringLiteral("belka"), QStringLiteral("_"), QStringLiteral(":/i18n"))) {
+    if (translator->load(cliLocale(), QStringLiteral("belka"), QStringLiteral("_"), QStringLiteral(":/i18n"))) {
         app.installTranslator(translator);
     } else {
         delete translator;

@@ -39,7 +39,7 @@ public:
     QString name() const override { return QStringLiteral("belka"); }
     void start() override {}
     bool isConnected() const override { return m_connected; }
-    const belka::herdr::Snapshot& snapshot() const override { return m_snapshot; }
+    const belka::model::Snapshot& snapshot() const override { return m_snapshot; }
     QStringList attachCommand(const QString&) const override { return {}; }
 
     void createSpace(const QString&, const QString&, backend::Done done) override { done(false, {}, {}); }
@@ -61,7 +61,7 @@ public:
 
 private:
     bool m_connected = false;
-    belka::herdr::Snapshot m_snapshot;
+    belka::model::Snapshot m_snapshot;
 };
 
 QPushButton* buttonWithText(QWidget* parent, const QString& text)
@@ -181,7 +181,11 @@ void TstSettingsView::importButtonAppearsOnlyWithBelkaBackend()
     app::SettingsView withBackend(&belka, nullptr);
     QPushButton* shown = buttonWithText(&withBackend, kImportText);
     QVERIFY(shown);
+#ifdef Q_OS_WIN
+    QVERIFY(shown->isHidden());
+#else
     QVERIFY(!shown->isHidden());
+#endif
 }
 
 void TstSettingsView::importButtonFollowsBackendConnection()
@@ -293,8 +297,8 @@ void TstSettingsView::narrowWindowUsesOneColumn()
     view.showSection(2);
     QTest::qWait(20);
     QWidget* statusCard = labelWithText(&view, QStringLiteral("Belka server: disconnected"))->parentWidget();
-    QWidget* hooksCard = labelWithText(&view, QStringLiteral("Claude Code hooks (optional)"))->parentWidget();
-    QCOMPARE(hooksCard->width(), statusCard->width());
+    QWidget* instructionsCard = labelWithText(&view, QStringLiteral("Agent instructions"))->parentWidget();
+    QCOMPARE(instructionsCard->width(), statusCard->width());
 }
 
 void TstSettingsView::wideWindowUsesTwoColumns()
@@ -313,8 +317,8 @@ void TstSettingsView::wideWindowUsesTwoColumns()
     view.showSection(2);
     QTest::qWait(20);
     QWidget* statusCard = labelWithText(&view, QStringLiteral("Belka server: disconnected"))->parentWidget();
-    QWidget* hooksCard = labelWithText(&view, QStringLiteral("Claude Code hooks (optional)"))->parentWidget();
-    QCOMPARE(hooksCard->width(), statusCard->width());
+    QWidget* instructionsCard = labelWithText(&view, QStringLiteral("Agent instructions"))->parentWidget();
+    QCOMPARE(instructionsCard->width(), statusCard->width());
     QVERIFY(statusCard->width() > view.width() / 2);
 }
 
