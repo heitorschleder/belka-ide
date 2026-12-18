@@ -32,7 +32,7 @@ A interface está em inglês e em português. A escolha fica em Configurações 
 |---|---|---|
 | Linux x86_64 | instalador (`install.sh`) sobre AppImage | testado no Ubuntu 24.04 |
 | macOS Apple Silicon | `.dmg`, sem assinatura | compila e passa nos testes no CI |
-| Windows | — | ainda não |
+| Windows 10 1809+ e 11, x64 | instalador (`setup.exe`), sem assinatura | instala e desinstala no CI; testado à mão |
 
 ### Linux
 
@@ -73,6 +73,11 @@ xattr -dr com.apple.quarantine /Applications/belka-ide.app
 ```
 
 ou, depois da primeira tentativa, vá em **Ajustes do Sistema → Privacidade e Segurança** e clique em **Abrir Mesmo Assim**.
+### Windows
+
+Baixe `Belka_IDE-<versão>-windows-x64-setup.exe` na [página de releases](https://github.com/thiemmerich/belka-ide/releases/latest) e execute. A instalação é por usuário e não pede administrador. O instalador não é assinado: no aviso do SmartScreen, clique em **Mais informações** e depois em **Executar assim mesmo**. Abra a Belka pelo menu Iniciar.
+
+Os terminais usam o PowerShell por padrão, e os dados ficam em `%LOCALAPPDATA%\belka`. No Windows ficam de fora os hooks do Claude Code (a Belka lê o estado do agente pela tela) e a importação do herdr. Atualizar, desinstalar e onde cada coisa fica: [docs/instalacao.md](docs/instalacao.md#windows).
 
 ## Primeiros passos
 
@@ -85,7 +90,7 @@ Com o MCP ligado, o agente já recebe as instruções de uso da Belka (quadro, a
 
 ### Hooks do Claude Code (opcional)
 
-Sem hooks, a Belka descobre o estado do agente lendo a tela do terminal. Com os hooks abaixo, o próprio Claude Code avisa a Belka quando o agente pede permissão, termina ou volta a trabalhar. O prompt do passo 3 já inclui estes três hooks para o Claude Code; se preferir colar à mão, adicione em `~/.claude/settings.json`:
+Só no Linux e no macOS. Sem hooks, a Belka descobre o estado do agente lendo a tela do terminal. Com os hooks abaixo, o próprio Claude Code avisa a Belka quando o agente pede permissão, termina ou volta a trabalhar. O prompt do passo 3 já inclui estes três hooks para o Claude Code; se preferir colar à mão, adicione em `~/.claude/settings.json`:
 
 ```json
 {
@@ -107,7 +112,7 @@ Com a instalação pelo `install.sh`, o `belka-server` fica em `~/.local/bin`; s
 
 ## Importar do herdr
 
-A Belka não depende do [herdr](https://herdr.dev). Se você já usa o herdr, em **Configurações → Servidor de terminais**, "Importar do herdr…" cria na Belka, uma vez, os spaces que existem lá. Depois disso a Belka não se conecta mais ao herdr.
+A Belka não depende do [herdr](https://herdr.dev). Se você já usa o herdr, em **Configurações → Servidor de terminais**, "Importar do herdr…" cria na Belka, uma vez, os spaces que existem lá. Depois disso a Belka não se conecta mais ao herdr. No Windows essa opção não aparece.
 
 ## Compilar do código
 
@@ -124,11 +129,11 @@ scripts/build.sh            # release (padrão); use --debug para depuração
 scripts/run.sh              # compila se preciso e abre a IDE
 ```
 
-Os testes ficam em `ctest --test-dir build --output-on-failure`. No macOS, use os mesmos scripts, com as dependências pelo Homebrew.
+Os testes ficam em `ctest --test-dir build --output-on-failure`. No macOS, use os mesmos scripts, com as dependências pelo Homebrew. No Windows, o build é com MSVC e vcpkg, como no job `windows` do `release.yml`.
 
 ## Documentação
 
-- [docs/instalacao.md](docs/instalacao.md): instalação, atualização e desinstalação no Linux.
+- [docs/instalacao.md](docs/instalacao.md): instalação, atualização e desinstalação no Linux e no Windows.
 - [docs/contexto-inicial.md](docs/contexto-inicial.md): o que é a Belka, o posicionamento e as decisões de design.
 - [docs/protocolo-servidor.md](docs/protocolo-servidor.md): protocolo do `belka-server`.
 - [docs/proximas-features.md](docs/proximas-features.md): próximos passos.
